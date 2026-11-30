@@ -20,8 +20,8 @@ Pulls in everyone else's latest changes first — avoids conflicts, especially i
 ## Adding a new simulation
 
 1. Pick a category: `robotics`, `aerospace`, or `space-astronomy`.
-2. Create a folder for it: `sims/<category>/<short-slug>/`
-   e.g. `sims/robotics/line-follower-bot/`
+2. Create a folder for it: `sims/<category>/<SimName>/`, with the first letter of each word in capitals and no spaces or dashes. Give its SCORM package the same name: `scorm file/<category>/<SimName>.zip`
+   e.g. `sims/robotics/LineFollowerBot/`
 3. Put your finished HTML file inside that folder (any filename, e.g. `index.html`).
 4. Open `data/projects.js`.
 5. Find an existing "coming-soon" placeholder in that category and replace it with your real entry:
@@ -31,7 +31,7 @@ Pulls in everyone else's latest changes first — avoids conflicts, especially i
    { id: "robotics-coming-soon-5", title: "Robotics Project 05", category: "robotics", status: "coming-soon", description: "Coming soon." },
 
    // after
-   { id: "line-follower-bot", title: "Line Follower Bot", category: "robotics", status: "live", url: "../sims/robotics/line-follower-bot/index.html", description: "One-sentence description of what it does." },
+   { id: "line-follower-bot", title: "Line Follower Bot", category: "robotics", status: "live", url: "../sims/robotics/LineFollowerBot/index.html", description: "One-sentence description of what it does." },
    ```
 
 6. Save.
