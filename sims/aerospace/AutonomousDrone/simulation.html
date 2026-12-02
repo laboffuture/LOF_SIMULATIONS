@@ -1123,6 +1123,9 @@
         display: none;
       }
       /* the guide is a strip above the view; a long one scrolls inside it */
+      body.noGuide .topdock > .guide {
+        display: none !important;
+      }
       .topdock > .guide {
         width: 100%;
         max-height: clamp(110px, 28vh, 260px);
@@ -2310,7 +2313,7 @@
         height: 100%;
         display: block;
         cursor: crosshair;
-        background: #22341f;
+        background: #4f7a35;
         touch-action: none;
       }
       #plan.hide,
@@ -3289,7 +3292,7 @@
           <ul>
             <li>In every mode, an orange card lists the steps in order: <b>Zone → Route → Start → Arm → Fly out → Drop → Home</b> for the Autopilot, <b>Zone → Start → Arm → Take off → Fly there → Land in zone → Open claws → Fly home</b> when you fly by hand.</li>
             <li>The current step is orange and says exactly what to do. The <b>button, key or stick to use glows orange</b>: on the left panel, on the keyboard keys and on the transmitter. Done steps turn green ✓.</li>
-            <li>Buttons on the card (Start, ARM switch, Retry, Next lesson) do the same as the panel buttons. <b>Less</b> folds the card down to one line. The guide, the demo panel and any warning sit above or below the view, so nothing covers the drone.</li>
+            <li>Buttons on the card (Start, ARM switch, Retry, Next lesson) do the same as the panel buttons. <b>Less</b> folds the card down to one line, and <b>✕ Hide</b>, the <b>Guide</b> button above the view or <kbd>U</kbd> hides it altogether (press either again to bring it back). The guide, the demo panel and any warning sit above or below the view, so nothing covers the drone.</li>
           </ul>
           <h4>How the delivery works</h4>
           <ul>
@@ -3338,7 +3341,7 @@
           <h4>Other keys</h4>
           <ul>
             <li><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> altitude · <kbd>4</kbd><kbd>5</kbd><kbd>6</kbd> speed · <kbd>7</kbd><kbd>8</kbd><kbd>9</kbd> payload · <kbd>T</kbd> Autopilot / Manual · <kbd>H</kbd> flight assist · <kbd>G</kbd> drone · <kbd>E</kbd> ARM switch</li>
-            <li><kbd>Backspace</kbd> remove the last waypoint · <kbd>Space</kbd> open the claws · <kbd>Enter</kbd> start / pause · <kbd>R</kbd> retry · <kbd>V</kbd> map / 3D · <kbd>C</kbd> camera · <kbd>F</kbd> full screen · <kbd>M</kbd> mute · <kbd>−</kbd><kbd>=</kbd> volume</li>
+            <li><kbd>Backspace</kbd> remove the last waypoint · <kbd>Space</kbd> open the claws · <kbd>Enter</kbd> start / pause · <kbd>R</kbd> retry · <kbd>V</kbd> map / 3D · <kbd>C</kbd> camera · <kbd>F</kbd> full screen · <kbd>U</kbd> show or hide the guide · <kbd>M</kbd> mute · <kbd>−</kbd><kbd>=</kbd> volume</li>
           </ul>
         </div>
         <div class="tabpanel" data-panel="learn">
@@ -3564,6 +3567,7 @@
           <div><span><span class="kc sm" data-k="KeyR">R</span></span>retry the mission</div>
           <div><span><span class="kc sm" data-k="KeyV">V</span><span class="kc sm" data-k="KeyC">C</span></span>map / 3D · change camera</div>
           <div><span><span class="kc sm" data-k="KeyF">F</span></span>full screen on / off</div>
+          <div><span><span class="kc sm" data-k="KeyU">U</span></span>show / hide the step guide</div>
           <div><span><span class="kc sm" data-k="KeyM">M</span><span class="kc sm" data-k="Minus">−</span><span class="kc sm" data-k="Equal">=</span></span>mute · volume down / up</div>
         </div>
       </section>
@@ -3575,6 +3579,7 @@
             <div class="modechip" id="modeChip" hidden>Plan your mission on the map.</div>
             <div class="runslot" id="runSlot"></div>
             <div class="viewbtns" role="group" aria-label="View layout">
+              <button type="button" id="vbG" aria-pressed="true" aria-keyshortcuts="U" title="Show or hide the step-by-step instructions (U)">Guide</button>
               <button type="button" id="vbL" aria-pressed="true" title="Show or hide the mission setup panel">Setup</button>
               <button type="button" id="vbR" aria-pressed="true" title="Show or hide the mission data panel">Data</button>
               <button type="button" id="vbS" aria-pressed="false" title="Show or hide the transmitter sticks beside the view" hidden>Sticks</button>
@@ -3582,7 +3587,7 @@
             </div>
           </div>
           <div class="guide" id="guide" aria-live="polite">
-            <div class="g-h"><b id="gTitle">Simulator</b><span id="gCount"></span><button type="button" id="gMin" title="Show less or more of the guide">Less</button></div>
+            <div class="g-h"><b id="gTitle">Simulator</b><span id="gCount"></span><button type="button" id="gMin" title="Show less or more of the guide">Less</button><button type="button" id="gHide" title="Hide the instructions; the Guide button above brings them back (U)">✕ Hide</button></div>
             <ol class="g-steps" id="gSteps"></ol>
             <div class="g-now" id="gNow"></div>
             <div class="g-warn" id="gWarn"></div>
@@ -8326,7 +8331,7 @@
             z0 = V.wz(0),
             x1 = V.wx(V.w),
             z1 = V.wz(V.h);
-          g.fillStyle = "#3d5f2b";
+          g.fillStyle = "#4f7a35";
           g.fillRect(0, 0, V.w, V.h);
           g.drawImage(mapImg, (x0 + MAPE) * sImg, (z0 + MAPE) * sImg, (x1 - x0) * sImg, (z1 - z0) * sImg, 0, 0, V.w, V.h);
           const R = (m) => m * V.s;
@@ -8598,8 +8603,11 @@
           MAPUI.s = clamp(MAPUI.s, minS, 14);
           const hx = PW / 2 / MAPUI.s,
             hz = PH / 2 / MAPUI.s;
-          MAPUI.cx = clamp(MAPUI.cx, -MAPE + hx, MAPE - hx);
-          MAPUI.cz = clamp(MAPUI.cz, -MAPE + hz, MAPE - hz);
+          // keep the view on the map picture; where the view is wider (or taller) than the whole picture, as in
+          // full screen, centre the picture in that direction instead
+          const keep = (c, h) => (h < MAPE ? clamp(c, -MAPE + h, MAPE - h) : 0);
+          MAPUI.cx = keep(MAPUI.cx, hx);
+          MAPUI.cz = keep(MAPUI.cz, hz);
         }
         function planV() {
           return mapView(PW, PH, MAPUI.cx, MAPUI.cz, MAPUI.s);
@@ -10714,6 +10722,7 @@
             return startPause(), handled();
           }
           if (c === "KeyR") return retry(), handled();
+          if (c === "KeyU") return setGuideShown(!guideOn), handled();
           if (c === "KeyF") {
             if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) setFull(!LAY.fs);
             return handled();
@@ -11073,6 +11082,26 @@
             applyLayout();
           });
         smallMQ.addEventListener && smallMQ.addEventListener("change", applyLayout);
+        // the step guide can be hidden; it keeps tracking the steps, so showing it again picks up where you are
+        let guideOn = true;
+        try {
+          guideOn = localStorage.getItem("skyparcel.guideHidden") !== "1";
+        } catch (err) {}
+        function setGuideShown(on) {
+          guideOn = on;
+          document.body.classList.toggle("noGuide", !on);
+          $("vbG").setAttribute("aria-pressed", String(on));
+          $("vbG").textContent = on ? "Guide" : "Guide (hidden)";
+          try {
+            localStorage.setItem("skyparcel.guideHidden", on ? "0" : "1");
+          } catch (err) {}
+        }
+        setGuideShown(guideOn);
+        $("vbG").addEventListener("click", () => setGuideShown(!guideOn));
+        $("gHide").addEventListener("click", () => {
+          setGuideShown(false);
+          toast("Instructions hidden. Press Guide above the view, or U, to show them again.", "info", "guide", 2);
+        });
         // Esc closes an open report or help window first, and only then the filled page
         window.addEventListener(
           "keydown",
@@ -11083,7 +11112,7 @@
         );
 
         // test hook (used for automated checks)
-        window.__dr = { setFull, LAY, flash, keys, S, PLAN, GAME, LEVELS, ZONES, PROG, get MISSION() { return MISSION; }, step, startMission, startPause, finishMission, checkRoute, analyse, scoreOf, selectTarget, setPlan, newMission, retry, demoStart, setView, setCam, planChanged, applyMission, obstacleAt, windAt, RW, arm, disarm, VIEW, armSwitch, releasePayload, takeOver, phaseName, brakeA, deliveryNumbers, updatePanels, GUIDE, LESSONS, hitTest, rotorR, TREES, HOUSES, PATCHES, TRACKS, landBlocked, houseTop, groundH, renderer, get ROUTECHK() { return ROUTECHK; } };
+        window.__dr = { setFull, LAY, setGuideShown, clampMap, MAPUI, fitMap, setPW: (w, h) => ((PW = w), (PH = h)), flash, keys, S, PLAN, GAME, LEVELS, ZONES, PROG, get MISSION() { return MISSION; }, step, startMission, startPause, finishMission, checkRoute, analyse, scoreOf, selectTarget, setPlan, newMission, retry, demoStart, setView, setCam, planChanged, applyMission, obstacleAt, windAt, RW, arm, disarm, VIEW, armSwitch, releasePayload, takeOver, phaseName, brakeA, deliveryNumbers, updatePanels, GUIDE, LESSONS, hitTest, rotorR, TREES, HOUSES, PATCHES, TRACKS, landBlocked, houseTop, groundH, renderer, get ROUTECHK() { return ROUTECHK; } };
       })();
     </script>
 
