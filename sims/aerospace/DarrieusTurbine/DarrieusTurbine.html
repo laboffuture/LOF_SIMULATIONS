@@ -869,7 +869,7 @@
     .card.readings .rgroup,
     .card.readings .sect {
       margin: 0;
-      padding: 10px 0;
+      padding: 6px 0;
       border-top: 1px dashed var(--line);
       flex: 1 1 auto;
       display: flex;
@@ -882,7 +882,47 @@
     .card.readings .meterlabels { margin-bottom: 0; }
     .card.readings .sect-label { margin-bottom: 8px; }
     .card.readings .devnote { min-height: 0; margin-top: 7px; }
-    .card.readings .flow { margin-top: 0; }
+    .card.readings .flow { margin-top: 0; padding: 7px 8px; }
+    .card.readings .sect:last-child { justify-content: flex-start; }
+    .card.readings #rateRow { margin-top: 8px; min-height: 0; }
+    .card.readings #rateRow .k { font-size: 12px; }
+    .card.readings #rateRow .v { font-size: 12.5px; }
+    /* Energy flow steps in the Live Readings panel */
+    .efl { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+    .efl li { display: grid; grid-template-columns: 20px 1fr auto; gap: 6px; align-items: center; padding: 2px 6px; border-radius: 6px; border: 1px solid transparent; opacity: 0.5; transition: opacity 0.25s, background 0.25s, border-color 0.25s; }
+    .efl li.hot { opacity: 1; background: rgba(95, 217, 122, 0.1); border-color: rgba(95, 217, 122, 0.35); }
+    .efl-ic { font-size: 15px; text-align: center; }
+    .efl-tx { font-size: 10.5px; line-height: 1.2; color: var(--mut); }
+    .efl-tx b { color: var(--txt); font-size: 11.5px; }
+    .efl-tx em { font-style: normal; font-size: 9.5px; letter-spacing: 0.04em; text-transform: uppercase; color: #ffd38a; margin-left: 3px; }
+    .efl-lv { font-family: var(--mono); font-size: 11px; font-weight: 600; color: var(--txt); text-align: right; white-space: nowrap; }
+    .efl li.hot .efl-lv { color: #5fd97a; }
+    .stagebar { display: flex; gap: 8px; align-items: center; justify-content: center; flex-wrap: wrap; margin-top: 10px; flex: 0 0 auto; }
+    .stagebar .modechip { margin-top: 0; }
+    .card .modechip.run {
+      background: rgba(95, 217, 122, .15);
+      color: #5fd97a;
+      border-color: rgba(95, 217, 122, .55);
+      font-weight: 600;
+    }
+    .card .modechip.run::before {
+      content: "";
+      display: inline-block;
+      width: 7px; height: 7px;
+      margin-right: 7px;
+      border-radius: 50%;
+      background: #5fd97a;
+      vertical-align: 1px;
+      animation: chipPulse 1.4s ease-in-out infinite;
+    }
+    @keyframes chipPulse {
+      0%, 100% { opacity: 1; box-shadow: 0 0 0 0 rgba(95, 217, 122, .6); }
+      50% { opacity: .55; box-shadow: 0 0 0 4px rgba(95, 217, 122, 0); }
+    }
+    .stagebar { gap: 10px; }
+    .stagebar .stage-foot { margin-top: 0; flex-wrap: nowrap; }
+    .stagebar .stage-foot .btn { min-width: 110px; justify-content: center; padding: 9px 14px; }
+    .card.stage #statusHint { margin: 6px 0 0; text-align: center; font-size: 12px; color: var(--mut); flex: 0 0 auto; }
   </style>
   <style id="lof-guide">
     /* guide pop-up: tabs centred in the header, grip pinned left, close button pinned right */
@@ -1024,7 +1064,7 @@
     <script id="lof-help-js">
       /* Settings help: an (i) next to every setting's label explains what it does and why. Hover, focus or tap it. */
       (() => {
-        const HELP = {"Number of Blades": "More blades give a smoother, steadier pull and start more easily, but each extra blade adds drag and weight, so the top speed drops.", "Load Device": "What the generator powers. A bigger load draws more current, which brakes the rotor harder, so it needs more wind to keep it running."};
+        const HELP = {"Wind Source": "Blower: a steady, even stream of air you control. Natural wind: free but gusty. It rises, falls and shifts direction, so the charging rate goes up and down.", "Number of Blades": "More blades (up to 5) give a smoother, steadier pull and start more easily, but each extra blade adds drag and weight, so the top speed drops.", "Load Device": "What the generator powers. A bigger load draws more current, which brakes the rotor harder, so it needs more wind to keep it running."};
         const norm = (s) => s.replace(/\s+/g, " ").trim().replace(/[:：]$/, "").trim().toLowerCase();
         const byText = new Map(), bySel = [];
         let SKIP = "script,style,svg,canvas,button,#lof-tip,.lof-i,p,li,td,th,h1,h2,.lof-nohelp";
@@ -1123,9 +1163,15 @@
         <div class="tabpanel" data-panel="use">
           <ol>
             <li>
-              Pick a <b>Blower / Wind Speed</b> — <b>Low</b>, <b>Medium</b> or
-              <b>High</b>. This switches the mini blower on and sets how hard
-              the air hits the blades. Nothing spins until you choose one.
+              Choose a <b>Wind Source</b>. The <b>Blower</b> gives a steady
+              stream of air. <b>Natural Wind</b> is gusty and keeps changing
+              direction, so the charging rate rises and falls.
+            </li>
+            <li>
+              Pick a <b>Blower / Wind Speed</b>: <b>Low</b>, <b>Medium</b> or
+              <b>High</b>. This sets how hard the air hits the blades. With
+              natural wind it sets the average strength of the breeze.
+              Nothing spins until you choose one.
             </li>
             <li>
               Look at the <b>Rotor Type</b>. This turbine uses
@@ -1133,16 +1179,25 @@
               part of every blade always faces the wind, from any direction.
             </li>
             <li>
-              Choose the <b>Number of Blades</b> — <b>2</b>, <b>3</b> or
-              <b>4</b> — and read the note under it. 2 blades spin fastest but
-              pull in pulses. 3 blades are balanced and smoother. 4 blades are
-              the slowest and steadiest, and the easiest to get turning.
+              Choose the <b>Number of Blades</b> (<b>2</b> to <b>5</b>) and
+              read the note under it. 2 blades spin fastest but pull in
+              pulses, so the voltage wobbles. Each extra blade makes the rotor
+              slower but steadier. 5 blades give the smoothest power, which
+              helps most in gusty natural wind.
             </li>
             <li>
               Pick a <b>Load Device</b> for the generator to power. The
               <b>LED</b> needs at least <b>2.5 V</b>, the <b>Battery</b>
-              needs <b>5 V</b> and the <b>Gadget</b> needs <b>7 V</b> before
-              any current flows.
+              needs <b>5 V</b> and the <b>Phone</b> needs <b>5.2 V</b> before
+              any current flows. The phone is a heavy load, so it charges
+              slowly. The <b>Tower</b> is the island's signal tower, the
+              heaviest load of all. It needs <b>9 V</b> and only comes online
+              in strong wind.
+            </li>
+            <li>
+              <b>Hover over</b> (or tap) any part of the turbine scene (blades,
+              shaft, hub, base, generator, wires, device, wind source) to see
+              its name and what it does.
             </li>
             <li>
               Press <b>Start</b> and watch the rotor spin up in the middle
@@ -1157,13 +1212,15 @@
             </li>
             <li>
               Check the device status. An LED shows <b>Off</b>, <b>Dim</b>,
-              <b>On</b> or <b>Bright</b>. A battery or gadget shows whether
-              it is charging and how full it is. The note underneath explains
-              why.
+              <b>On</b> or <b>Bright</b>. A battery or phone shows whether
+              it is charging, how full it is and its <b>Charging Rate</b>
+              (% per second). The note underneath explains why.
             </li>
             <li>
               Watch the <b>Energy Flow</b> strip light up as energy moves:
-              Wind → Turbine → Generator → Device.
+              Wind → Turbine → Generator → Device. The steps underneath
+              explain each stage and show its live number, turning green when
+              that stage is working.
             </li>
             <li>
               Press <b>Reset</b>, change <b>one</b> setting only, and run the
@@ -1183,8 +1240,19 @@
               spreads the pull evenly round each turn instead of in jolts.
             </li>
             <li>
+              <b>One direction only:</b> whichever way the natural wind blows
+              from, the Darrieus rotor always turns the same way. Watch the
+              wind arrow swing in the <b>Top View</b> while the rotor keeps
+              its direction.
+            </li>
+            <li>
               <b>Number of blades:</b> fewer blades spin faster but are harder
               to start. More blades start more easily and run more smoothly.
+            </li>
+            <li>
+              <b>Blower vs natural wind:</b> a blower gives steady power. Natural
+              wind is free but gusty, so the voltage and charging rate rise and
+              fall. In a lull the device can stop charging altogether.
             </li>
             <li>
               <b>Speed makes voltage:</b> the faster the rotor turns the
@@ -1192,7 +1260,7 @@
             </li>
             <li>
               <b>Minimum voltage:</b> every device needs a certain voltage
-              before any current flows. A gadget needs more than an LED.
+              before any current flows. A phone needs more than an LED.
             </li>
             <li>
               <b>Load:</b> a heavier device drags on the shaft and slows the
@@ -1227,9 +1295,24 @@
       <section class="card controls">
         <h3>Turbine Bench</h3>
         <p class="sub">
-          Choose the wind speed and turbine settings, then press Start to begin
-          the test.
+          Choose the wind source, wind speed and turbine settings, then press
+          Start to begin the test.
         </p>
+
+        <div class="ctrl">
+          <div class="row">
+            <label>Wind Source</label
+            ><span class="val" id="srcVal">Blower</span>
+          </div>
+          <div class="toggle source" id="sourceToggle">
+            <button data-v="blower" class="on">🌬 Blower</button>
+            <button data-v="natural">🍃 Natural Wind</button>
+          </div>
+          <p class="hint" id="sourceNote">
+            A mini blower gives a steady, even stream of air, so the rotor and
+            the charging rate stay steady.
+          </p>
+        </div>
 
         <div class="ctrl">
           <div class="row">
@@ -1241,7 +1324,7 @@
             <button data-v="medium">Medium</button>
             <button data-v="high">High</button>
           </div>
-          <p class="hint">
+          <p class="hint" id="windNote">
             Turns the mini blower on and sets how hard the air hits the blades.
             No speed selected = no wind.
           </p>
@@ -1265,6 +1348,7 @@
             <button data-v="2">2</button>
             <button data-v="3">3</button>
             <button data-v="4">4</button>
+            <button data-v="5">5</button>
           </div>
           <p class="hint" id="bladeNote">
             Balanced speed with a much smoother pull.
@@ -1276,7 +1360,8 @@
           <div class="toggle device" id="loadToggle">
             <button data-v="led">LED</button>
             <button data-v="battery">Battery</button>
-            <button data-v="gadget">Gadget</button>
+            <button data-v="phone">Phone</button>
+            <button data-v="tower">Tower</button>
           </div>
           <p class="hint">
             What the generator is powering. Bigger devices need more voltage
@@ -1284,18 +1369,18 @@
           </p>
         </div>
 
-        <div class="stage-foot">
-          <button class="btn start" id="startBtn">▶ Start</button>
-          <button class="btn reset" id="resetBtn">↺ Reset</button>
-        </div>
-        <p class="hint" id="statusHint" style="margin-top: 10px">
-          Pick a wind speed, then press Start.
-        </p>
       </section>
 
       <section class="card stage">
         <canvas id="stage" width="640" height="520"></canvas>
-        <span class="modechip" id="modeChip">Idle — blower off</span>
+        <div class="stagebar">
+          <span class="modechip" id="modeChip">Idle — blower off</span>
+          <div class="stage-foot">
+            <button class="btn start" id="startBtn">▶ Start</button>
+            <button class="btn reset" id="resetBtn">↺ Reset</button>
+          </div>
+        </div>
+        <p class="hint" id="statusHint">Pick a wind speed, then press Start.</p>
       </section>
 
       <section class="card readings">
@@ -1337,6 +1422,10 @@
         <div class="sect">
           <label class="sect-label" id="statusLabel">LED Status</label>
           <div class="badge b-off" id="chargeBadge">LED Off</div>
+          <div class="reading" id="rateRow">
+            <span class="k">Charging Rate</span
+            ><span class="v" id="rateVal">— <small>LED doesn't store</small></span>
+          </div>
           <p class="devnote" id="devNote">
             Select a wind speed and press Start.
           </p>
@@ -1358,9 +1447,61 @@
             </div>
             <span class="arrow">→</span>
             <div class="node" data-n="dev">
-              <span class="ic">🔋</span><span class="lb">Device</span>
+              <span class="ic" id="devIcon">💡</span><span class="lb">Device</span>
             </div>
           </div>
+          <!-- Step by step: how the energy gets from the air to the device.
+               Each step lights up when it is working and shows its live number. -->
+          <ol class="efl" id="efList">
+            <li data-s="wind">
+              <span class="efl-ic">💨</span>
+              <div class="efl-tx">
+                <b>Wind</b> <em>moving air</em><br />
+                Moving air carries energy.
+              </div>
+              <span class="efl-lv" id="efWind">—</span>
+            </li>
+            <li data-s="blades">
+              <span class="efl-ic">🌀</span>
+              <div class="efl-tx">
+                <b>Blades</b> <em>push → spin</em><br />
+                Turn the air's push into a spin.
+              </div>
+              <span class="efl-lv" id="efBlades">—</span>
+            </li>
+            <li data-s="shaft">
+              <span class="efl-ic">⚙️</span>
+              <div class="efl-tx">
+                <b>Shaft</b> <em>spinning</em><br />
+                Carries the spin to the generator.
+              </div>
+              <span class="efl-lv" id="efShaft">—</span>
+            </li>
+            <li data-s="gen">
+              <span class="efl-ic">⚡</span>
+              <div class="efl-tx">
+                <b>Generator</b> <em>electrical</em><br />
+                Spinning magnets make voltage.
+              </div>
+              <span class="efl-lv" id="efGen">—</span>
+            </li>
+            <li data-s="wire">
+              <span class="efl-ic">〰️</span>
+              <div class="efl-tx">
+                <b>Wires</b> <em>current</em><br />
+                Carry the current to the device.
+              </div>
+              <span class="efl-lv" id="efWire">—</span>
+            </li>
+            <li data-s="dev">
+              <span class="efl-ic" id="efDevIc">💡</span>
+              <div class="efl-tx">
+                <b id="efDevName">LED</b> <em id="efDevForm">light</em><br />
+                <span id="efDevDesc">Turns it into light.</span>
+              </div>
+              <span class="efl-lv" id="efDev">—</span>
+            </li>
+          </ol>
         </div>
       </section>
     </div>
@@ -1409,35 +1550,94 @@
           medium: { label: "Medium", base: 260 },
           high: { label: "High", base: 450 },
         };
+        // Blower = steady air. Natural wind keeps the same Low / Medium / High
+        // average but gusts around it (and swings direction), so on average it
+        // gives a little less and the charging rate rises and falls.
+        const SOURCES = {
+          blower: {
+            label: "Blower",
+            note: "A mini blower gives a steady, even stream of air, so the rotor and the charging rate stay steady.",
+            windNote:
+              "Turns the mini blower on and sets how hard the air hits the blades. No speed selected = no wind.",
+          },
+          natural: {
+            label: "Natural Wind",
+            note: "Outdoor wind is free but gusty. It rises, falls and shifts direction, so the charging rate goes up and down.",
+            windNote:
+              "Sets the average strength of the outdoor breeze. Gusts rise and fall around it. No speed selected = calm.",
+          },
+        };
+        // ripple: how much the pull pulses each turn (fewer blades = bigger pulses)
+        // settle: how quickly the rotor follows the wind (more blades = heavier
+        // rotor = more inertia, which smooths out gusts)
         const BLADE_MOD = {
           2: {
             speed: 1.08,
-            note: "Fastest spin, but the pull arrives in pulses.",
+            ripple: 0.05,
+            settle: 2.8,
+            note: "Fastest spin, but the pull arrives in pulses, so the voltage wobbles.",
           },
           3: {
             speed: 1.0,
+            ripple: 0.025,
+            settle: 2.2,
             note: "Balanced speed with a much smoother pull.",
           },
           4: {
             speed: 0.93,
-            note: "Slowest, steadiest, easiest to get turning.",
+            ripple: 0.012,
+            settle: 1.8,
+            note: "Slower and steadier, and easier to get turning.",
+          },
+          5: {
+            speed: 0.87,
+            ripple: 0.006,
+            settle: 1.5,
+            note: "Slowest but smoothest. The heavy rotor evens out gusts for the steadiest power.",
           },
         };
+        // cap: relative storage size; a bigger store fills more slowly for the
+        // same current, which is how a heavy load "charges slowly".
         const DEVICES = {
-          led: { label: "LED", minV: 2.5, draw: 0.03, iFactor: 0.05 },
-          battery: { label: "Battery", minV: 5.0, draw: 0.1, iFactor: 0.15 },
-          gadget: {
-            label: "Small Gadget",
-            minV: 7.0,
-            draw: 0.18,
-            iFactor: 0.22,
-          },
+          led: { label: "LED", icon: "💡", minV: 2.5, draw: 0.03, iFactor: 0.05, cap: 1 },
+          battery: { label: "Battery", icon: "🔋", minV: 5.0, draw: 0.1, iFactor: 0.15, cap: 1 },
+          phone: { label: "Phone", icon: "📱", minV: 5.2, draw: 0.18, iFactor: 0.22, cap: 1.6 },
+          // the island's signal tower: the heaviest load, only comes online in
+          // strong wind (High, and not with 5 blades on the blower)
+          tower: { label: "Signal Tower", icon: "📡", minV: 9.0, draw: 0.25, iFactor: 0.28, cap: 1 },
         };
+        const CHARGE_K = 4; // % per second per amp (before dividing by cap)
+        const SLOW_RATE = 3.5; // %/s below this the device is "charging slowly"
+        // Natural wind: a slow sum of sines so gusts last a few seconds and the
+        // rotor's inertia can visibly ride them. Average 0.9, range ~0.52–1.28.
+        function gustAt(t) {
+          return (
+            0.9 +
+            0.2 * Math.sin(t * 0.7) +
+            0.12 * Math.sin(t * 1.9 + 1.3) +
+            0.06 * Math.sin(t * 4.3 + 0.4)
+          );
+        }
+        // wind direction in radians, 0 = from the left (the blower's direction)
+        function dirAt(t) {
+          return 0.6 * Math.sin(t * 0.23) + 0.25 * Math.sin(t * 0.61 + 2);
+        }
         // A slow, high-torque rotor is geared up (or wound with more poles) to
         // reach a useful voltage, so each RPM buys more volts than on a fast rotor.
         const K_V = 0.029; // volts generated per RPM of the shaft
 
         const S = {
+          source: "blower",
+          t: 0, // seconds of wind so far (drives the gusts)
+          clock: 0, // always-running animation clock
+          gust: 1,
+          dir: 0,
+          windNow: 0,
+          connected: false,
+          rpmOut: 0,
+          rate: 0,
+          sockS: 0,
+          cloudX: 0,
           wind: "off",
           blades: 3,
           device: "led",
@@ -1471,6 +1671,13 @@
             });
           });
         }
+        wireToggle("sourceToggle", (v) => {
+          S.source = v;
+          S.particles = [];
+          document.getElementById("srcVal").textContent = SOURCES[v].label;
+          document.getElementById("sourceNote").textContent = SOURCES[v].note;
+          document.getElementById("windNote").textContent = SOURCES[v].windNote;
+        });
         wireToggle("windToggle", (v) => {
           S.wind = v;
           document.getElementById("windVal").textContent = WIND[v].label;
@@ -1512,18 +1719,39 @@
           S.ledBrightness = 0;
           S.fanSpin = 0;
           S.particles = [];
+          S.t = 0;
+          S.rate = 0;
+          S.rpmOut = 0;
+          S.connected = false;
           startBtn.classList.remove("on");
           startBtn.textContent = "▶ Start";
         });
 
         /* ---------- physics ---------- */
         function computeTargetRpm() {
-          if (!S.running || S.wind === "off") return 0;
-          const base = WIND[S.wind].base * BLADE_MOD[S.blades].speed;
-          // load only drags the shaft once the generator is actually delivering power to the device
+          if (!S.running || S.wind === "off") {
+            S.connected = false;
+            return 0;
+          }
+          const free = S.windNow * BLADE_MOD[S.blades].speed;
+          // The load only drags the shaft once current actually flows, and it
+          // only flows if the voltage still clears the device's minimum WITH
+          // that drag applied. Deciding this from the target (not from the
+          // lagging live voltage) keeps it from flickering on and off at the
+          // threshold.
           const dev = DEVICES[S.device];
-          const loadFactor = S.voltage >= dev.minV ? 1 - dev.draw : 1;
-          return base * loadFactor;
+          const loaded = free * (1 - dev.draw);
+          S.connected = loaded * K_V >= dev.minV;
+          return S.connected ? loaded : free;
+        }
+        // would this setup charge in steady wind at the average strength?
+        function avgWouldConnect() {
+          if (S.wind === "off") return false;
+          const dev = DEVICES[S.device];
+          return (
+            WIND[S.wind].base * 0.9 * BLADE_MOD[S.blades].speed * (1 - dev.draw) * K_V >=
+            dev.minV
+          );
         }
 
         function rpmWord(r) {
@@ -1570,20 +1798,40 @@
         }
 
         function update(dt) {
+          S.clock += dt;
+          const windOn = S.running && S.wind !== "off";
+          const natural = S.source === "natural";
+          if (windOn) S.t += dt;
+          S.gust = natural ? gustAt(S.t) : 1;
+          S.dir = natural ? dirAt(S.t) : 0;
+          S.windNow = windOn ? WIND[S.wind].base * S.gust : 0;
+
+          const bm = BLADE_MOD[S.blades];
           S.targetRpm = computeTargetRpm();
           const smooth = 1 - Math.exp(-dt * 2.2);
-          S.rpm += (S.targetRpm - S.rpm) * smooth;
+          // a heavier rotor (more blades) follows the wind more slowly
+          const settle = 1 - Math.exp(-dt * bm.settle);
+          S.rpm += (S.targetRpm - S.rpm) * settle;
           if (Math.abs(S.rpm) < 0.5) S.rpm = 0;
           S.angle = (S.angle + (S.rpm / 60) * 360 * dt) % 360;
+          // each blade passing the wind gives a small pulse of pull; fewer
+          // blades = bigger pulses = less stable output
+          const pulse = 1 + bm.ripple * Math.sin((S.blades * S.angle * Math.PI) / 180);
+          S.rpmOut = S.rpm * pulse;
 
-          S.voltage = S.rpm * K_V;
+          S.voltage = S.rpmOut * K_V;
           const dev = DEVICES[S.device];
-          S.charging = S.running && S.wind !== "off" && S.voltage >= dev.minV;
-          S.current = S.voltage > 0.05 ? S.voltage * dev.iFactor : 0;
+          // decided on the smooth RPM so the blade pulses don't flicker it
+          S.charging = windOn && S.connected && S.rpm * K_V >= dev.minV;
+          S.current = S.charging ? S.voltage * dev.iFactor : 0;
 
+          let rateNow = 0;
           if (S.charging) {
-            if (S.device === "battery" || S.device === "gadget") {
-              S.chargePct = Math.min(100, S.chargePct + S.current * dt * 6);
+            if (S.device === "battery" || S.device === "phone") {
+              if (S.chargePct < 100) {
+                rateNow = (S.current * CHARGE_K) / dev.cap;
+                S.chargePct = Math.min(100, S.chargePct + rateNow * dt);
+              }
             } else {
               // The lamp has to visibly match the Dim / On / Bright readout, so
               // it tracks voltage rather than snapping to full the moment it lights.
@@ -1594,45 +1842,64 @@
           } else if (S.device === "led") {
             S.ledBrightness += (0 - S.ledBrightness) * Math.min(1, dt * 3);
           }
+          S.rate += (rateNow - S.rate) * Math.min(1, dt * 4);
+          if (S.rate < 0.02) S.rate = rateNow;
 
           // Picking a wind speed only arms the blower; it spins up on Start and
           // coasts back down on Stop, the same way the rotor eases into its RPM.
-          const fanTarget =
-            S.running && S.wind !== "off" ? WIND[S.wind].base * 0.6 : 0;
+          const fanTarget = windOn && !natural ? WIND[S.wind].base * 0.6 : 0;
           S.fanSpin += (fanTarget - S.fanSpin) * smooth;
           if (Math.abs(S.fanSpin) < 0.5) S.fanSpin = 0;
           S.fanAngle = (S.fanAngle + S.fanSpin * dt) % 360;
-          if (S.running && S.wind !== "off")
-            S.wireFlow = (S.wireFlow + S.current * dt * 60) % 40;
+          // windsock and clouds follow the natural wind
+          S.sockS += ((natural ? S.windNow / 400 : 0) - S.sockS) * Math.min(1, dt * 3);
+          S.cloudX += (natural ? 4 + S.windNow * 0.06 : 4) * dt;
+          if (windOn) S.wireFlow = (S.wireFlow + S.current * dt * 60) % 40;
 
           updateParticles(dt);
           updateUI();
         }
 
         function updateParticles(dt) {
-          const level = WIND[S.wind];
-          if (S.running && level.base > 0) {
-            const spawnRate = level.base / 155; // particles/sec-ish
+          const natural = S.source === "natural";
+          if (S.running && S.windNow > 0) {
+            // more wind = more streaks, moving faster
+            const spawnRate = S.windNow / (natural ? 35 : 30);
             S._spawnAcc = (S._spawnAcc || 0) + spawnRate * dt;
             while (S._spawnAcc >= 1) {
               S._spawnAcc -= 1;
-              S.particles.push({
-                x: JET_X,
-                y: JET_TOP + Math.random() * JET_BAND,
-                v: 90 + level.base * 0.42 + Math.random() * 30,
-              });
+              if (natural) {
+                // open-air wind: comes in from the edge across the whole rotor height
+                const top = (ROTOR_TOP || SHAFT_TOP) + 10;
+                S.particles.push({
+                  x: -10,
+                  y0: top + Math.random() * (GROUND - 30 - top),
+                  v: (80 + S.windNow * 0.4) * (0.85 + Math.random() * 0.3),
+                  len: 40 + S.windNow * 0.08,
+                  ph: Math.random() * 6.28,
+                  wavy: true,
+                });
+              } else {
+                // blower: out of the fan face, in a jet that widens slightly
+                S.particles.push({
+                  x: JET_X,
+                  lane: Math.random() * 2 - 1,
+                  v: 90 + S.windNow * 0.42 + Math.random() * 30,
+                  len: 18 + S.windNow * 0.06,
+                });
+              }
             }
           }
           S.particles.forEach((p) => (p.x += p.v * dt));
           S.particles = S.particles.filter(
-            (p) => p.x < JET_END && S.particles.indexOf(p) < 60,
+            (p) => p.x - p.len < JET_END && S.particles.indexOf(p) < 120,
           );
         }
 
         /* ---------- readouts ---------- */
         function updateUI() {
           document.getElementById("rpmVal").innerHTML =
-            `${Math.round(S.rpm)} <small>${rpmWord(S.rpm)}</small>`;
+            `${Math.round(S.rpmOut)} <small>${rpmWord(S.rpmOut)}</small>`;
           document.getElementById("voltVal").innerHTML =
             `${S.voltage.toFixed(1)} V <small>${voltWord(S.voltage)}</small>`;
           document.getElementById("voltFill").style.width =
@@ -1645,82 +1912,185 @@
           const dev = DEVICES[S.device];
           const isLed = S.device === "led";
           const led = isLed ? ledState(S.voltage) : null;
+          // the tower, like the LED, uses its power the moment it arrives
+          const isTower = S.device === "tower";
           document.getElementById("statusLabel").textContent = isLed
             ? "LED Status"
-            : "Charging Status";
+            : isTower
+              ? "Tower Status"
+              : "Charging Status";
+
+          const natural = S.source === "natural";
+          const windOn = S.running && S.wind !== "off";
+          const full = !isLed && !isTower && S.chargePct >= 99.5;
+          const pct = Math.round(S.chargePct);
+          const lvl = S.wind === "off" ? "" : WIND[S.wind].label.toLowerCase();
+          const srcWord = natural ? "natural wind" : "blower wind";
+          // The generator alone clears the device's minimum, but the drag of
+          // plugging the device in would pull it back under — so nothing flows.
+          const loadGap = windOn && !S.charging && S.rpm * K_V >= dev.minV;
 
           const badge = document.getElementById("chargeBadge");
           if (isLed) {
             badge.textContent = led.text;
             badge.className = "badge " + led.cls;
+          } else if (isTower) {
+            badge.textContent = S.charging ? "Signal Online" : "Tower Offline";
+            badge.className = "badge " + (S.charging ? "b-on" : "b-off");
+          } else if (full) {
+            badge.textContent = "Fully Charged";
+            badge.className = "badge b-on";
           } else {
             badge.textContent = S.charging ? "Charging" : "Not Charging";
             badge.className = "badge " + (S.charging ? "b-on" : "b-off");
+          }
+
+          const rateVal = document.getElementById("rateVal");
+          if (isLed) {
+            rateVal.innerHTML = "— <small>LED doesn't store</small>";
+          } else if (isTower) {
+            rateVal.innerHTML = "— <small>uses power live</small>";
+          } else if (full) {
+            rateVal.innerHTML = "Full <small>100%</small>";
+          } else if (S.rate < 0.05) {
+            rateVal.innerHTML = "0.0 %/s <small>—</small>";
+          } else {
+            const word = S.rate < SLOW_RATE ? "Slow" : "Good";
+            rateVal.innerHTML = `+${S.rate.toFixed(1)} %/s <small>${word}${natural ? " · gusty" : ""}</small>`;
           }
 
           const note = document.getElementById("devNote");
           if (!S.running) {
             note.textContent = "Select a wind speed and press Start.";
           } else if (S.wind === "off") {
-            note.textContent =
-              "Choose Low, Medium or High to turn the blower on.";
+            note.textContent = natural
+              ? "Choose Low, Medium or High for the strength of the breeze."
+              : "Choose Low, Medium or High to turn the blower on.";
           } else if (isLed) {
-            note.textContent = led.note;
+            note.textContent =
+              led.note + (natural ? " In gusty wind the glow rises and falls." : "");
+          } else if (isTower && S.charging) {
+            note.textContent = natural
+              ? "Power restored! The signal tower is broadcasting — but a lull could cut it off."
+              : "Power restored! Wind energy is now electricity, and the tower is sending its signal.";
+          } else if (isTower && !loadGap && S.wind === "high" && S.rpm < S.targetRpm * 0.95) {
+            note.textContent = `Spinning up to the ${dev.minV.toFixed(1)}V the Signal Tower needs…`;
+          } else if (isTower && !loadGap) {
+            note.textContent = `The Signal Tower is the heaviest load (needs ${dev.minV.toFixed(1)}V+ while it pulls hard on the rotor). It needs strong wind: try High.`;
+          } else if (full) {
+            note.textContent = `Power restored! The ${dev.label} is fully charged. Wind energy is now stored as chemical energy.`;
           } else if (!S.charging) {
-            note.textContent = `Not enough voltage for the ${dev.label} yet (needs ${dev.minV.toFixed(1)}V+). Try more wind, fewer blades, or a lighter load.`;
-          } else {
-            const slowCut = dev.minV * dev.iFactor * 0.65;
-            if (S.current < slowCut) {
-              note.textContent = `Charging, but slowly — the ${dev.label} is a heavy load for this wind speed.`;
+            if (loadGap) {
+              note.textContent = `So close! On its own the generator makes ${S.voltage.toFixed(1)}V, but plugging in the ${dev.label} drags the rotor down below the ${dev.minV.toFixed(1)}V it needs. Increase turbine RPM: more wind or fewer blades.`;
+            } else if (natural && avgWouldConnect() && S.rpm > 15) {
+              note.textContent = `Wind lull: the gust dropped, so the voltage fell below the ${dev.minV.toFixed(1)}V the ${dev.label} needs. Charging resumes when the wind picks up.`;
             } else {
-              note.textContent = `${dev.label} charging at ${Math.round(S.chargePct)}%.`;
+              note.textContent = `Voltage is too low for the ${dev.label} (needs ${dev.minV.toFixed(1)}V+). Increase turbine RPM: more wind, fewer blades, or a lighter load.`;
             }
+          } else if (S.rate < SLOW_RATE) {
+            note.textContent = `Charging, but slowly (${pct}%). The ${dev.label} is a heavy load for this wind speed.`;
+          } else if (natural) {
+            note.textContent = `${dev.label} charging at ${pct}%. The rate rises and falls with the gusts.`;
+          } else {
+            note.textContent = `${dev.label} charging at ${pct}%.`;
           }
 
           const statusHint = document.getElementById("statusHint");
           if (!S.running) {
             statusHint.textContent = "Pick a wind speed, then press Start.";
           } else if (S.wind === "off") {
-            statusHint.textContent =
-              "Blower armed — choose Low, Medium or High.";
+            statusHint.textContent = natural
+              ? "Choose how strong the natural wind is."
+              : "Blower armed — choose Low, Medium or High.";
           } else if (!S.charging) {
-            statusHint.textContent = `Spinning up on ${WIND[S.wind].label.toLowerCase()} wind — waiting for enough voltage.`;
+            statusHint.textContent = `Spinning on ${lvl} ${srcWord} — waiting for enough voltage.`;
           } else if (isLed) {
-            statusHint.textContent = `Lighting the LED on ${WIND[S.wind].label.toLowerCase()} wind.`;
+            statusHint.textContent = `Lighting the LED on ${lvl} ${srcWord}.`;
+          } else if (isTower) {
+            statusHint.textContent = `Powering the signal tower on ${lvl} ${srcWord}.`;
+          } else if (full) {
+            statusHint.textContent = `The ${dev.label} is full. Press Reset to test again.`;
           } else {
-            statusHint.textContent = `Charging the ${dev.label} on ${WIND[S.wind].label.toLowerCase()} wind.`;
+            statusHint.textContent = `Charging the ${dev.label} on ${lvl} ${srcWord}.`;
           }
 
           const modeChip = document.getElementById("modeChip");
           if (!S.running) {
-            modeChip.textContent = "Idle — blower off";
+            modeChip.textContent = natural ? "Idle — turbine braked" : "Idle — blower off";
             modeChip.className = "modechip";
           } else if (S.wind === "off") {
-            modeChip.textContent = "Blower armed — pick a wind speed";
+            modeChip.textContent = natural
+              ? "Calm — pick a wind strength"
+              : "Blower armed — pick a wind speed";
             modeChip.className = "modechip";
           } else {
-            modeChip.textContent = `Running — ${WIND[S.wind].label} wind`;
+            modeChip.textContent = natural
+              ? `Running — ${WIND[S.wind].label} natural wind · gust ${Math.round(S.gust * 100)}%`
+              : `Running — ${WIND[S.wind].label} blower wind`;
             modeChip.className = "modechip run";
           }
 
+          document.getElementById("devIcon").textContent = dev.icon;
+          const hotWind = windOn,
+            hotTurb = S.rpm > 15,
+            hotGen = S.voltage > 0.4,
+            hotWire = S.current > 0.01,
+            hotDev = S.charging;
           document.querySelectorAll("#flowRow .node").forEach((n) => {
             const k = n.dataset.n;
             let hot = false;
-            if (k === "wind") hot = S.running && S.wind !== "off";
-            if (k === "turbine") hot = S.rpm > 15;
-            if (k === "gen") hot = S.voltage > 0.4;
-            if (k === "dev") hot = S.charging;
+            if (k === "wind") hot = hotWind;
+            if (k === "turbine") hot = hotTurb;
+            if (k === "gen") hot = hotGen;
+            if (k === "dev") hot = hotDev;
             n.classList.toggle("hot", hot);
           });
           document.querySelectorAll("#flowRow .arrow").forEach((a, i) => {
-            const seq = [
-              S.running && S.wind !== "off",
-              S.rpm > 15,
-              S.voltage > 0.4,
-            ];
-            a.classList.toggle("hot", seq[i]);
+            a.classList.toggle("hot", [hotWind, hotTurb, hotDev][i]);
+          });
+
+          // live values for the step-by-step energy flow list
+          const V = S.voltage.toFixed(1);
+          const setEf = (id, txt) => {
+            const el = document.getElementById(id);
+            if (el && el.textContent !== txt) el.textContent = txt;
+          };
+          const rpmR = Math.round(S.rpmOut);
+          setEf(
+            "efWind",
+            !windOn ? "none" : natural ? `gust ${Math.round(S.gust * 100)}%` : "steady",
+          );
+          setEf("efBlades", rpmR < 1 ? "still" : `${rpmR} RPM`);
+          setEf("efShaft", rpmR < 1 ? "still" : `${(S.rpmOut / 60).toFixed(1)} turns/s`);
+          setEf("efGen", S.voltage < 0.2 ? "0 V" : `${V} V`);
+          setEf(
+            "efWire",
+            S.current > 0.01 ? `${S.current.toFixed(2)} A` : S.voltage > 0.2 ? `0 A · needs ${dev.minV.toFixed(1)} V` : "0 A",
+          );
+          const DEV_INFO = {
+            led: ["light", "Turns it into light."],
+            battery: ["chemical", "Stores it for later."],
+            phone: ["chemical", "Its battery stores it."],
+            tower: ["radio signal", "Uses it to send a signal."],
+          }[S.device];
+          setEf("efDevIc", dev.icon);
+          setEf("efDevName", dev.label);
+          setEf("efDevForm", DEV_INFO[0]);
+          setEf("efDevDesc", DEV_INFO[1]);
+          setEf(
+            "efDev",
+            isLed
+              ? S.charging ? led.text.replace("LED ", "") : "off"
+              : isTower
+                ? S.charging ? "online" : "offline"
+                : full ? "full" : S.charging ? `${pct}% ↑` : `${pct}%`,
+          );
+          const efHot = { wind: hotWind, blades: hotTurb, shaft: hotTurb, gen: hotGen, wire: hotWire, dev: hotDev };
+          document.querySelectorAll("#efList li").forEach((el) => {
+            el.classList.toggle("hot", !!efHot[el.dataset.s]);
           });
         }
+
 
         /* ---------- drawing ---------- */
         const canvas = document.getElementById("stage");
@@ -1738,7 +2108,10 @@
         const R = 62;
         let W, H, GROUND, SHAFT_X, SHAFT_TOP, SHAFT_BOT;
         let BLOWER_X, BLOWER_Y, TOP_X, TOP_Y, DEV_X, WIRE_END;
-        let JET_X, JET_TOP, JET_BAND, JET_END;
+        let JET_X, JET_Y, JET_END;
+        let ROTOR_TOP = 0,
+          ROTOR_SPAN = 0,
+          SCALE = 1;
 
         function layout() {
           const cw = Math.max(360, Math.round(canvas.clientWidth || DESIGN_W));
@@ -1749,6 +2122,7 @@
           canvas.height = Math.round(ch * dpr);
           const k = Math.min(cw / DESIGN_W, ch / DESIGN_H) * ENLARGE;
           ctx.setTransform(dpr * k, 0, 0, dpr * k, 0, 0);
+          SCALE = k; // CSS px per design unit, for mapping pointer positions
           W = cw / k;
           H = ch / k;
 
@@ -1762,9 +2136,9 @@
           TOP_Y = 66;
           DEV_X = W * 0.845;
           WIRE_END = DEV_X - 10;
-          JET_X = BLOWER_X + 40;
-          JET_TOP = GROUND - 212;
-          JET_BAND = 90;
+          // the blower's air leaves its front face at the height of the fan hub
+          JET_X = BLOWER_X + 46;
+          JET_Y = BLOWER_Y - 2;
           JET_END = SHAFT_X - 30;
         }
 
@@ -1827,19 +2201,129 @@
           ctx.fillText("MINI BLOWER", cx, cy + 70);
         }
 
+        // Wind is drawn as flowing streaks: each one fades in from its tail,
+        // ends in a small arrow tip (the brief asks for wind arrows), and fades
+        // out just before it reaches the blades. Blower streaks leave the fan
+        // face and widen slightly; natural-wind streaks are long and wavy and
+        // cover the whole height of the rotor.
+        function streakY(p, x) {
+          if (p.wavy) return p.y0 + Math.sin(x * 0.022 + p.ph) * 7;
+          const prog = Math.max(0, Math.min(1, (x - JET_X) / (JET_END - JET_X)));
+          return JET_Y + p.lane * (18 + 24 * prog);
+        }
+        function streakAlpha(p, x) {
+          const start = p.wavy ? -10 : JET_X;
+          const fadeIn = Math.max(0, Math.min(1, (x - start) / 18));
+          const fadeOut = Math.max(0, Math.min(1, (JET_END - x) / 45));
+          const base = p.wavy ? 0.45 + 0.4 * Math.min(1, S.gust) : 0.85;
+          return base * Math.min(fadeIn, fadeOut);
+        }
         function drawWindParticles() {
-          ctx.strokeStyle = "rgba(143,194,255,.85)";
-          ctx.lineWidth = 3;
           ctx.lineCap = "round";
+          const SEG = 8;
           S.particles.forEach((p) => {
+            const start = p.wavy ? -10 : JET_X;
+            ctx.lineWidth = p.wavy ? 2 : 2.4;
+            for (let i = 0; i < SEG; i++) {
+              const x0 = p.x - p.len + (p.len * i) / SEG,
+                x1 = p.x - p.len + (p.len * (i + 1)) / SEG;
+              if (x1 < start || x0 > JET_END) continue;
+              const a = streakAlpha(p, x1) * ((i + 1) / SEG);
+              if (a < 0.02) continue;
+              ctx.strokeStyle = `rgba(143,194,255,${a})`;
+              ctx.beginPath();
+              ctx.moveTo(x0, streakY(p, x0));
+              ctx.lineTo(x1, streakY(p, x1));
+              ctx.stroke();
+            }
+            // small arrow tip at the head
+            const a = streakAlpha(p, p.x);
+            if (a > 0.05) {
+              const y = streakY(p, p.x),
+                dy = streakY(p, p.x + 1) - y;
+              const ang = Math.atan2(dy, 1);
+              ctx.save();
+              ctx.translate(p.x, y);
+              ctx.rotate(ang);
+              ctx.strokeStyle = `rgba(143,194,255,${a})`;
+              ctx.beginPath();
+              ctx.moveTo(-5, -3.5);
+              ctx.lineTo(0, 0);
+              ctx.lineTo(-5, 3.5);
+              ctx.stroke();
+              ctx.restore();
+            }
+          });
+        }
+
+        // Natural wind has no machine: a windsock shows its strength (it
+        // stretches out in a gust and droops in a lull) and clouds drift by.
+        function drawClouds() {
+          const span = W + 160;
+          const set = [
+            { o: 0, y: 34, s: 1 },
+            { o: span * 0.38, y: 62, s: 0.75 },
+            { o: span * 0.7, y: 26, s: 0.9 },
+          ];
+          ctx.fillStyle = "rgba(241,232,210,.12)";
+          ctx.strokeStyle = "rgba(241,232,210,.35)";
+          ctx.lineWidth = 1.5;
+          set.forEach((c) => {
+            const x = ((c.o + S.cloudX * c.s) % span) - 80;
             ctx.beginPath();
-            ctx.moveTo(p.x - 16, p.y);
-            ctx.lineTo(p.x, p.y);
-            ctx.moveTo(p.x - 6, p.y - 5);
-            ctx.lineTo(p.x, p.y);
-            ctx.lineTo(p.x - 6, p.y + 5);
+            ctx.ellipse(x, c.y, 26 * c.s, 10 * c.s, 0, 0, Math.PI * 2);
+            ctx.ellipse(x + 16 * c.s, c.y - 7 * c.s, 16 * c.s, 10 * c.s, 0, 0, Math.PI * 2);
+            ctx.ellipse(x - 14 * c.s, c.y - 4 * c.s, 12 * c.s, 8 * c.s, 0, 0, Math.PI * 2);
+            ctx.fill();
             ctx.stroke();
           });
+        }
+
+        function drawWindsock() {
+          const px = BLOWER_X,
+            top = GROUND - 132;
+          ctx.strokeStyle = "#b9c4ca";
+          ctx.lineWidth = 4;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(px, GROUND);
+          ctx.lineTo(px, top);
+          ctx.stroke();
+          const s = Math.max(0, Math.min(1, S.sockS));
+          const droop = (1 - s) * 1.25 + Math.sin(S.clock * 9) * 0.05 * s;
+          ctx.save();
+          ctx.translate(px, top + 4);
+          ctx.rotate(droop);
+          const seg = 15;
+          for (let i = 0; i < 4; i++) {
+            const h0 = 16 - i * 2.2,
+              h1 = 16 - (i + 1) * 2.2;
+            ctx.beginPath();
+            ctx.moveTo(i * seg, -h0 / 2);
+            ctx.lineTo((i + 1) * seg, -h1 / 2);
+            ctx.lineTo((i + 1) * seg, h1 / 2);
+            ctx.lineTo(i * seg, h0 / 2);
+            ctx.closePath();
+            ctx.fillStyle = i % 2 ? "#f1e8d2" : "#e8590c";
+            ctx.fill();
+          }
+          ctx.strokeStyle = "#4c5c6b";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(0, -9);
+          ctx.lineTo(0, 9);
+          ctx.stroke();
+          ctx.restore();
+          ctx.fillStyle = "#e8dcc0";
+          ctx.font = "700 10px Rajdhani, sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText("NATURAL WIND", px, GROUND + 16);
+          // gust meter text above the sock
+          if (S.windNow > 0) {
+            ctx.fillStyle = "rgba(241,232,210,.85)";
+            ctx.font = "600 10px 'IBM Plex Mono', monospace";
+            ctx.fillText(`gust ${Math.round(S.gust * 100)}%`, px + 20, top - 12);
+          }
         }
 
         function roundRect(c, x, y, w, h, r) {
@@ -1868,9 +2352,9 @@
         const BLADE_COUNT = 2;
         // Bolting on another segment builds a taller machine, not a fatter one,
         // so the blade count drives height alone and the rotor keeps its
-        // diameter: 2 reads as a stubby rotor, 4 as a tall one. SHAFT_TOP is the
-        // top at the middle setting; the others work out from it.
-        const HEIGHT_MOD = { 2: 0.82, 3: 1, 4: 1.18 };
+        // diameter: 2 reads as a stubby rotor, 5 as a tall one. The tallest
+        // (5) is held to the old 4-blade height so it still fits the stage.
+        const HEIGHT_MOD = { 2: 0.8, 3: 0.93, 4: 1.06, 5: 1.19 };
         const TWIST_PER_STAGE = (2 * Math.PI) / BLADE_COUNT; // one wrap
         const ARC_STEPS = 9; // samples across one blade's curve
         const FACET_DEG = 9; // height sampling, held constant across settings
@@ -1958,6 +2442,8 @@
           // grown off the base plate, so the foot stays put on the mast
           const span = (SHAFT_BOT - SHAFT_TOP) * HEIGHT_MOD[stages];
           const topY = SHAFT_BOT - span;
+          ROTOR_TOP = topY; // the parts labels point at the real rotor
+          ROTOR_SPAN = span;
           const stageSpan = span / stages;
           const lifts = Math.round(
             (TWIST_PER_STAGE * 180) / Math.PI / FACET_DEG,
@@ -2130,6 +2616,34 @@
           ctx.font = "700 9px Rajdhani, sans-serif";
           ctx.textAlign = "center";
           ctx.fillText("TOP VIEW", cx, cy + ring + 26);
+
+          // Wind arrow on the upwind side. Natural wind swings its direction;
+          // the rotor above keeps turning the same way — that's the point.
+          if (S.windNow > 0) {
+            const d = S.dir;
+            const ux = Math.cos(d),
+              uy = Math.sin(d);
+            const r0 = ring + 34,
+              r1 = ring + 17;
+            const tx = cx - ux * r0,
+              ty = cy - uy * r0,
+              hx = cx - ux * r1,
+              hy = cy - uy * r1;
+            ctx.strokeStyle = "#8fc2ff";
+            ctx.fillStyle = "#8fc2ff";
+            ctx.lineWidth = 3;
+            ctx.lineCap = "round";
+            ctx.beginPath();
+            ctx.moveTo(tx, ty);
+            ctx.lineTo(hx, hy);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(hx + ux * 2, hy + uy * 2);
+            ctx.lineTo(hx - ux * 7 - uy * 5, hy - uy * 7 + ux * 5);
+            ctx.lineTo(hx - ux * 7 + uy * 5, hy - uy * 7 - ux * 5);
+            ctx.closePath();
+            ctx.fill();
+          }
         }
 
         function drawGenerator() {
@@ -2224,28 +2738,10 @@
             ctx.font = "700 11px Rajdhani, sans-serif";
             ctx.textAlign = "center";
             ctx.fillText(`${Math.round(S.chargePct)}%`, cx, by - 14);
+          } else if (S.device === "tower") {
+            drawTower(cx, base);
           } else {
-            const gw = 46,
-              gh = 64,
-              gx = cx - gw / 2,
-              gy = base - gh - 6;
-            ctx.fillStyle = "#fcfdfe";
-            ctx.strokeStyle = "#4c5c6b";
-            ctx.lineWidth = 2.5;
-            roundRect(ctx, gx, gy, gw, gh, 9);
-            ctx.fill();
-            ctx.stroke();
-            ctx.fillStyle = S.charging ? "#cfe8cf" : "#e4e8eb";
-            roundRect(ctx, gx + 5, gy + 7, gw - 10, gh - 22, 4);
-            ctx.fill();
-            ctx.fillStyle = S.charging ? "#006300" : "#8a949d";
-            ctx.font = "700 10px Rajdhani, sans-serif";
-            ctx.textAlign = "center";
-            ctx.fillText(
-              S.charging ? `${Math.round(S.chargePct)}%` : "OFF",
-              cx,
-              gy + gh / 2 + 3,
-            );
+            drawPhone(cx, base);
           }
           ctx.fillStyle = "#e8dcc0";
           ctx.font = "700 10px Rajdhani, sans-serif";
@@ -2255,15 +2751,337 @@
           ctx.fillRect(cx - 26, base - 2, 52, 6);
         }
 
+        // A smartphone on its stand with a USB plug at the bottom. While
+        // charging its screen wakes up: a battery icon fills with a shimmer
+        // rising through it, a pulsing lightning bolt, and the percentage.
+        function drawPhone(cx, base) {
+          const pw = 48,
+            ph = 88,
+            px = cx - pw / 2,
+            py = base - ph - 8;
+          const pct = S.chargePct;
+          const full = pct >= 99.5;
+          const awake = S.charging || full;
+          const pulse = 0.5 + 0.5 * Math.sin(S.clock * 4);
+
+          if (S.charging && !full) {
+            ctx.fillStyle = `rgba(95,217,122,${0.12 + 0.14 * pulse})`;
+            roundRect(ctx, px - 6, py - 6, pw + 12, ph + 12, 14);
+            ctx.fill();
+          }
+          // USB plug + cable stub into the bottom port
+          ctx.fillStyle = "#8a949d";
+          ctx.fillRect(cx - 5, py + ph - 1, 10, 7);
+          // body
+          ctx.fillStyle = "#17293b";
+          ctx.strokeStyle = "#8a949d";
+          ctx.lineWidth = 2;
+          roundRect(ctx, px, py, pw, ph, 9);
+          ctx.fill();
+          ctx.stroke();
+          // speaker slot
+          ctx.fillStyle = "#4c5c6b";
+          roundRect(ctx, cx - 7, py + 3, 14, 3, 1.5);
+          ctx.fill();
+          // screen
+          const sx = px + 4,
+            sy = py + 9,
+            sw = pw - 8,
+            sh = ph - 17;
+          if (awake) {
+            const g = ctx.createLinearGradient(0, sy, 0, sy + sh);
+            g.addColorStop(0, "#1d4560");
+            g.addColorStop(1, "#0d2232");
+            ctx.fillStyle = g;
+          } else {
+            ctx.fillStyle = "#0b141b";
+          }
+          roundRect(ctx, sx, sy, sw, sh, 4);
+          ctx.fill();
+          // home bar
+          ctx.fillStyle = "#4c5c6b";
+          roundRect(ctx, cx - 8, py + ph - 5, 16, 2, 1);
+          ctx.fill();
+
+          // battery icon
+          const bw = 20,
+            bh = 34,
+            bx = cx - bw / 2,
+            by = sy + 12;
+          const ink = awake ? "#f1e8d2" : "#3a4954";
+          ctx.strokeStyle = ink;
+          ctx.lineWidth = 1.8;
+          roundRect(ctx, bx, by, bw, bh, 3);
+          ctx.stroke();
+          ctx.fillStyle = ink;
+          ctx.fillRect(cx - 4, by - 3, 8, 3);
+          const inner = bh - 4;
+          const fh = (pct / 100) * inner;
+          if (fh > 0.5) {
+            ctx.fillStyle = awake
+              ? pct < 20
+                ? "#d03b3b"
+                : pct < 50
+                  ? "#fab219"
+                  : "#5fd97a"
+              : "#26402c";
+            ctx.fillRect(bx + 2, by + 2 + inner - fh, bw - 4, fh);
+            // shimmer rising through the charge
+            if (S.charging && !full) {
+              ctx.save();
+              ctx.beginPath();
+              ctx.rect(bx + 2, by + 2 + inner - fh, bw - 4, fh);
+              ctx.clip();
+              const yy = by + 2 + inner - ((S.clock * 18) % (fh + 8));
+              ctx.fillStyle = "rgba(255,255,255,.35)";
+              ctx.fillRect(bx + 2, yy, bw - 4, 4);
+              ctx.restore();
+            }
+          }
+          // lightning bolt
+          if (S.charging && !full) {
+            const bcx = cx,
+              bcy = by + bh / 2;
+            ctx.beginPath();
+            ctx.moveTo(bcx + 2, bcy - 11);
+            ctx.lineTo(bcx - 5, bcy + 1);
+            ctx.lineTo(bcx, bcy + 1);
+            ctx.lineTo(bcx - 2, bcy + 11);
+            ctx.lineTo(bcx + 5, bcy - 2);
+            ctx.lineTo(bcx, bcy - 2);
+            ctx.closePath();
+            ctx.fillStyle = `rgba(255,226,110,${0.55 + 0.45 * pulse})`;
+            ctx.fill();
+            ctx.strokeStyle = "#3d2c00";
+            ctx.lineWidth = 1;
+            ctx.stroke();
+          } else if (full) {
+            ctx.strokeStyle = "#17293b";
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            ctx.moveTo(cx - 5, by + bh / 2);
+            ctx.lineTo(cx - 1, by + bh / 2 + 4);
+            ctx.lineTo(cx + 6, by + bh / 2 - 5);
+            ctx.stroke();
+          }
+          // percentage + caption
+          ctx.textAlign = "center";
+          ctx.fillStyle = awake ? "#f1e8d2" : "#3a4954";
+          ctx.font = "600 10px 'IBM Plex Mono', monospace";
+          ctx.fillText(`${Math.round(pct)}%`, cx, by + bh + 13);
+          let caption = "";
+          if (full) caption = "FULL";
+          else if (S.charging) caption = "CHARGING";
+          else if (S.running && S.wind !== "off") caption = "LOW VOLT";
+          if (caption) {
+            ctx.font = "700 7.5px Rajdhani, sans-serif";
+            ctx.fillStyle = full || S.charging ? "#5fd97a" : "#d98c6a";
+            ctx.fillText(caption, cx, sy + 8);
+          }
+        }
+
+        // The island's signal tower: a lattice mast with a dish. Powered, its
+        // beacon blinks and radio waves pulse out from the top.
+        function drawTower(cx, base) {
+          const top = base - 118,
+            on = S.charging;
+          ctx.strokeStyle = "#b9c4ca";
+          ctx.lineWidth = 2.5;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(cx - 20, base);
+          ctx.lineTo(cx - 5, top + 14);
+          ctx.moveTo(cx + 20, base);
+          ctx.lineTo(cx + 5, top + 14);
+          ctx.stroke();
+          // cross bracing
+          ctx.lineWidth = 1.3;
+          ctx.beginPath();
+          const n = 5;
+          for (let i = 0; i < n; i++) {
+            const y0 = base - (i * (base - top - 14)) / n,
+              y1 = base - ((i + 1) * (base - top - 14)) / n;
+            const w0 = 20 - (15 * (base - y0)) / (base - top - 14),
+              w1 = 20 - (15 * (base - y1)) / (base - top - 14);
+            ctx.moveTo(cx - w0, y0);
+            ctx.lineTo(cx + w1, y1);
+            ctx.moveTo(cx + w0, y0);
+            ctx.lineTo(cx - w1, y1);
+          }
+          ctx.stroke();
+          // mast + dish
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.moveTo(cx, top + 14);
+          ctx.lineTo(cx, top - 6);
+          ctx.stroke();
+          ctx.fillStyle = "#e3eefb";
+          ctx.strokeStyle = "#4c5c6b";
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.ellipse(cx - 9, top + 24, 4, 9, -0.3, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          // beacon
+          const blink = on && Math.sin(S.clock * 6) > 0;
+          ctx.beginPath();
+          ctx.arc(cx, top - 8, 4.5, 0, Math.PI * 2);
+          ctx.fillStyle = blink ? "#ff5a4a" : on ? "#8a2d24" : "#4c5c6b";
+          ctx.fill();
+          if (blink) {
+            ctx.beginPath();
+            ctx.arc(cx, top - 8, 9, 0, Math.PI * 2);
+            ctx.fillStyle = "rgba(255,90,74,.25)";
+            ctx.fill();
+          }
+          // radio waves travelling outwards
+          if (on) {
+            ctx.lineWidth = 2;
+            for (let k = 0; k < 3; k++) {
+              const ph = (S.clock * 0.9 + k / 3) % 1;
+              const r = 10 + ph * 26;
+              ctx.strokeStyle = `rgba(143,194,255,${(1 - ph) * 0.9})`;
+              ctx.beginPath();
+              ctx.arc(cx, top - 8, r, -Math.PI * 0.8, -Math.PI * 0.2);
+              ctx.stroke();
+            }
+          }
+          ctx.textAlign = "center";
+          ctx.font = "700 8px Rajdhani, sans-serif";
+          ctx.fillStyle = on ? "#5fd97a" : "#d98c6a";
+          ctx.fillText(on ? "ONLINE" : S.running && S.wind !== "off" ? "OFFLINE" : "", cx + 30, top + 40);
+        }
+
+        // "Show Parts": the parts students collect and assemble in the game,
+        // each pointed at on the real drawing with its one-line job.
+        function partTag(ax, ay, lx, ly, align, title, role) {
+          ctx.font = "700 10px Rajdhani, sans-serif";
+          const tw = ctx.measureText(title).width;
+          ctx.font = "600 9px Rajdhani, sans-serif";
+          const rw = ctx.measureText(role).width;
+          const w = Math.max(tw, rw) + 12,
+            h = 26;
+          const x = align === "right" ? lx - w : align === "center" ? lx - w / 2 : lx;
+          const y = ly - h / 2;
+          // leader line to the nearest side of the tag
+          const ex = Math.max(x, Math.min(x + w, ax)),
+            ey = Math.max(y, Math.min(y + h, ay));
+          ctx.strokeStyle = "rgba(255,211,138,.85)";
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.moveTo(ax, ay);
+          ctx.lineTo(ex, ey);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(ax, ay, 2.6, 0, Math.PI * 2);
+          ctx.fillStyle = "#ffd38a";
+          ctx.fill();
+          ctx.fillStyle = "rgba(14,22,26,.88)";
+          ctx.strokeStyle = "rgba(255,211,138,.7)";
+          roundRect(ctx, x, y, w, h, 5);
+          ctx.fill();
+          ctx.stroke();
+          ctx.textAlign = "left";
+          ctx.fillStyle = "#ffd38a";
+          ctx.font = "700 10px Rajdhani, sans-serif";
+          ctx.fillText(title, x + 6, y + 11);
+          ctx.fillStyle = "#f1e8d2";
+          ctx.font = "600 9px Rajdhani, sans-serif";
+          ctx.fillText(role, x + 6, y + 21);
+        }
+
+        // Parts are labelled on demand: hover (or tap) any part of the scene and
+        // its tag appears, pointing at it, with the job it does.
+        function partTags() {
+          const midY = ROTOR_TOP + ROTOR_SPAN * 0.5;
+          const devRole = {
+            led: "turns electricity into light",
+            battery: "stores the energy",
+            phone: "stores the energy",
+            tower: "sends the signal",
+          }[S.device];
+          const natural = S.source === "natural";
+          return {
+            blades: [SHAFT_X + R * 0.85, midY - 30, SHAFT_X + R + 22, midY - 70, "left", "Curved Darrieus blades", "catch the wind"],
+            shaft: [SHAFT_X, ROTOR_TOP + 4, SHAFT_X - R - 18, ROTOR_TOP + 10, "right", "Vertical shaft", "carries the spin down"],
+            hub: [SHAFT_X - R * 0.3, SHAFT_BOT, SHAFT_X - R - 18, SHAFT_BOT - 46, "right", "Rotor hub / bearing", "lets it spin smoothly"],
+            gen: [SHAFT_X + 34, GROUND - 18, SHAFT_X + R + 22, GROUND - 60, "left", "Generator", "spin → electricity"],
+            base: [SHAFT_X - 30, GROUND - 1, SHAFT_X - 62, GROUND + 22, "right", "Turbine base", "holds the turbine up"],
+            wire: [(SHAFT_X + WIRE_END) / 2 + 10, GROUND - 4, (SHAFT_X + WIRE_END) / 2 + 20, GROUND + 26, "center", "Wires", "carry the current"],
+            dev: [DEV_X + 22, GROUND - 60, DEV_X - 6, GROUND - 168, "center", DEVICES[S.device].label, devRole],
+            src: natural
+              ? [BLOWER_X + 30, GROUND - 128, BLOWER_X + 10, GROUND - 175, "left", "Natural wind", "free, but gusty"]
+              : [BLOWER_X, BLOWER_Y - 40, BLOWER_X - 30, BLOWER_Y - 70, "left", "Mini blower", "makes a steady wind"],
+            top: [TOP_X - 30, TOP_Y + 30, TOP_X - 52, TOP_Y + 74, "right", "Top view", "looking down on the rotor"],
+          };
+        }
+
+        // which part (if any) is under a point in design units
+        function partAt(x, y) {
+          const dx = x - SHAFT_X;
+          if (Math.hypot(x - TOP_X, y - TOP_Y) < 46) return "top";
+          if (S.source === "natural") {
+            if (x > BLOWER_X - 10 && x < BLOWER_X + 70 && y > GROUND - 150 && y < GROUND) return "src";
+          } else if (Math.abs(x - BLOWER_X) < 48 && y > BLOWER_Y - 42 && y < BLOWER_Y + 58) return "src";
+          if (Math.abs(dx) < 36 && y > GROUND - 36 && y <= GROUND + 2) return "gen";
+          if (Math.abs(dx) < 46 && y > GROUND + 2 && y < GROUND + 16) return "base";
+          if (Math.abs(dx) < R * 0.6 && Math.abs(y - SHAFT_BOT) < 6) return "hub";
+          if (Math.abs(dx) < 6 && y > ROTOR_TOP - 8 && y < SHAFT_BOT) return "shaft";
+          if (Math.abs(dx) < R + 4 && y > ROTOR_TOP && y < SHAFT_BOT) return "blades";
+          if (Math.abs(x - DEV_X) < 32 && y > GROUND - 135 && y < GROUND + 4) return "dev";
+          // wires: near the curve from the generator to the device
+          for (let i = 0; i <= 24; i++) {
+            const t = i / 24,
+              u = 1 - t;
+            const bx = u * u * u * SHAFT_X + 3 * u * u * t * (SHAFT_X + 40) + 3 * u * t * t * (WIRE_END - 40) + t * t * t * WIRE_END;
+            const by = u * u * u * (GROUND - 16) + 3 * u * u * t * (GROUND + 6) + 3 * u * t * t * (GROUND + 6) + t * t * t * (GROUND - 16);
+            if (Math.hypot(x - bx, y - by) < 7) return "wire";
+          }
+          return null;
+        }
+
+        function drawParts() {
+          if (!S.hover) {
+            // a quiet reminder that the scene can be explored
+            ctx.textAlign = "left";
+            ctx.font = "600 10px Rajdhani, sans-serif";
+            ctx.fillStyle = "rgba(241,232,210,.6)";
+            ctx.fillText("ⓘ Hover or tap any part to see what it does", 10, 16);
+            return;
+          }
+          const t = partTags()[S.hover];
+          if (t) partTag(...t);
+        }
+
+        {
+          const toDesign = (e) => {
+            const r = canvas.getBoundingClientRect();
+            return [(e.clientX - r.left) / SCALE, (e.clientY - r.top) / SCALE];
+          };
+          const pick = (e) => {
+            const [x, y] = toDesign(e);
+            S.hover = partAt(x, y);
+            canvas.style.cursor = S.hover ? "pointer" : "default";
+          };
+          canvas.addEventListener("pointermove", pick);
+          canvas.addEventListener("pointerdown", pick); // tap on touch screens
+          canvas.addEventListener("pointerleave", (e) => {
+            if (e.pointerType === "mouse") S.hover = null;
+          });
+        }
+
         function draw() {
           drawSky();
+          if (S.source === "natural") drawClouds();
           drawWindParticles();
-          drawBlower();
+          if (S.source === "natural") drawWindsock();
+          else drawBlower();
           drawTurbine();
           drawTopView();
           drawGenerator();
           drawWire();
           drawDevice();
+          drawParts();
         }
 
         /* ---------- loop ---------- */
@@ -2329,7 +3147,7 @@
               b.type = "button";
               b.className = "fw-tab-btn";
               b.dataset.tab = t;
-              b.textContent = t === "use" ? "How To Use" : (t === "learn" ? "What You'll Learn" : t);
+              b.textContent = t === "use" ? "How To Use" : (t === "learn" ? "What You'll Learn" : (t === "flow" ? "Energy Flow" : t));
               actions.appendChild(b);
               tabBtns.push(b);
             });
