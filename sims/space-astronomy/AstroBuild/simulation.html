@@ -2856,9 +2856,19 @@
           H.push({ g: bg, color: tint(hairC, 0.92) }, { g: sphereAt(0.021, 0, 0.121, 0.094, 1.7, 0.42, 0.7, 12, 8), color: tint(hairC, 0.92) });
         }
         if (o.cap) {
-          const cg = new THREE.SphereGeometry(0.111, 28, 10, 0, TAU, 0, Math.PI / 2); cg.scale(0.92, 0.86, 1.0); cg.translate(0, 0.192, -0.004);
-          const bill = new THREE.CylinderGeometry(0.1, 0.1, 0.008, 24, 1, false, -0.95, 1.9); bill.scale(1, 1, 1.05); bill.rotateX(0.12); bill.translate(0, 0.19, 0.03);
-          H.push({ g: cg, color: o.cap }, { g: bill, color: tint(o.cap, 0.9) }, { g: sphereAt(0.012, 0, 0.29, 0, 1, 0.5, 1), color: tint(o.cap, 0.8) });
+          // the crown: down over the forehead in front, lower at the back and sides so it covers the hair
+          const cg = new THREE.SphereGeometry(0.111, 32, 14, 0, TAU, 0, Math.PI / 2);
+          { const CP = cg.attributes.position; for (let i = 0; i < CP.count; i++) { const x = CP.getX(i), y = CP.getY(i), z = CP.getZ(i); const low = 1 - y / 0.111; CP.setY(i, y - low * low * (0.012 + 0.03 * smooth01(0.02, -0.09, z))); } cg.computeVertexNormals(); }
+          cg.scale(0.94, 0.86, 1.0); cg.translate(0, 0.19, -0.004);
+          // a band round the bottom edge, so the crown sits on the head instead of ending in a raw edge
+          const band = new THREE.TorusGeometry(0.104, 0.007, 8, 40); band.rotateX(Math.PI / 2); band.scale(0.94, 1, 1.0);
+          { const BP = band.attributes.position; for (let i = 0; i < BP.count; i++) { const z = BP.getZ(i); BP.setY(i, BP.getY(i) - 0.012 - 0.03 * smooth01(0.02, -0.09, z)); } band.computeVertexNormals(); }
+          band.translate(0, 0.19, -0.004);
+          // the peak: joined to the front of the crown, curved a little and tipped down over the eyes
+          const bill = new THREE.CylinderGeometry(0.15, 0.15, 0.009, 28, 1, false, -0.66, 1.32);
+          { const BP = bill.attributes.position; for (let i = 0; i < BP.count; i++) { const x = BP.getX(i), z = BP.getZ(i); BP.setY(i, BP.getY(i) - 0.25 * x * x); } bill.computeVertexNormals(); }
+          bill.translate(0, 0, 0.0); bill.rotateX(0.1); bill.translate(0, 0.179, 0);
+          H.push({ g: cg, color: o.cap }, { g: band, color: tint(o.cap, 0.85) }, { g: bill, color: tint(o.cap, 0.9) }, { g: sphereAt(0.012, 0, 0.286, -0.004, 1, 0.5, 1), color: tint(o.cap, 0.8) });
         }
         if (o.headset) {
           const band = new THREE.TorusGeometry(0.108, 0.008, 6, 24, Math.PI); band.translate(0, 0.172, 0);
@@ -4658,12 +4668,32 @@
       const playerBlob = makeBlob();
       const PLAYER_MATS = [];
       player.root.traverse((o) => { if (o.isMesh && o.material && o.material.visible !== false) { o.material = o.material.clone(); PLAYER_MATS.push(o.material); } });
+      // fading out needs a depth pass first: a copy of each part that writes depth only, drawn before the faded
+      // colours, so only the outer surface shows (never the eyes inside the head or the neck inside the collar)
+      const PLAYER_DEPTH = [];
+      {
+        const dm = new THREE.MeshBasicMaterial({ colorWrite: false, transparent: true, depthWrite: true });
+        const dms = new THREE.MeshBasicMaterial({ colorWrite: false, transparent: true, depthWrite: true, skinning: true });
+        const parts = [];
+        player.root.traverse((o) => { if (o.isMesh && PLAYER_MATS.includes(o.material)) parts.push(o); });
+        for (const o of parts) {
+          let d;
+          if (o.isSkinnedMesh) { d = new THREE.SkinnedMesh(o.geometry, dms); d.bind(o.skeleton, o.bindMatrix); d.frustumCulled = false; }
+          else { d = new THREE.Mesh(o.geometry, dm); d.position.copy(o.position); d.quaternion.copy(o.quaternion); d.scale.copy(o.scale); }
+          d.renderOrder = -1; d.visible = false; d.castShadow = d.receiveShadow = false; d.raycast = () => {};
+          d.userData.src = o;
+          o.parent.add(d);
+          PLAYER_DEPTH.push(d);
+          o.renderOrder = 1;
+        }
+      }
       let playerOp = 1;
       function setPlayerOpacity(op) {
         player.root.visible = op > 0.04;
         if (Math.abs(op - playerOp) < 0.01 && (op >= 0.99) === (playerOp >= 0.99)) return;
         playerOp = op;
         for (const m of PLAYER_MATS) { m.transparent = op < 0.99; m.opacity = op; m.depthWrite = op >= 0.99; }
+        for (const d of PLAYER_DEPTH) d.visible = op < 0.99 && d.userData.src.visible;
       }
       playerBlob.visible = false;
       station.add(playerBlob);
