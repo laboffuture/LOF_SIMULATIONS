@@ -1654,25 +1654,40 @@
         "            mix(mix(h3(i + vec3(0,0,1)), h3(i + vec3(1,0,1)), f.x), mix(h3(i + vec3(0,1,1)), h3(i + vec3(1,1,1)), f.x), f.y), f.z); }",
         "float fbm(vec3 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 5; i++){ s += a * vn(p); p = p * 2.03 + 1.7; a *= 0.5; } return s; }",
       ].join("\n");
+      const GLSL_CLOUD = [
+        "float belt(vec3 p){ float lat = abs(p.y); return 0.55 + 0.25 * (1.0 - smoothstep(0.0, 0.18, lat)) + 0.25 * smoothstep(0.55, 0.8, lat) - 0.15 * smoothstep(0.2, 0.4, lat); }",
+        "float cloudN(vec3 p){ vec3 q = p * 4.5 + vec3(fbm(p * 3.0), fbm(p * 3.0 + 4.0), fbm(p * 3.0 + 8.0)) * 1.6;",
+        " return (fbm(q) * 0.62 + fbm(q * 4.0 + 2.0) * 0.24 + fbm(q * 13.0 + 6.0) * 0.14) * belt(p) + 0.16; }",
+        // the same field with the fine octaves left out (for the soft shadows on the ground: half the work)
+        "float fbm3(vec3 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 3; i++){ s += a * vn(p); p = p * 2.03 + 1.7; a *= 0.5; } return s + 0.11; }",
+        "float cloudLo(vec3 p){ vec3 q = p * 4.5 + vec3(fbm3(p * 3.0), fbm3(p * 3.0 + 4.0), fbm3(p * 3.0 + 8.0)) * 1.6;",
+        " return (fbm3(q) * 0.62 + fbm3(q * 4.0 + 2.0) * 0.24 + 0.07) * belt(p) + 0.16; }",
+      ].join("\n");
       function earthMaterial() {
         return new THREE.ShaderMaterial({
-          uniforms: { sunDir: { value: V3(0, 1, 0) }, cities: { value: 1 }, map: { value: EARTH_MAP } },
+          uniforms: { sunDir: { value: V3(0, 1, 0) }, cities: { value: 1 }, map: { value: EARTH_MAP }, cloudRot: { value: 0 } },
           vertexShader: [
-            "varying vec3 vP; varying vec3 vN; varying vec3 vW; varying vec3 vC;",
+            "uniform vec3 sunDir; varying vec3 vP; varying vec3 vN; varying vec3 vW; varying vec3 vC; varying vec3 vS;",
             "void main(){ vP = position; vN = normalize(mat3(modelMatrix) * normal); vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; vC = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;",
+            "vS = normalize(sunDir * mat3(modelMatrix));",
             "gl_Position = projectionMatrix * viewMatrix * w; }",
           ].join("\n"),
           fragmentShader: [
-            "uniform vec3 sunDir; uniform float cities; uniform sampler2D map; varying vec3 vP; varying vec3 vN; varying vec3 vW; varying vec3 vC;",
+            "uniform vec3 sunDir; uniform float cities; uniform sampler2D map; uniform float cloudRot; varying vec3 vP; varying vec3 vN; varying vec3 vW; varying vec3 vC; varying vec3 vS;",
             GLSL_NOISE,
+            GLSL_CLOUD,
+            // mountain ridges (two scales), for the relief and its shading
+            "float ridges(vec3 p){ float r1 = 1.0 - abs(2.0 * vn(p * 60.0) - 1.0), r2 = 1.0 - abs(2.0 * vn(p * 150.0 + 3.0) - 1.0); return r1 * r1 * 0.65 + r2 * r2 * 0.35; }",
             "void main(){",
             " vec3 p = normalize(vP); vec3 N = normalize(vN); vec3 V = normalize(cameraPosition - vW);",
             " float lat = asin(clamp(p.y, -1.0, 1.0)); float lon = atan(-p.z, p.x);",
             " float n1 = fbm(p * 7.0), n2 = fbm(p * 23.0 + 5.0);",
             " vec2 uv = vec2(lon / 6.2831853 + 0.5, 0.5 - lat / 3.1415927) + (vec2(n1, fbm(p * 7.0 + 9.0)) - 0.5) * vec2(0.018, 0.03);",
             " vec4 m = texture2D(map, uv);",
-            " float coast = m.r + (n2 - 0.5) * 0.42;",
-            " float land = smoothstep(0.47, 0.53, coast);",
+            " float near = 1.0 - smoothstep(0.12, 0.55, length(cameraPosition - vW) / length(vW - vC));",
+            // close up the coastline gets finer bays and headlands, and a crisp edge
+            " float coast = m.r + (n2 - 0.5) * 0.42 + near * ((fbm(p * 95.0 + 31.0) - 0.5) * 0.16 + (vn(p * 400.0) - 0.5) * 0.04);",
+            " float land = smoothstep(mix(0.47, 0.495, near), mix(0.53, 0.505, near), coast);",
             " float alat = abs(lat) * 57.29578;",
             // seas: deep blue, turquoise over the shelves near the coasts
             " vec3 deep = mix(vec3(0.015, 0.09, 0.27), vec3(0.02, 0.16, 0.38), n1);",
@@ -1684,23 +1699,47 @@
             " vec3 dune = mix(vec3(0.83, 0.64, 0.38), vec3(0.72, 0.47, 0.27), n2);",
             " g = mix(g, dune, smoothstep(0.25, 0.75, m.g + (n1 - 0.5) * 0.5));",
             " float ice = max(smoothstep(0.3, 0.7, m.b + (n2 - 0.5) * 0.4), smoothstep(70.0, 76.0, alat + (n1 - 0.5) * 8.0));",
+            // regions, as seen from orbit: dark forest tracts, dry brown uplands, pale farmland, desert edges
+            " float bio = fbm(p * 38.0 + 2.0), dry = smoothstep(0.52, 0.72, fbm(p * 11.0 + 13.0)), farm = smoothstep(0.5, 0.66, fbm(p * 26.0 + 21.0));",
+            " float wet0 = 1.0 - m.g;",
+            " g = mix(g, vec3(0.04, 0.16, 0.05), smoothstep(0.52, 0.7, bio) * 0.65 * wet0);",
+            " g = mix(g, vec3(0.5, 0.43, 0.28), dry * 0.5 * wet0 * smoothstep(8.0, 22.0, alat));",
+            " g = mix(g, vec3(0.42, 0.47, 0.25), farm * 0.35 * wet0 * smoothstep(20.0, 35.0, alat) * (1.0 - dry));",
+            " g = mix(g, vec3(0.62, 0.5, 0.32), smoothstep(0.15, 0.45, m.g + (n2 - 0.5) * 0.4) * (1.0 - smoothstep(0.55, 0.8, m.g)) * 0.6);",
             // close up (the station's own views): mountain ridges with snow on the highest, darker valleys,
             // a patchwork of fields in the lowlands and a swell on the sea; faded out from far away
-            " float near = 1.0 - smoothstep(0.12, 0.55, length(cameraPosition - vW) / length(vW - vC));",
+            " float shade = 1.0, cshadow = 1.0;",
             " if (near > 0.001) {",
-            "  float r1 = 1.0 - abs(2.0 * vn(p * 60.0) - 1.0), r2 = 1.0 - abs(2.0 * vn(p * 150.0 + 3.0) - 1.0);",
-            "  float ridge = r1 * r1 * 0.65 + r2 * r2 * 0.35, hi = smoothstep(0.45, 0.75, fbm(p * 22.0 + 7.0));",
+            "  float hi = smoothstep(0.42, 0.72, fbm(p * 22.0 + 7.0));",
+            "  float ridge = ridges(p);",
+            // the slopes, lit by the real Sun: sunny faces bright, the far sides of ridges in shadow
+            "  float e = 0.0012, amp = (0.25 + hi) * 0.0028;",
+            "  vec3 gr = vec3(ridges(p + vec3(e, 0.0, 0.0)) - ridge, ridges(p + vec3(0.0, e, 0.0)) - ridge, ridges(p + vec3(0.0, 0.0, e)) - ridge) / e;",
+            "  gr -= p * dot(gr, p);",
+            "  vec3 Np = normalize(p - gr * amp);",
+            "  float d0 = max(dot(p, vS), 0.08);",
+            "  shade = mix(1.0, clamp(dot(Np, vS) / d0, 0.35, 1.6), near * land * (1.0 - ice * 0.5));",
             "  float fields = vn(p * 320.0) * 0.6 + vn(p * 700.0 + 4.0) * 0.4;",
-            "  vec3 relief = g * (0.78 + 0.42 * ridge * hi) * mix(1.0, 0.86 + 0.28 * fields, (1.0 - hi) * (1.0 - m.g));",
-            "  relief = mix(relief, mix(vec3(0.42, 0.38, 0.33), vec3(0.95, 0.97, 1.0), smoothstep(0.82, 0.95, ridge * hi + 0.3 * (alat / 90.0))), hi * smoothstep(0.55, 0.8, ridge) * 0.7);",
+            "  vec3 relief = g * (0.85 + 0.3 * ridge * hi) * mix(1.0, 0.84 + 0.32 * fields, (1.0 - hi) * wet0);",
+            "  relief = mix(relief, mix(vec3(0.42, 0.38, 0.33), vec3(0.95, 0.97, 1.0), smoothstep(0.8, 0.95, ridge * hi + 0.3 * (alat / 90.0))), hi * smoothstep(0.55, 0.8, ridge) * 0.75);",
+            // rivers winding through the lowlands
+            "  float riv = (1.0 - smoothstep(0.0, 0.006, abs(fbm(p * 34.0 + 40.0) - 0.5))) * smoothstep(0.55, 0.7, fbm(p * 9.0 + 50.0));",
+            "  relief = mix(relief, vec3(0.03, 0.12, 0.2), riv * (1.0 - hi) * wet0 * 0.7);",
             "  g = mix(g, relief, near);",
             "  sea *= 1.0 + near * ((vn(p * 260.0) - 0.5) * 0.16 + (fbm(p * 40.0) - 0.5) * 0.2);",
+            // shadows of the clouds overhead, cast along the sunlight
+            "  if (dot(p, vS) > -0.05) {",
+            "   vec3 pc = p + vS * (0.008 / max(dot(p, vS), 0.25));",
+            "   float ca = cos(cloudRot), sa = sin(cloudRot);",
+            "   pc = vec3(ca * pc.x - sa * pc.z, pc.y, sa * pc.x + ca * pc.z);",
+            "   cshadow = 1.0 - 0.45 * near * smoothstep(0.47, 0.6, cloudLo(normalize(pc)));",
+            "  }",
             " }",
             " vec3 c = mix(sea, g, land);",
             " c = mix(c, vec3(0.93, 0.96, 1.0), ice * max(land, smoothstep(74.0, 80.0, alat)));",
             // sunlight with a soft terminator
             " float d = dot(N, sunDir); float day = smoothstep(-0.04, 0.08, d);",
-            " vec3 col = c * (0.04 + 1.25 * max(d, 0.0) * day + 0.06 * day);",
+            " vec3 col = c * (0.04 + 1.25 * max(d, 0.0) * day * shade * cshadow + 0.06 * day);",
             // faint moonlight on the night side, so seas and coasts still read in the dark
             " col += (c * 0.55 + vec3(0.02, 0.05, 0.11)) * vec3(0.55, 0.7, 1.0) * 0.16 * (1.0 - day);",
             // sun glint on open water
@@ -1713,6 +1752,8 @@
             // dusk glow along the terminator and the blue limb of the atmosphere
             " col += vec3(1.0, 0.45, 0.18) * (1.0 - smoothstep(0.0, 0.05, abs(d))) * 0.07 * day;",
             " float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0);",
+            // the air between you and the ground: a light blue haze, thicker toward the horizon
+            " col = mix(col, vec3(0.42, 0.6, 0.88) * (0.08 + 0.75 * max(d, 0.0) * day), near * (0.1 + 0.25 * pow(1.0 - max(dot(N, V), 0.0), 2.0)));",
             " col = mix(col, vec3(0.35, 0.62, 1.0) * (0.15 + 0.85 * smoothstep(-0.2, 0.3, d)), rim * 0.75);",
             " gl_FragColor = vec4(col, 1.0); }",
           ].join("\n"),
@@ -1725,18 +1766,20 @@
           fragmentShader: [
             "uniform vec3 sunDir; varying vec3 vP; varying vec3 vN; varying vec3 vW; varying vec3 vC;",
             GLSL_NOISE,
+            GLSL_CLOUD,
             "void main(){ vec3 p = normalize(vP);",
-            " vec3 q = p * 4.5 + vec3(fbm(p * 3.0), fbm(p * 3.0 + 4.0), fbm(p * 3.0 + 8.0)) * 1.6;",
-            " float n = fbm(q) * 0.62 + fbm(q * 4.0 + 2.0) * 0.24 + fbm(q * 13.0 + 6.0) * 0.14;",
+            " float nb = cloudN(p);",
             // fair-weather cumulus: little puffs scattered over the clear areas
             " float cu = smoothstep(0.66, 0.8, vn(p * 70.0 + 2.0) * 0.7 + vn(p * 160.0) * 0.3) * smoothstep(0.35, 0.5, fbm(p * 6.0 + 11.0));",
             // storm belts near the equator and the mid-latitudes, clear subtropics
-            " float lat = abs(p.y); float belt = 0.55 + 0.25 * (1.0 - smoothstep(0.0, 0.18, lat)) + 0.25 * smoothstep(0.55, 0.8, lat) - 0.15 * smoothstep(0.2, 0.4, lat);",
             " float near = 1.0 - smoothstep(0.12, 0.55, length(cameraPosition - vW) / length(vW - vC));",
-            " cu *= mix(smoothstep(0.36, 0.44, n * belt + 0.16) * 0.6, 1.0, near);",
-            " float a = max(smoothstep(0.44, 0.62, n * belt + 0.16), cu * 0.8);",
+            " cu *= mix(smoothstep(0.44, 0.52, nb) * 0.45, 1.0, near * near);",
+            // close up the edges break into wisps; far away they stay soft
+            " float edge = nb + near * (vn(p * 420.0) - 0.5) * 0.05;",
+            " float a = max(smoothstep(mix(0.44, 0.47, near), mix(0.62, 0.58, near), edge), cu * 0.85);",
+            " float thick = smoothstep(0.5, 0.78, nb);",
             " float d = dot(normalize(vN), sunDir); float lit = smoothstep(-0.08, 0.15, d);",
-            " vec3 c = mix(vec3(0.05, 0.07, 0.12), vec3(1.0) * (0.55 + 0.6 * max(d, 0.0)), lit) + vec3(1.0, 0.5, 0.25) * (1.0 - smoothstep(0.0, 0.06, abs(d))) * 0.18;",
+            " vec3 c = mix(vec3(0.05, 0.07, 0.12), vec3(1.0) * (0.55 + 0.6 * max(d, 0.0)) * (0.8 + 0.2 * thick + 0.08 * near * (vn(p * 180.0) - 0.5)), lit) + vec3(1.0, 0.5, 0.25) * (1.0 - smoothstep(0.0, 0.06, abs(d))) * 0.18;",
             " gl_FragColor = vec4(c, a * (0.25 + 0.65 * lit)); }",
           ].join("\n"),
           transparent: true, depthWrite: false,
@@ -2283,8 +2326,13 @@
         // the space above the ceiling and below the floor is closed off (utilities live there)
         ctx.PR.push({ g: boxAt(L, 0.05, 2 * AISLE + 0.3, xc, ctx.cY + 0.03, 0), color: 0xd9d8d2 });
         for (const side of [-1, 1]) {
-          ctx.PR.push({ g: cylAt(0.04, 0.04, L - 0.2, 6, xc, ctx.cY - 0.06, side * (AISLE - 0.05), 0, Math.PI / 2), color: 0x8e96a3 });
-          ctx.PR.push({ g: cylAt(0.025, 0.025, L - 0.2, 6, xc, ctx.cY - 0.06, side * (AISLE - 0.14), 0, Math.PI / 2), color: 0xe07b39 });
+          // two utility lines in the ceiling corner (an air duct and a coolant line), clamped to the ceiling
+          ctx.PR.push({ g: cylAt(0.034, 0.034, L - 0.12, 14, xc, ctx.cY - 0.045, side * (AISLE - 0.05), 0, Math.PI / 2), color: 0xb4bcc6 });
+          ctx.PR.push({ g: cylAt(0.016, 0.016, L - 0.12, 10, xc, ctx.cY - 0.03, side * (AISLE - 0.13), 0, Math.PI / 2), color: 0x7f97bd });
+          for (let x = x0 + 0.35; x < x1 - 0.25; x += 0.8) {
+            ctx.PR.push({ g: rboxAt(0.03, 0.05, 0.17, x, ctx.cY - 0.022, side * (AISLE - 0.085), 0.006), color: 0x8e96a3 });
+            ctx.PR.push({ g: cylAt(0.038, 0.038, 0.02, 14, x, ctx.cY - 0.045, side * (AISLE - 0.05), 0, Math.PI / 2), color: 0x8e96a3 });
+          }
           // a slim cable bundle clipped flat to the ceiling
           for (const [dz, rr, col] of [[-0.025, 0.011, 0x3a3f47], [0, 0.009, 0x2f6fb3], [0.022, 0.01, 0x55595f]]) ctx.PR.push({ g: cylAt(rr, rr, L - 0.3, 6, xc, ctx.cY - 0.014, side * (AISLE - 0.36) + dz, 0, Math.PI / 2), color: col });
           for (let x = x0 + 0.4; x < x1 - 0.3; x += 0.6) ctx.PR.push({ g: rboxAt(0.025, 0.012, 0.09, x, ctx.cY - 0.02, side * (AISLE - 0.36), 0.004), color: 0x9aa1ab });
@@ -2947,15 +2995,16 @@
             w: (x, y) => { const a = smooth01(-0.07, 0.02, y) * 0.65, b = smooth01(-0.41, -0.49, y); return [["body", a], [hp, (1 - a) * (1 - b)], [kn, b]]; } });
           if (!suit) CL.push({ g: rboxAt(0.03, 0.13, 0.1, LX + sx * 0.07, -0.22, 0, 0.014), color: tint(pants, 0.86), w: hp });
           if (suit && o.stripe) CL.push({ g: at(tubeSeg(0.098, 0.094, -0.14, -0.22, 20), LX, 0, 0), color: o.stripe, w: hp });
-          CL.push({ g: at(capsule(suit ? 0.08 : 0.058, suit ? 0.07 : 0.045, -0.45, -0.84, 20, 0.007), LX, 0, 0), color: leg,
+          CL.push({ g: at(capsule(suit ? 0.08 : 0.061, suit ? 0.07 : 0.052, -0.45, -0.865, 20, 0.007), LX, 0, 0), color: leg,
             w: (x, y) => { const a = smooth01(-0.49, -0.41, y), b = smooth01(-0.82, -0.88, y); return [[hp, a], [kn, (1 - a) * (1 - b)], [an, b]]; } });
-          CL.push({ g: at(capsule(0.043, 0.041, -0.83, -0.88, 16), LX, 0, 0), color: suit ? W : 0xe9e9e4, w: across(kn, an, -0.855, 0.03) });
-          const shoe = new THREE.SphereGeometry(0.052, 20, 12); shoe.scale(suit ? 1.25 : 1, 0.72, suit ? 2.6 : 2.35);
-          const SP = shoe.attributes.position;
-          for (let i = 0; i < SP.count; i++) { const y = SP.getY(i); if (y < -0.012) SP.setY(i, -0.012 - (-0.012 - y) * 0.35); } // a flat sole
-          shoe.computeVertexNormals(); shoe.translate(LX, -0.905, 0.045);
-          CL.push({ g: shoe, color: suit ? 0xdedbd2 : o.shoe || 0x55606f, w: an });
-          CL.push({ g: rboxAt(suit ? 0.12 : 0.098, 0.016, suit ? 0.27 : 0.235, LX, -0.928, 0.045, 0.007), color: suit ? 0x9aa3b2 : 0xeeeeea, w: an });
+          // the shoe: a rounded upper (heel to toe), a collar round the ankle and a rubber sole that fits under it
+          const sw = suit ? 0.12 : 0.094, sl = suit ? 0.27 : 0.235;
+          const up = rboxAt(sw, 0.062, sl, 0, 0, 0, 0.028);
+          { const UP = up.attributes.position; for (let i = 0; i < UP.count; i++) { const z = UP.getZ(i), y = UP.getY(i); if (z > 0.02 && y > 0) UP.setY(i, y * (1 - 0.5 * smooth01(0.02, sl / 2, z))); } up.computeVertexNormals(); }
+          up.translate(LX, -0.893, 0.04);
+          CL.push({ g: up, color: suit ? 0xdedbd2 : o.shoe || 0x55606f, w: an });
+          CL.push({ g: at(capsule(suit ? 0.068 : 0.05, suit ? 0.066 : 0.049, -0.85, -0.875, 16), LX, 0, 0), color: tint(suit ? 0xdedbd2 : o.shoe || 0x55606f, 0.8), w: an });
+          CL.push({ g: rboxAt(sw + 0.004, 0.016, sl + 0.006, LX, -0.929, 0.04, 0.007), color: suit ? 0x9aa3b2 : 0x3a3f47, w: an });
         }
         const clothM = new THREE.SkinnedMesh(skinGeo(CL), clothMat), skinM = new THREE.SkinnedMesh(skinGeo(SK), skinMat);
         root.add(clothM, skinM);
@@ -3136,6 +3185,11 @@
       }
       function animateAstronaut(a, name, t, dt, speed) {
         const T = poseTargets(name, t, speed), snap = dt >= 0.5, C = a.cur, Vv = a.vel || (a.vel = {});
+        // making room for someone squeezing past: elbows in, hands to the chest (the rest of the pose stays)
+        if (a.roomT > 0 && name !== "swim" && name !== "tuck" && name !== "bike" && name !== "sleep") {
+          T.sh0x = -0.35; T.sh0z = 0.06; T.el0 = -1.95; T.wr0 = -0.1;
+          T.sh1x = -0.35; T.sh1z = -0.06; T.el1 = -1.95; T.wr1 = -0.1;
+        }
         // a slightly soft spring (a touch of follow-through), stable at any frame rate we allow
         const z = 0.82, h = Math.min(dt, 0.05);
         for (const key of POSE_KEYS) {
@@ -3144,6 +3198,11 @@
           Vv[key] += (w * w * (tg - C[key]) - 2 * z * w * Vv[key]) * h;
           C[key] += Vv[key] * h;
         }
+        applyPose(a, name, t);
+      }
+      // put the bones where the pose springs say (also used to put a body back as it was)
+      function applyPose(a, name, t) {
+        const C = a.cur;
         a.body.rotation.set(C.bx, 0, C.bz); a.body.position.y = C.by;
         a.chest.rotation.set(C.ch, C.cy, 0);
         a.head.rotation.set(C.hx, C.hy, C.hz);
@@ -3244,20 +3303,20 @@
 
       // ---- solar arrays: 2 rotating modules per side, each with 2 wings ----
       // solar cells: dark amber-brown cells in rows, with silver contacts and the hinge lines of the folded blanket
+      // solar cells: small amber squares in panels, fine silver interconnects between them,
+      // a wider gap between panels (no wood-grain gradients: each cell is flat, with a faint sheen)
       const CELL_TEX = canvasTex(256, 256, (g, w, h) => {
         const R = rng(31);
-        g.fillStyle = "#4a3418"; g.fillRect(0, 0, w, h);
-        const n = 4, cs = w / n;
+        g.fillStyle = "#6b6f78"; g.fillRect(0, 0, w, h);
+        const n = 8, cs = w / n;
         for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
-          const x = i * cs, y = j * cs, k = R() * 0.12;
-          const lg = g.createLinearGradient(x, y, x + cs, y + cs);
-          lg.addColorStop(0, "rgb(" + Math.round(176 - k * 160) + "," + Math.round(118 - k * 110) + "," + Math.round(46 - k * 40) + ")");
-          lg.addColorStop(1, "rgb(" + Math.round(128 - k * 160) + "," + Math.round(82 - k * 110) + "," + Math.round(30 - k * 30) + ")");
-          g.fillStyle = lg; g.fillRect(x + 1, y + 1, cs - 2, cs - 2);
-          g.fillStyle = "rgba(220,224,230,0.32)"; for (const f of [0.33, 0.66]) g.fillRect(x + 4, y + cs * f, cs - 8, 1);
-          g.fillStyle = "rgba(90,110,170,0.18)"; g.fillRect(x + 2, y + 2, cs - 4, 3);
+          const x = i * cs, y = j * cs, k = (R() - 0.5) * 0.08;
+          const r = Math.round(150 * (1 + k)), gg = Math.round(96 * (1 + k)), b = Math.round(38 * (1 + k));
+          g.fillStyle = "rgb(" + r + "," + gg + "," + b + ")"; g.fillRect(x + 1, y + 1, cs - 2, cs - 2);
+          g.fillStyle = "rgba(255,236,200,0.10)"; g.fillRect(x + 1, y + 1, cs - 2, (cs - 2) * 0.45);
+          g.fillStyle = "rgba(210,214,222,0.35)"; g.fillRect(x + cs / 2, y + 2, 1, cs - 4);
         }
-        g.fillStyle = "#c9ced6"; g.fillRect(0, 0, w, 2); g.fillRect(0, h - 2, w, 2);
+        g.fillStyle = "#9aa1ab"; g.fillRect(0, 0, w, 3); g.fillRect(0, 0, 3, h);
       });
       CELL_TEX.repeat.set(16, 3);
       const RAD_TEX = canvasTex(256, 256, (g, w, h) => {
@@ -4054,20 +4113,38 @@
           o.cx = p.x; o.cy = p.y; o.cz = p.z; o.c = who; o.you = you;
           out.push(o);
         };
-        for (const o of CREW) if (o !== c) put(o.a.root.position, crewBody(o, _fbO), o, false);
+        for (const o of CREW) if (o !== c) { put(o.a.root.position, crewBody(o, _fbO), o, false); if (o.state !== "act") growReal(out[out.length - 1], o.a); }
         if (S.exploring) {
           if (S.moveMode === "walk" && !PL.transit) { _plW.lo.set(-0.25, PL.feet - PL.pos.y, -0.25); _plW.hi.set(0.25, PL.feet + TALL - PL.pos.y, 0.25); put(PL.pos, _plW, null, true); }
           else put(PL.pos, PL.transit ? flatBox(PL.yaw, _fbO) : PL.act && !PL.act.waiting ? envBox(PL.act.a.pose, PL.yaw, _fbO, PLAYER_ENV) : body(), null, true);
+          growReal(out[out.length - 1], player);
         }
         return out;
       }
+      function growReal(o, a) {
+        if (!a.capsOK) return;
+        const X = a.cbox;
+        o.x0 = Math.min(o.x0, X[0]); o.y0 = Math.min(o.y0, X[1]); o.z0 = Math.min(o.z0, X[2]);
+        o.x1 = Math.max(o.x1, X[3]); o.y1 = Math.max(o.y1, X[4]); o.z1 = Math.max(o.z1, X[5]);
+      }
+      // your own box for lane checks: the one you claim, grown to where your limbs really are
+      function laneBox(a, b, out) {
+        out.lo.copy(b.lo); out.hi.copy(b.hi);
+        if (!a.capsOK) return out;
+        const X = a.cbox, p = a.root.position;
+        out.lo.x = Math.min(out.lo.x, X[0] - p.x); out.lo.y = Math.min(out.lo.y, X[1] - p.y); out.lo.z = Math.min(out.lo.z, X[2] - p.z);
+        out.hi.x = Math.max(out.hi.x, X[3] - p.x); out.hi.y = Math.max(out.hi.y, X[4] - p.y); out.hi.z = Math.max(out.hi.z, X[5] - p.z);
+        return out;
+      }
+      const _fbM = { lo: V3(), hi: V3() };
       // the first body in the lane ahead (a box swept len metres along dir), ignoring anyone behind
+      // (len 0 is a plain overlap test: then everyone counts, behind or not)
       function laneHit(pos, b, dir, len, bodies) {
         for (let t = 0; t <= len + 1e-6; t += 0.3) {
           const x = pos.x + dir.x * t, y = pos.y + dir.y * t, z = pos.z + dir.z * t;
           const x0 = x + b.lo.x, x1 = x + b.hi.x, y0 = y + b.lo.y, y1 = y + b.hi.y, z0 = z + b.lo.z, z1 = z + b.hi.z;
           for (const o of bodies) {
-            if ((o.cx - pos.x) * dir.x + (o.cy - pos.y) * dir.y + (o.cz - pos.z) * dir.z < -0.05) continue;
+            if (len > 0 && (o.cx - pos.x) * dir.x + (o.cy - pos.y) * dir.y + (o.cz - pos.z) * dir.z < -0.05) continue;
             if (x0 < o.x1 && x1 > o.x0 && y0 < o.y1 && y1 > o.y0 && z0 < o.z1 && z1 > o.z0) return o;
           }
           if (len === 0) break;
@@ -4124,6 +4201,157 @@
         }
         return out;
       }
+      /* ---- bodies as they really are: torso, head and each limb a capsule (from the bones), so that
+         nobody's arm, leg or head ever passes through anybody else, whatever the boxes say ---- */
+      const CAP_DEF = [["body", 0, 0.02, 0, "chest", 0, 0.28, 0, 0.15], ["head", 0, 0.12, 0.01, "head", 0, 0.2, 0.01, 0.125]];
+      for (const i of [0, 1]) CAP_DEF.push(["sh" + i, 0, 0, 0, "el" + i, 0, 0, 0, 0.05], ["el" + i, 0, 0, 0, "wr" + i, 0, 0, 0, 0.045], ["wr" + i, 0, 0, 0, "wr" + i, 0, -0.08, 0, 0.04],
+        ["hp" + i, 0, 0, 0, "kn" + i, 0, 0, 0, 0.075], ["kn" + i, 0, 0, 0, "an" + i, 0, 0, 0, 0.06], ["an" + i, 0, 0, 0, "an" + i, 0, -0.06, 0.12, 0.045]);
+      CAP_DEF.push(["box", -0.15, 0.1, 0, "box", 0.15, 0.1, 0, 0.17]);
+      const _capV = V3();
+      function figCaps(a) {
+        if (!a.capB) {
+          const B = { body: a.body, chest: a.chest, head: a.head, box: a.carryBox };
+          a.arms.forEach((r, i) => { B["sh" + i] = r.sh; B["el" + i] = r.el; B["wr" + i] = r.wr; });
+          a.legs.forEach((l, i) => { B["hp" + i] = l.hip; B["kn" + i] = l.kn; B["an" + i] = l.an; });
+          a.capB = CAP_DEF.map((d) => [B[d[0]], B[d[4]]]);
+          a.caps = new Float32Array(CAP_DEF.length * 7); a.cbox = new Float32Array(6);
+          a.capsSave = new Float32Array(CAP_DEF.length * 7); a.cboxSave = new Float32Array(6);
+        }
+        a.root.updateMatrixWorld(true);
+        const S = a.root.scale.x, K = a.caps, X = a.cbox;
+        X[0] = X[1] = X[2] = 1e9; X[3] = X[4] = X[5] = -1e9;
+        for (let i = 0; i < CAP_DEF.length; i++) {
+          const d = CAP_DEF[i], o = i * 7;
+          const r = d[0] === "box" && !a.carryBox.visible ? -1 : d[8] * S;
+          _capV.set(d[1], d[2], d[3]).applyMatrix4(a.capB[i][0].matrixWorld); K[o] = _capV.x; K[o + 1] = _capV.y; K[o + 2] = _capV.z;
+          _capV.set(d[5], d[6], d[7]).applyMatrix4(a.capB[i][1].matrixWorld); K[o + 3] = _capV.x; K[o + 4] = _capV.y; K[o + 5] = _capV.z;
+          K[o + 6] = r;
+          if (r < 0) continue;
+          for (let j = 0; j < 3; j++) { const lo = Math.min(K[o + j], K[o + 3 + j]) - r, hi = Math.max(K[o + j], K[o + 3 + j]) + r; if (lo < X[j]) X[j] = lo; if (hi > X[3 + j]) X[3 + j] = hi; }
+        }
+        a.capsOK = true;
+      }
+      // the gap between two segments (closest points), all plain numbers so nothing is allocated
+      function segGap(K, o, L, q) {
+        const px = K[o], py = K[o + 1], pz = K[o + 2], ux = K[o + 3] - px, uy = K[o + 4] - py, uz = K[o + 5] - pz;
+        const qx = L[q], qy = L[q + 1], qz = L[q + 2], vx = L[q + 3] - qx, vy = L[q + 4] - qy, vz = L[q + 5] - qz;
+        const rx = px - qx, ry = py - qy, rz = pz - qz;
+        const a = ux * ux + uy * uy + uz * uz, e = vx * vx + vy * vy + vz * vz, f = vx * rx + vy * ry + vz * rz;
+        let s = 0, t = 0;
+        if (a < 1e-9 && e < 1e-9) { s = 0; t = 0; }
+        else if (a < 1e-9) { s = 0; t = Math.min(1, Math.max(0, f / e)); }
+        else {
+          const c = ux * rx + uy * ry + uz * rz;
+          if (e < 1e-9) { t = 0; s = Math.min(1, Math.max(0, -c / a)); }
+          else {
+            const b = ux * vx + uy * vy + uz * vz, den = a * e - b * b;
+            s = den > 1e-9 ? Math.min(1, Math.max(0, (b * f - c * e) / den)) : 0;
+            t = (b * s + f) / e;
+            if (t < 0) { t = 0; s = Math.min(1, Math.max(0, -c / a)); } else if (t > 1) { t = 1; s = Math.min(1, Math.max(0, (b - c) / a)); }
+          }
+        }
+        const dx = px + ux * s - (qx + vx * t), dy = py + uy * s - (qy + vy * t), dz = pz + uz * s - (qz + vz * t);
+        return Math.sqrt(dx * dx + dy * dy + dz * dz);
+      }
+      // how deep two bodies are into each other (0 if apart)
+      function figPen(A, B) {
+        const X = A.cbox, Y = B.cbox;
+        if (X[0] > Y[3] || Y[0] > X[3] || X[1] > Y[4] || Y[1] > X[4] || X[2] > Y[5] || Y[2] > X[5]) return 0;
+        const K = A.caps, L = B.caps, n = CAP_DEF.length;
+        let best = 0;
+        for (let i = 0; i < n; i++) {
+          const ra = K[i * 7 + 6];
+          if (ra < 0) continue;
+          for (let j = 0; j < n; j++) {
+            const rb = L[j * 7 + 6];
+            if (rb < 0) continue;
+            const d = ra + rb - segGap(K, i * 7, L, j * 7);
+            if (d > best) best = d;
+          }
+        }
+        return best;
+      }
+      // everyone a body could touch: the other crew, and you when you are aboard
+      function figPenAll(a) {
+        let m = 0;
+        for (const o of CREW) if (o.a !== a && o.a.capsOK) m = Math.max(m, figPen(a, o.a));
+        if (S.exploring && a !== player && player.capsOK) m = Math.max(m, figPen(a, player));
+        return m;
+      }
+      // a move that would push a body deeper into someone is taken back (position, heading and the limbs' springs)
+      const CONTACT_OK = 0.012;
+      function saveFig(a, sv) {
+        sv.pos.copy(a.root.position); sv.rot = a.root.rotation.y;
+        for (const k of POSE_KEYS) { sv.cur[k] = a.cur[k]; sv.vel[k] = a.vel ? a.vel[k] : 0; }
+        if (a.capsOK) { a.capsSave.set(a.caps); a.cboxSave.set(a.cbox); }
+        sv.had = !!a.capsOK;
+      }
+      function restoreFig(a, sv, name, t) {
+        a.root.position.copy(sv.pos); a.root.rotation.y = sv.rot;
+        for (const k of POSE_KEYS) { a.cur[k] = sv.cur[k]; if (a.vel) a.vel[k] = sv.vel[k]; }
+        applyPose(a, name, t);
+        if (sv.had) { a.caps.set(a.capsSave); a.cbox.set(a.cboxSave); } else figCaps(a);
+      }
+      // the same, with a body shifted by v (the limbs as they are): for trying a slide past someone
+      function shiftFig(a, v) {
+        const K = a.caps, X = a.cbox;
+        for (let i = 0; i < CAP_DEF.length; i++) { const o = i * 7; K[o] += v.x; K[o + 1] += v.y; K[o + 2] += v.z; K[o + 3] += v.x; K[o + 4] += v.y; K[o + 5] += v.z; }
+        X[0] += v.x; X[1] += v.y; X[2] += v.z; X[3] += v.x; X[4] += v.y; X[5] += v.z;
+      }
+      function penShifted(a, v) { shiftFig(a, v); const p = figPenAll(a); shiftFig(a, _capW.copy(v).negate()); return p; }
+      const _capW = V3(), _capD = V3(), _capT = V3(), _capS = V3(), _capB = { lo: V3(), hi: V3() };
+      // a move that touched someone: try the same move bent a little sideways or up/down (sliding round
+      // them, as you would with a hand on their shoulder); else back off a touch if already touching
+      function slideRound(c, D, pen0) {
+        const len = D.length();
+        _capD.copy(D);
+        if (len > 1e-5) _capD.divideScalar(len); else _capD.copy(c.dir || _capD.set(1, 0, 0));
+        _capS.set(-_capD.z, 0, _capD.x);
+        if (_capS.lengthSq() < 1e-6) _capS.set(1, 0, 0);
+        _capS.normalize();
+        const box = crewBody(c, _capB), here = c.a.root.position;
+        let best = null, bestScore = -1e9;
+        const st = Math.max(0.012, len);
+        for (const [a, b, f] of [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 0, 0.5], [-1, 0, 0.5], [0.7, 0.7, 0.7], [-0.7, 0.7, 0.7], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, 0, -0.6], [0, -1, 0]]) {
+          _capT.copy(_capD).multiplyScalar(len * f).addScaledVector(_capS, a * st).y += b * st;
+          const p = penShifted(c.a, _capT);
+          if (p > Math.max(CONTACT_OK, pen0 - 0.001) && !(p < pen0 - 0.002)) continue;
+          _capW.copy(here).add(_capT);
+          if (!fits(_capW, box.lo, box.hi, true)) continue;
+          const score = _capT.dot(_capD) * 4 - p;
+          if (score > bestScore) { bestScore = score; best = _capT.clone(); }
+        }
+        if (!best) return false;
+        // forward goes on along the path; across goes into the side-step
+        const fw = best.dot(_capD);
+        if (fw > 0 && len > 1e-5) c.base.addScaledVector(_capD, fw);
+        c.off.addScaledVector(_capD, -Math.max(0, fw)).add(best);
+        c.a.root.position.add(best);
+        shiftFig(c.a, best);
+        return true;
+      }
+      // a move that touched someone: keep it, but nudge the whole body a few centimetres clear of them
+      // (the smallest nudge that works, never into a wall). Returns the nudge, or null
+      const PUSH_DIRS = [];
+      for (const x of [-1, 0, 1]) for (const y of [-1, 0, 1]) for (const z of [-1, 0, 1]) if (x || y || z) PUSH_DIRS.push(V3(x, y * 0.7, z).normalize());
+      const _pushV = V3();
+      function pushOut(a, box, limit) {
+        const here = a.root.position, okHere = fits(here, box.lo, box.hi, true);
+        let best = null, bestP = 1e9;
+        for (const m of [0.012, 0.025, 0.04]) {
+          for (const d of PUSH_DIRS) {
+            _pushV.copy(d).multiplyScalar(m);
+            const p = penShifted(a, _pushV);
+            if (p > limit || p >= bestP) continue;
+            _capW.copy(here).add(_pushV);
+            if (!fits(_capW, box.lo, box.hi, true)) continue;
+            best = d; bestP = p;
+          }
+          if (best) return _pushV.copy(best).multiplyScalar(m);
+        }
+        return null;
+      }
+      const _svC = { pos: V3(), cur: {}, vel: {} }, _svP = { pos: V3(), cur: {}, vel: {} }, _svB = V3(), _svO = V3(), _svQ = V3();
       // the side-steps a crew member may take to pass someone: right, left, over, under
       // in metres: across, up
       const DODGE = [[0.6, 0], [-0.6, 0], [0.45, 0], [-0.45, 0], [0.32, 0], [-0.32, 0], [0.25, 0], [-0.25, 0], [0.2, 0], [-0.2, 0], [0.25, 0.15], [-0.25, 0.15], [0.2, -0.2], [-0.2, -0.2], [0, 0.62], [0, 0.69], [0.4, 0.45], [-0.4, 0.45], [0.3, 0.66], [-0.3, 0.66], [0, -0.47], [0.3, -0.4], [-0.3, -0.4]];
@@ -4132,6 +4360,10 @@
         for (const c of CREW) {
           c.t += dt;
           const root = c.a.root;
+          if (c.a.roomT > 0) c.a.roomT -= dt;
+          const pen0 = c.a.capsOK ? figPenAll(c.a) : 0;
+          saveFig(c.a, _svC); _svB.copy(c.base); _svO.copy(c.off);
+          const yaw0 = c.yaw, roam0 = c.roamT;
           let pose = "float";
           if (c.state === "act") {
             const sp = c.spot;
@@ -4187,8 +4419,11 @@
             else _dn.copy(c.dir || _dn.set(1, 0, 0));
             if (Math.abs(_v.x) + Math.abs(_v.z) > 0.05) c.travelYaw = Math.atan2(_v.x, _v.z);
             // stretched out on the glides between rooms; upright on the short steps to and from a spot
-            const glide = !tgt.upright && d > 0.6;
-            let swim = glide || (c.off.lengthSq() > 0.01 && d > 0.6), tuck = false;
+            // pressed against someone for a moment: pull in upright (a lying body is 1.8 m long) until clear
+            c.compactT = Math.max(0, (c.compactT || 0) - dt);
+            const compact = c.compactT > 0;
+            const glide = !tgt.upright && d > 0.6 && !compact;
+            let swim = !compact && (glide || (c.off.lengthSq() > 0.01 && d > 0.6)), tuck = false;
             // never lie flat where flat does not fit but upright does (over the galley table, say)
             if (swim && !fits(c.a.root.position, flatBox(c.yaw, _fbD).lo, _fbD.hi, true) && fits(c.a.root.position, CREW_UP.lo, CREW_UP.hi, true)) swim = false;
             // lie down to glide only once you face the way you are going (turn while upright)
@@ -4230,13 +4465,15 @@
               if (okNew || !okOld || (c.turnHold = (c.turnHold || 0) + dt) > 1.5) { c.yawV = (ny - c.yaw) / dt; c.yaw = ny; c.turnHold = 0; } else c.yawV = 0;
             } else c.yawV = 0;
             const yawLag = Math.abs(Math.atan2(Math.sin(wantYaw - c.yaw), Math.cos(wantYaw - c.yaw)));
-            const turning = straightening || yawLag > (glide ? 0.35 : 0.3);
+            // (still pressed against someone after pulling in: move on as you are, finish the turn later)
+            const turning = (straightening || yawLag > (glide ? 0.35 : 0.3)) && !(compact && (c.contactT || 0) > 1.2);
             // the space you take up follows the way your body actually faces
             c.flatYaw = c.yaw;
             let myB;
             if (tuck || c.bent === "tuck") myB = tuckBox(c.yaw, _fbC);
             else if (swim || c.bent === "swim") myB = flatBox(c.yaw, _fbC);
             else myB = CREW_UP;
+            const myL = myB;
             // a crew member opens any hatch you closed
             for (const P of c.doors) if (!P.isOpen() && c.base.distanceTo(P.doors[0].center) < 2.2) { P.doors.forEach((h) => h.setOpen(true)); refreshDoorObst(); }
             // hatch zones take one person at a time: claim the zone before going in, or wait outside to one side
@@ -4263,7 +4500,7 @@
             _cp.copy(c.base).add(c.off);
             // on the last steps to a spot, look only as far as the turn (not past it, into the next person)
             const ahead = tgt.upright || c.path.length === 1 || (c.path[1] && c.path[1].upright) ? Math.min(1.2, d + 0.05) : 1.2;
-            const blocker = laneHit(_cp, myB, _dn, ahead, bodies);
+            const blocker = laneHit(_cp, myL, _dn, ahead, bodies);
             const following = blocker && blocker.c && blocker.c.state === "move" && blocker.c.path[0] && _w.subVectors(blocker.c.path[0], blocker.c.base).normalize().dot(_dn) > 0.5;
             // right of way: whoever holds a hatch zone, then the earlier crew member; the other floats aside
             const bc = blocker && blocker.c;
@@ -4281,6 +4518,8 @@
               if (_side.lengthSq() < 1e-4) _side.set(1, 0, 0);
               _side.normalize();
               const fb = flatBox(c.travelYaw != null ? c.travelYaw : c.yaw, _fbD);
+              // (no side-step works: back to the middle of the lane, where the planned route runs)
+              _w.set(0, 0, 0);
               for (const [h, u] of DODGE) {
                 _np.copy(c.base).addScaledVector(_side, h).add(_t3.set(0, u, 0));
                 if (!fits(_np, fb.lo, fb.hi, true)) continue;
@@ -4300,18 +4539,19 @@
               c.offV = Math.min(0.9, (c.offV || 0) + 2.2 * dt, Math.sqrt(4.4 * ds) + 0.02);
               _np.copy(c.off).addScaledVector(_t3, Math.min(1, (c.offV * dt) / ds));
               _cp.copy(c.base).add(_np);
-              if ((fits(_cp, myB.lo, myB.hi, true) || _w.lengthSq() < 1e-6) && !laneHit(_cp, myB, _dn, 0, bodies)) c.off.copy(_np); else c.offV = 0;
+              // (boxes already overlapping where you are now do not stop you easing out: the limb check guards that)
+              if ((fits(_cp, myB.lo, myB.hi, true) || _w.lengthSq() < 1e-6) && (!laneHit(_cp, myL, _dn, 0, bodies) || laneHit(_t3.copy(c.base).add(c.off), myL, _dn, 0, bodies))) c.off.copy(_np); else c.offV = 0;
             } else c.offV = 0;
             // move on only if the next bit of the lane is clear and the body fits there
             _cp.copy(c.base).add(c.off);
             // speed builds up and eases off: brake for someone further ahead, for a sharp turn at the next
             // waypoint and for the last stretch to a spot, instead of stopping dead from full speed
             c.spd = c.spd || 0;
-            const nearClear = !laneHit(_cp, myB, _dn, Math.min(0.4, ahead), bodies);
+            const nearClear = !laneHit(_cp, myL, _dn, Math.min(0.4, ahead), bodies);
             let go = !gateWait && !yielding && nearClear && (!turning || c.spd > 0.08);
             let vmax = 0.85;
             if (turning) vmax = 0;
-            else if (ahead > 0.4 && laneHit(_cp, myB, _dn, Math.min(ahead, 0.4 + c.spd * c.spd), bodies)) vmax = 0.12; // ease up and creep in behind them
+            else if (ahead > 0.4 && laneHit(_cp, myL, _dn, Math.min(ahead, 0.4 + c.spd * c.spd), bodies)) vmax = 0.12; // ease up and creep in behind them
             else {
               const nx = c.path[1];
               const sharp = !nx || (_w.subVectors(nx, tgt).lengthSq() > 1e-4 && _w.normalize().dot(_dn) < 0.8);
@@ -4344,7 +4584,7 @@
                 const nx = c.path[0], left = step - d;
                 if (nx && left > 1e-4 && !(nx.gate && nx.gate.lock.occ !== c)) {
                   _t3.subVectors(nx, c.base); const ln = _t3.length();
-                  if (ln > 1e-4) { _t3.multiplyScalar(Math.min(left, ln) / ln).add(c.base); _np.copy(_t3).add(c.off); if (fits(_np, myB.lo, myB.hi, true) && !laneHit(_np, myB, _dn, 0, bodies)) c.base.copy(_t3); }
+                  if (ln > 1e-4) { _t3.multiplyScalar(Math.min(left, ln) / ln).add(c.base); _np.copy(_t3).add(c.off); if (fits(_np, myB.lo, myB.hi, true) && !laneHit(_np, myL, _dn, 0, bodies)) c.base.copy(_t3); }
                 }
                 if (!c.path.length) { c.state = "act"; c.bent = null; c.waveBack = false; c.waveT = 0; c.said = false; c.wait = 0; c.off.set(0, 0, 0); c.timer = 16 + Math.random() * 16; releaseLocks(c, true); }
               } else c.base.addScaledVector(_dn, step);
@@ -4358,7 +4598,7 @@
               if (yielding && !inHatch && c.off.lengthSq() < 0.04) {
                 _cp.copy(c.base).addScaledVector(_dn, -0.5 * dt).add(c.off);
                 _t3.copy(_dn).negate();
-                if (fits(_cp, myB.lo, myB.hi, true) && !laneHit(_cp, myB, _t3, 0, bodies)) c.base.addScaledVector(_dn, -0.5 * dt);
+                if (fits(_cp, myB.lo, myB.hi, true) && !laneHit(_cp, myL, _t3, 0, bodies)) c.base.addScaledVector(_dn, -0.5 * dt);
               }
             }
             root.position.copy(c.base).add(c.off);
@@ -4368,6 +4608,31 @@
           c.pose = pose;
           root.rotation.y = c.yaw;
           animateAstronaut(c.a, pose, c.t, dt);
+          figCaps(c.a);
+          // pushed into someone (a limb, a turn, lying down)? take this frame's move back and wait
+          const pen1 = figPenAll(c.a);
+          c.contact = pen1;
+          if (pen1 > CONTACT_OK && pen1 > pen0 + 1e-4) {
+            // whoever is at work in the way pulls their arms in to let you by
+            if (c.state === "move") for (const o of CREW) if (o !== c && o.state === "act" && figPen(c.a, o.a) > CONTACT_OK) o.a.roomT = 3;
+            const nudge = c.state === "move" ? pushOut(c.a, crewBody(c, _capB), Math.max(CONTACT_OK, pen0)) : null;
+            if (nudge) {
+              // keep the move, a little to one side of them
+              root.position.add(nudge); c.off.add(nudge); shiftFig(c.a, nudge);
+              c.spd = Math.min(c.spd || 0, 0.35); c.why = "squeezing past";
+              c.contactT = Math.max(0, (c.contactT || 0) - dt);
+            } else {
+            restoreFig(c.a, _svC, pose, c.t);
+            c.base.copy(_svB); c.off.copy(_svO); c.yaw = yaw0; c.roamT = roam0;
+            c.yawV = 0; c.roamV = 0;
+            {
+              c.spd = 0; c.offV = 0;
+              if (c.state === "move") { c.wait += dt; c.why = "contact"; c.contactT = (c.contactT || 0) + dt; if (c.contactT > 0.5) c.compactT = 4; }
+            }
+            }
+            c.held = (c.held || 0) + 1;
+          }
+          else if (c.contactT) c.contactT = Math.max(0, c.contactT - dt * 0.5);
           placeBlob(c.blob, root.position, c.mod, 0.75);
           if (S.exploring && root.position.distanceTo(PL.pos) < 3) {
             const p = root.position, b = crewBody(c, _fbC);
@@ -4599,6 +4864,11 @@
       }
       function updatePlayer(dt) {
         PL.t += dt;
+        // (you cannot push into a crew member either: see the check after the move)
+        const free = !PL.act && !PL.ret && !PL.transit;
+        const pen0 = player.capsOK ? figPenAll(player) : 0;
+        saveFig(player, _svP);
+        const pos0 = _svQ.copy(PL.pos), yaw0 = PL.yaw, horiz0 = PL.horiz, feet0 = PL.feet;
         PL.bumpT = Math.max(0, PL.bumpT - dt);
         const walk = S.moveMode === "walk";
         // a crew member you are already touching never traps you: you can always move away
@@ -4722,6 +4992,17 @@
         if (!walk && !PL.act && !PL.transit) player.root.position.y += Math.sin(PL.t * 1.4) * 0.02;
         player.root.rotation.y = PL.yaw;
         animateAstronaut(player, pose, PL.t, dt, PL.speed || 0);
+        figCaps(player);
+        if (free) {
+          const pen1 = figPenAll(player);
+          if (pen1 > CONTACT_OK && pen1 > pen0 + 0.002) {
+            // you bumped into someone: stop there (you can always back away or go round)
+            restoreFig(player, _svP, pose, PL.t);
+            PL.pos.copy(pos0); PL.yaw = yaw0; PL.horiz = horiz0; PL.feet = feet0;
+            PL.vel.multiplyScalar(-0.15);
+            PL.bumpT = 0.4;
+          }
+        }
         const m = moduleAt(PL.pos);
         if (m && m !== PL.mod) { PL.mod = m; onEnterModule(m); }
         placeBlob(playerBlob, PL.pos, PL.mod, 0.8);
@@ -5987,6 +6268,7 @@
         earthMain.group.quaternion.setFromAxisAngle(V3(0, 0, 1), th).multiply(_q.setFromAxisAngle(V3(1, 0, 0), 0.9));
         earthMain.spin.rotation.y = S.earthSpin;
         earthMain.clouds.rotation.y = S.earthSpin * 0.4;
+        earthMain.mats[0].uniforms.cloudRot.value = earthMain.clouds.rotation.y;
         earthMain.setSun(sunLocal);
         // the orbit view
         const a = th;
@@ -5995,6 +6277,7 @@
         miniStation.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, Y, Z));
         earthO.spin.rotation.y = S.earthSpin;
         earthO.clouds.rotation.y = S.earthSpin * 0.4;
+        earthO.mats[0].uniforms.cloudRot.value = earthO.clouds.rotation.y;
         earthO.setSun(oSunDir);
         oSunLight.intensity = 0.12 + 0.95 * S.lit;
         updateCrew(dt);
