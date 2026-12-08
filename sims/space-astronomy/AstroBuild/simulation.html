@@ -5222,6 +5222,7 @@
           c.pose = pose;
           root.rotation.y = c.yaw;
           animateAstronaut(c.a, pose, c.t, dt);
+          crewHands(c, pose, dt);
           figCaps(c.a);
           // pushed into someone (a limb, a turn, lying down)? take this frame's move back and wait
           const pen1 = penOf();
@@ -5829,6 +5830,125 @@
         PL.railHand = bi;
         if (bi >= 0) grip(bi, _rH[bi], null, 0.25);
       }
+      /* ---- moving along a module: hand over hand on the handrails ----
+         The leading hand reaches ahead and grabs the rail; it stays put on the rail while you move past,
+         and when it falls behind, the other hand reaches ahead for the next grab. Out of reach of any rail
+         (in the middle of a wide module) you just glide on from your last push. */
+      const _rwS = V3(), _rwP = V3();
+      function railWalk(a, st, dir, dt) {
+        st.cool = (st.cool || 0) - dt;
+        const bh = [9, 9];
+        for (let i = 0; i < 2; i++) if (st.has[i]) {
+          a.arms[i].sh.getWorldPosition(_rwS);
+          const d = _rwS.distanceTo(st.pt[i]); bh[i] = _rwP.subVectors(st.pt[i], _rwS).dot(dir);
+          if (d > 0.52 || bh[i] < -0.3) { st.has[i] = false; bh[i] = 9; }
+        }
+        const ahead = (st.has[0] && bh[0] > -0.04) || (st.has[1] && bh[1] > -0.04);
+        if (ahead || st.cool > 0) return;
+        let j;
+        if (!st.has[0] && !st.has[1]) j = st.last === 0 ? 1 : 0;
+        else if (!st.has[0]) j = 0; else if (!st.has[1]) j = 1; else j = bh[0] < bh[1] ? 0 : 1;
+        // (if that hand can't reach a rail, and the other is free, the other one tries)
+        for (const h of st.has[0] || st.has[1] ? [j] : [j, 1 - j]) {
+          a.arms[h].sh.getWorldPosition(_rwS); _rwP.copy(_rwS).addScaledVector(dir, 0.3);
+          if (nearRail(_rwP, 0.36, _rwP) >= 0 && _rwP.distanceTo(_rwS) < 0.5) { st.pt[h].copy(_rwP); st.has[h] = true; st.last = h; st.cool = 0.12; return; }
+        }
+        st.cool = 0.15;
+      }
+      const PRW = { pt: [V3(), V3()], has: [false, false], last: 1, cool: 0 }, _prwD = V3();
+      function playerRailWalk(dt) {
+        _prwD.copy(PL.vel); const v = _prwD.length();
+        if (v < 0.05) return; _prwD.divideScalar(v);
+        station.updateWorldMatrix(true, false); _prwD.transformDirection(station.matrixWorld);
+        railWalk(player, PRW, _prwD, dt);
+        for (let i = 0; i < 2; i++) if (PRW.has[i]) grip(i, PRW.pt[i], null, 0.25);
+      }
+
+      /* ---- the crew's hands on their work: keys, panels, racks, bike bars; arms out of the sleeping bag ---- */
+      const _chR = new THREE.Raycaster(), _chS = V3(), _chD = V3(), _chF = V3(), _chN = V3(), _chQ = new THREE.Quaternion();
+      function figOf(o) { for (let p = o; p; p = p.parent) { if (p === player.root) return true; for (const c of CREW) if (p === c.a.root) return true; } return false; }
+      function crewTargets(c, sp) {
+        const hold = [null, null], a = c.a;
+        a.root.updateWorldMatrix(true, true);
+        if (sp.pose === "bike") {
+          const dY = PIECES.zvezda.dY, ts = [toWorld("zvezda", -0.73, dY + 0.95, 0.21), toWorld("zvezda", -0.73, dY + 0.95, -0.21)];
+          a.arms[0].sh.getWorldPosition(_chS); station.worldToLocal(_chS);
+          const sw = _chS.distanceTo(ts[0]) > _chS.distanceTo(ts[1]);
+          hold[0] = ts[sw ? 1 : 0]; hold[1] = ts[sw ? 0 : 1];
+        } else if (["type", "reach", "suit", "talk"].includes(sp.pose)) {
+          const g = PIECES[sp.m].group;
+          station.getWorldQuaternion(_chQ);
+          _chF.set(Math.sin(c.yaw), 0, Math.cos(c.yaw)).applyQuaternion(_chQ);
+          _chN.set(0, -1, 0).applyQuaternion(_chQ);
+          const angs = sp.pose === "type" ? [0.85, 0.65, 0.45, 0.25] : [0.15, 0.35, 0, 0.55];
+          for (let i = 0; i < 2; i++) {
+            if (sp.pose === "talk" && i === 1) break;   // (one hand on the radio; the other holds on)
+            a.arms[i].sh.getWorldPosition(_chS);
+            for (const an of angs) {
+              _chD.copy(_chF).multiplyScalar(Math.cos(an)).addScaledVector(_chN, Math.sin(an)).normalize();
+              _chR.set(_chS, _chD); _chR.far = 0.6;
+              const hit = _chR.intersectObject(g, true).find((h) => h.object.isMesh && h.object.visible && !figOf(h.object) && !(h.object.material && h.object.material.transparent && h.object.material.opacity < 0.5));
+              if (hit) {
+                const n = hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld) : _chD.clone().negate();
+                if (n.dot(_chD) > 0) n.negate();
+                hold[i] = station.worldToLocal(hit.point.clone().addScaledVector(n, 0.025));
+                break;
+              }
+            }
+          }
+        }
+        sp.hold = hold;
+      }
+      const _chT = V3(), _chP = V3();
+      function crewHands(c, pose, dt) {
+        const a = c.a;
+        const K = c.ik || (c.ik = { w: [0, 0], cur: [V3(), V3()], pt: [V3(), V3()], want: [false, false], rw: { pt: [V3(), V3()], has: [false, false], last: 1, cool: 0 }, last: V3().copy(a.root.position) });
+        K.want[0] = K.want[1] = false;
+        const sp = c.state === "act" ? c.spot : null;
+        const atWork = sp && !sp.roam && pose === sp.pose;
+        // a sleeping bag zipped up round anyone asleep in their cabin
+        if (pose === "sleep" && atWork) {
+          if (!c.bag) {
+            c.bag = new THREE.Group(); c.bag.position.set(0, -1.2, 0.06);
+            const sh = new THREE.Mesh(rboxAt(0.52, 1.64, 0.54, 0, 0, 0, 0.15), std([0x2f5d9e, 0x3d7a5a, 0x7a4b8f, 0x9e5a2f, 0x2f7d8e, 0x6b6f2f][c.i % 6], { rough: 0.88 }));
+            sh.position.y = 0.82; sh.castShadow = true; c.bag.add(sh); a.body.add(c.bag);
+          }
+          c.bag.visible = true;
+          a.body.updateWorldMatrix(true, false);
+          for (let i = 0; i < 2; i++) { a.body.localToWorld(K.pt[i].set(i ? -0.17 : 0.17, 0.5 + 0.02 * Math.sin(c.t * 0.9 + i), 0.36)); K.want[i] = true; }
+        } else if (c.bag) c.bag.visible = false;
+        if (atWork && pose !== "sleep") {
+          if (sp.hold === undefined) {
+            if (Math.abs(Math.atan2(Math.sin(c.yaw - sp.yaw), Math.cos(c.yaw - sp.yaw))) < 0.05) crewTargets(c, sp);
+          } else for (let i = 0; i < 2; i++) if (sp.hold[i]) {
+            station.localToWorld(K.pt[i].copy(sp.hold[i]));
+            if (pose === "type") { station.getWorldQuaternion(_chQ); K.pt[i].addScaledVector(_chT.set(0, 1, 0).applyQuaternion(_chQ), 0.015 * Math.max(0, Math.sin(c.t * 9 + i * 1.9))); }
+            K.want[i] = true;
+          }
+          // anyone else at work by a wall keeps a hand on the handrail
+          if (!K.want[0] && !K.want[1] && pose !== "eat" && pose !== "carry" && pose !== "run" && pose !== "bike") {
+            a.arms[1].sh.getWorldPosition(_chS);
+            if (nearRail(_chS, 0.45, K.pt[1]) >= 0) K.want[1] = true;
+          }
+        }
+        // on the move: hand over hand along the rails
+        if (c.state === "move" && pose !== "tuck" && pose !== "wave") {
+          _chP.subVectors(a.root.position, K.last);
+          const v = _chP.length() / Math.max(dt, 1e-3);
+          if (v > 0.12) {
+            station.updateWorldMatrix(true, false); _chP.normalize().transformDirection(station.matrixWorld);
+            railWalk(a, K.rw, _chP, dt);
+            for (let i = 0; i < 2; i++) if (K.rw.has[i]) { K.pt[i].copy(K.rw.pt[i]); K.want[i] = true; }
+          } else K.rw.has[0] = K.rw.has[1] = false;
+        } else K.rw.has[0] = K.rw.has[1] = false;
+        K.last.copy(a.root.position);
+        for (let i = 0; i < 2; i++) {
+          const w0 = K.w[i];
+          K.w[i] += ((K.want[i] ? 1 : 0) - K.w[i]) * Math.min(1, dt * (K.want[i] ? 6 : 4.5));
+          if (K.want[i]) { if (w0 < 0.02) K.cur[i].copy(K.pt[i]); else K.cur[i].lerp(K.pt[i], Math.min(1, dt * 14)); }
+          if (K.w[i] > 0.01) solveArm(a, i, K.cur[i], ease(Math.min(1, K.w[i])), null, 0.2);
+        }
+      }
       function updatePlayer(dt) {
         PL.t += dt;
         // (you cannot push into a crew member either: see the check after the move)
@@ -6079,7 +6199,13 @@
         // squeezing past someone: elbows in, so your own arms don't push into them
         if (player.roomT > 0) player.roomT -= dt;
         if (free && (PL.stuckT > 0.2 || PL.yieldT > 0 || PL.bumpT > 0)) player.roomT = 1;
-        if (!PL.act && !PL.transit && !walk && (pose === "float" || pose === "lookabout") && PL.vel.length() < 0.2) railHold(); else PL.railHand = -1;
+        if (!PL.act && !PL.transit && !walk && (pose === "float" || pose === "lookabout") && PL.vel.length() < 0.2) { railHold(); PRW.has[0] = PRW.has[1] = false; }
+        else {
+          // pushing off: the hand that held the rail stays on it until you have moved past
+          if (PL.railHand >= 0 && !PRW.has[0] && !PRW.has[1]) { PRW.has[PL.railHand] = true; PRW.pt[PL.railHand].copy(_rH[PL.railHand]); PRW.last = PL.railHand; PRW.cool = 0.2; }
+          PL.railHand = -1;
+          if (!PL.act && !PL.transit && !walk && !PL.kland && pose !== "tuck") playerRailWalk(dt); else PRW.has[0] = PRW.has[1] = false;
+        }
         handsExtra(dt);
         animateAstronaut(player, pose, PL.t, dt, PL.speed || 0);
         ikTick(dt); ikApply(player); ikEnd();
@@ -6682,7 +6808,8 @@
         bottle.visible = false; station.add(bottle);
         const ball = new THREE.Mesh(new THREE.SphereGeometry(0.04, 24, 16), new THREE.MeshStandardMaterial({ color: 0xd8f0ff, roughness: 0.03, metalness: 0.1, transparent: true, opacity: 0.58, depthWrite: false }));
         ball.renderOrder = 3; ball.visible = false; station.add(ball);
-        return { bottle, wat, ball, vel: V3(), t: 0, phase: null, ax: null, full: 1 };
+        const towel = jm(rboxAt(0.13, 0.025, 0.1, 0, 0, 0, 0.01), 0xe9eef5, { rough: 0.95 }); towel.visible = false; station.add(towel);
+        return { bottle, wat, ball, towel, vel: V3(), t: 0, phase: null, ax: null, full: 1 };
       })();
       const _wbA = V3(), _wbB = V3(), _wbQ = new THREE.Quaternion(), _wbQ2 = new THREE.Quaternion();
       function mouthSt(out) { player.head.updateWorldMatrix(true, false); return station.worldToLocal(player.head.localToWorld(out.set(0, 0.075, 0.11))); }
@@ -6764,11 +6891,15 @@
         if (W.phase === "wipe") {
           // a hand goes to it with a towel, and it is gone
           station.localToWorld(_wbA.copy(B.position)); grip(0, _wbA, null, 0.3);
+          // the towel in your hand (from your pocket), pressed onto the drop and wiped across it
+          palmPos(0, _wbB); station.worldToLocal(_wbB);
+          W.towel.visible = true; W.towel.position.copy(_wbB);
+          player.chest.getWorldQuaternion(_wbQ); station.getWorldQuaternion(_wbQ2).invert(); W.towel.quaternion.copy(_wbQ2).multiply(_wbQ);
           if (W.t > 0.45) B.scale.multiplyScalar(Math.max(0, 1 - dt * 9));
-          if (W.t > 0.9) { W.phase = null; B.visible = false; }
+          if (W.t > 0.9) { W.phase = null; B.visible = false; W.towel.visible = false; }
         }
       }
-      function waterHide() { WB.phase = null; WB.bottle.visible = WB.ball.visible = false; }
+      function waterHide() { WB.phase = null; WB.bottle.visible = WB.ball.visible = WB.towel.visible = false; }
       // Kibo is a feet-down lab: here you always walk, feet tucked under the floor's foot loops, so both hands are free
       // for the experiments. On the way in you take hold of a handrail, swing your feet down and hook them in.
       function setMoveMode(v) {
