@@ -1913,29 +1913,44 @@
         });
         return new THREE.Points(g, mat);
       }
-      // the Sun: a bright disc plus a soft glow, always facing the camera
+      // the Sun as a camera sees it from orbit (no air to scatter it): a small white-hot disc, darker at its edge,
+      // a tight bright corona with faint streamers, a wide soft glow, and the thin spikes a lens makes
       function makeSun(size) {
-        const cv = document.createElement("canvas");
-        cv.width = cv.height = 256;
+        const N = 512, C = N / 2, cv = document.createElement("canvas");
+        cv.width = cv.height = N;
         const g = cv.getContext("2d");
-        const halo = g.createRadialGradient(128, 128, 6, 128, 128, 128);
-        halo.addColorStop(0, "rgba(255,250,235,0.9)"); halo.addColorStop(0.12, "rgba(255,236,190,0.55)");
-        halo.addColorStop(0.35, "rgba(255,200,120,0.16)"); halo.addColorStop(1, "rgba(255,180,90,0)");
-        g.fillStyle = halo; g.fillRect(0, 0, 256, 256);
-        // soft rays (as a camera sees the Sun in space)
-        g.save(); g.translate(128, 128); g.globalCompositeOperation = "lighter";
-        for (let i = 0; i < 12; i++) {
-          g.rotate(TAU / 12 + (i % 2 ? 0.07 : -0.05));
-          const L = i % 3 === 0 ? 124 : i % 2 ? 70 : 95, w = i % 3 === 0 ? 2.6 : 1.6;
-          const lg = g.createLinearGradient(0, 0, L, 0); lg.addColorStop(0, "rgba(255,240,205,0.5)"); lg.addColorStop(1, "rgba(255,220,160,0)");
+        // wide glow
+        const glow = g.createRadialGradient(C, C, 0, C, C, C);
+        glow.addColorStop(0, "rgba(255,250,236,0.95)"); glow.addColorStop(0.07, "rgba(255,242,214,0.7)"); glow.addColorStop(0.17, "rgba(255,224,172,0.26)");
+        glow.addColorStop(0.4, "rgba(255,196,130,0.07)"); glow.addColorStop(1, "rgba(255,180,110,0)");
+        g.fillStyle = glow; g.fillRect(0, 0, N, N);
+        g.save(); g.translate(C, C); g.globalCompositeOperation = "lighter";
+        // corona streamers: soft, uneven petals
+        for (let i = 0; i < 18; i++) {
+          const an = (i / 18) * TAU + 0.21 * Math.sin(i * 2.7), L = 52 + 34 * (0.5 + 0.5 * Math.sin(i * 1.93 + 0.4)), w = 9 + 5 * Math.sin(i * 3.1);
+          g.save(); g.rotate(an);
+          const lg = g.createLinearGradient(16, 0, 16 + L, 0); lg.addColorStop(0, "rgba(255,246,225,0.32)"); lg.addColorStop(1, "rgba(255,226,180,0)");
+          g.fillStyle = lg; g.beginPath(); g.moveTo(16, -w); g.quadraticCurveTo(16 + L * 0.6, -w * 0.35, 16 + L, 0); g.quadraticCurveTo(16 + L * 0.6, w * 0.35, 16, w); g.closePath(); g.fill();
+          g.restore();
+        }
+        // lens spikes: four long, four short, very thin
+        for (let i = 0; i < 8; i++) {
+          const long = i % 2 === 0, L = long ? C - 6 : C * 0.55, w = long ? 1.6 : 1.1;
+          g.save(); g.rotate((i / 8) * TAU + 0.35);
+          const lg = g.createLinearGradient(0, 0, L, 0); lg.addColorStop(0, "rgba(255,250,240,0.55)"); lg.addColorStop(0.35, "rgba(255,240,215,0.18)"); lg.addColorStop(1, "rgba(255,230,200,0)");
           g.fillStyle = lg; g.beginPath(); g.moveTo(0, -w); g.lineTo(L, 0); g.lineTo(0, w); g.closePath(); g.fill();
+          g.restore();
         }
         g.restore();
-        const core = g.createRadialGradient(128, 128, 0, 128, 128, 26);
-        core.addColorStop(0, "rgba(255,255,255,1)"); core.addColorStop(0.55, "rgba(255,252,240,1)"); core.addColorStop(1, "rgba(255,240,200,0)");
-        g.fillStyle = core; g.beginPath(); g.arc(128, 128, 26, 0, TAU); g.fill();
-        const st = new THREE.CanvasTexture(cv); st.encoding = THREE.sRGBEncoding;
-        const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: st, transparent: true, depthWrite: false }));
+        // the disc: white-hot, limb-darkened towards a warm edge
+        const R = 24, disc = g.createRadialGradient(C, C, 0, C, C, R);
+        disc.addColorStop(0, "rgba(255,255,255,1)"); disc.addColorStop(0.6, "rgba(255,253,246,1)"); disc.addColorStop(0.88, "rgba(255,236,196,1)"); disc.addColorStop(1, "rgba(255,214,150,0.95)");
+        g.fillStyle = disc; g.beginPath(); g.arc(C, C, R, 0, TAU); g.fill();
+        const rimG = g.createRadialGradient(C, C, R, C, C, R + 9);
+        rimG.addColorStop(0, "rgba(255,240,205,0.9)"); rimG.addColorStop(1, "rgba(255,230,190,0)");
+        g.fillStyle = rimG; g.beginPath(); g.arc(C, C, R + 9, 0, TAU); g.fill();
+        const st = new THREE.CanvasTexture(cv); st.encoding = THREE.sRGBEncoding; st.anisotropy = 4;
+        const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: st, transparent: true, depthWrite: false, toneMapped: false }));
         sp.scale.setScalar(size);
         return sp;
       }
@@ -2586,10 +2601,23 @@
             // the crew lock's outer end: a shallow cone, the spacewalk hatch in its frame, a hand wheel and grab bars
             P.push({ g: cylAt(r * 0.62, r * 0.98, 0.28, 32, e * (L / 2 + 0.14), 0, 0, 0, -e * Math.PI / 2), color: tint(hullCol, 0.94) });
             P.push({ g: cylAt(0.84, 0.84, 0.14, 28, e * (L / 2 + 0.33), HATCH_Y, 0, 0, Math.PI / 2), color: 0x9aa3ae });
-            P.push({ g: cylAt(0.7, 0.7, 0.07, 28, e * (L / 2 + 0.43), HATCH_Y, 0, 0, Math.PI / 2), color: 0xe3e6ea });
             for (let i = 0; i < 12; i++) { const an = (i / 12) * TAU; P.push({ g: boxAt(0.05, 0.05, 0.05, e * (L / 2 + 0.41), HATCH_Y + 0.77 * Math.cos(an), 0.77 * Math.sin(an)), color: 0x6c7480 }); }
-            P.push({ g: (() => { const t = new THREE.TorusGeometry(0.17, 0.026, 8, 22); t.rotateY(Math.PI / 2); t.translate(e * (L / 2 + 0.5), HATCH_Y, 0); return t; })(), color: 0x5b6470 });
-            P.push({ g: boxAt(0.04, 0.3, 0.04, e * (L / 2 + 0.5), HATCH_Y, 0), color: 0x5b6470 });
+            {
+              // the hatch itself, on its hinge so it can swing open for a spacewalk; behind it, the dark opening
+              const door = new THREE.Group(), DM = std(0xe3e6ea, { rough: 0.45, metal: 0.2 }), WM = std(0x5b6470, { rough: 0.45, metal: 0.3 });
+              door.position.set(e * (L / 2 + 0.43), HATCH_Y, 0.7);
+              door.add(new THREE.Mesh(cylAt(0.7, 0.7, 0.07, 28, 0, 0, -0.7, 0, Math.PI / 2), DM));
+              const wh = new THREE.TorusGeometry(0.17, 0.026, 8, 22); wh.rotateY(Math.PI / 2); wh.translate(e * 0.07, 0, -0.7);
+              door.add(new THREE.Mesh(wh, WM));
+              door.add(new THREE.Mesh(boxAt(0.04, 0.3, 0.04, e * 0.07, 0, -0.7), WM));
+              door.add(new THREE.Mesh(boxAt(0.06, 0.18, 0.09, 0, 0, -0.03), WM));
+              grp.add(door);
+              const hole = new THREE.Mesh(new THREE.CircleGeometry(0.64, 32), new THREE.MeshBasicMaterial({ color: 0x232a35 }));
+              hole.rotation.y = (e * Math.PI) / 2; hole.position.set(e * (L / 2 + 0.403), HATCH_Y, 0); hole.visible = false; grp.add(hole);
+              const glow = new THREE.Mesh(new THREE.RingGeometry(0.3, 0.6, 32), new THREE.MeshBasicMaterial({ color: 0xffe2b0, transparent: true, opacity: 0.18, depthWrite: false }));
+              glow.rotation.y = (e * Math.PI) / 2; glow.position.set(e * (L / 2 + 0.405), HATCH_Y, 0); glow.visible = false; grp.add(glow);
+              ctx.props.questDoor = { door, hole, glow, e, ang: 0 };
+            }
             for (const s of [-1, 1]) {
               P.push({ g: cylAt(0.028, 0.028, 1.15, 8, e * (L / 2 + 0.36), HATCH_Y, s * 1.0), color: 0xd8b05a });
               for (const dy of [-0.5, 0.5]) P.push({ g: boxAt(0.1, 0.04, 0.04, e * (L / 2 + 0.31), HATCH_Y + dy, s * 1.0), color: 0xb08a3e });
@@ -3246,22 +3274,64 @@
           return fg;
         });
         faceSets.forEach((g, i) => (g.visible = i === 0));
+        let helmet = null, visor = null, tetherPt = null;
         if (worn) {
-          // a clear bubble helmet, the gold sun visor raised over the top, a white shell behind, lights and camera
-          const bub = new THREE.Mesh(new THREE.SphereGeometry(0.17, 32, 22), new THREE.MeshStandardMaterial({ color: 0xe8f4ff, roughness: 0.04, metalness: 0.2, transparent: true, opacity: 0.16, depthWrite: false }));
-          bub.position.set(0, 0.175, 0.012); bub.renderOrder = 3; head.add(bub);
-          const shell = new THREE.Mesh(new THREE.SphereGeometry(0.182, 32, 18, Math.PI, Math.PI, 0, Math.PI * 0.62), std(0xf4f4f2, { rough: 0.45 }));
-          shell.position.set(0, 0.175, 0.012); shell.castShadow = true; head.add(shell);
-          const sun = new THREE.Mesh(new THREE.SphereGeometry(0.186, 32, 14, 0, Math.PI, Math.PI * 0.04, Math.PI * 0.3), std(0xd9a441, { rough: 0.12, metal: 0.85, side: THREE.DoubleSide }));
-          sun.position.set(0, 0.175, 0.012); head.add(sun);
+          // the spacewalk helmet, as on the real suit: a clear pressure bubble locked onto the neck ring, inside a
+          // white visor assembly (a shell over the back, top and sides with a wide window in front), a gold sun
+          // visor that slides down over the window, and a lights-and-camera pod on each side
+          helmet = new THREE.Group(); helmet.position.set(0, 0.175, 0.012); head.add(helmet);
+          const bub = new THREE.Mesh(new THREE.SphereGeometry(0.166, 36, 24), new THREE.MeshStandardMaterial({ color: 0xf2f8ff, roughness: 0.02, metalness: 0.05, transparent: true, opacity: 0.12, depthWrite: false, envMapIntensity: 2.2 }));
+          bub.renderOrder = 3; helmet.add(bub);
+          const WA = 1.0, WT = 0.36, WB = -0.6, SR = 0.182;
+          const P3 = (az, el, r) => V3(r * Math.cos(el) * Math.sin(az), r * Math.sin(el), r * Math.cos(el) * Math.cos(az));
+          {
+            // the shell: a sphere with the window (and the neck opening) cut out; smooth sphere normals
+            const sg = new THREE.SphereGeometry(SR, 64, 40).toNonIndexed(), sp = sg.attributes.position, keep = [], nrm = [];
+            for (let i = 0; i < sp.count; i += 3) {
+              let cx = 0, cy = 0, cz = 0;
+              for (let k = 0; k < 3; k++) { cx += sp.getX(i + k); cy += sp.getY(i + k); cz += sp.getZ(i + k); }
+              const L = Math.hypot(cx, cy, cz) || 1, az = Math.atan2(cx, cz), el = Math.asin(cy / L);
+              if ((Math.abs(az) < WA && el < WT && el > WB) || el < -0.92) continue;
+              for (let k = 0; k < 3; k++) { const x = sp.getX(i + k), y = sp.getY(i + k), z = sp.getZ(i + k), l = Math.hypot(x, y, z); keep.push(x, y, z); nrm.push(x / l, y / l, z / l); }
+            }
+            const g = new THREE.BufferGeometry();
+            g.setAttribute("position", new THREE.Float32BufferAttribute(keep, 3)); g.setAttribute("normal", new THREE.Float32BufferAttribute(nrm, 3));
+            const shell = new THREE.Mesh(g, std(0xf3f3f0, { rough: 0.5, side: THREE.DoubleSide })); shell.castShadow = true; helmet.add(shell);
+            // the window frame
+            const rim = [];
+            for (let i = 0; i <= 16; i++) rim.push(P3(-WA + (2 * WA * i) / 16, WT, SR + 0.003));
+            for (let i = 1; i <= 10; i++) rim.push(P3(WA, WT - ((WT - WB) * i) / 10, SR + 0.003));
+            for (let i = 1; i <= 16; i++) rim.push(P3(WA - (2 * WA * i) / 16, WB, SR + 0.003));
+            for (let i = 1; i < 10; i++) rim.push(P3(-WA, WB + ((WT - WB) * i) / 10, SR + 0.003));
+            helmet.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(rim, true, "catmullrom", 0.1), 140, 0.0085, 6, true), std(0xd5d8dc, { rough: 0.35, metal: 0.35 })));
+          }
+          // the gold sun visor on its pivots (rotation.x: 0 = right down over the face, about -1.1 = pushed right up)
+          visor = new THREE.Group(); helmet.add(visor);
+          const vg = new THREE.SphereGeometry(SR + 0.009, 40, 18, Math.PI / 2 - WA - 0.05, 2 * WA + 0.1, Math.PI / 2 - WT - 0.03, WT - WB + 0.04);
+          const vm = new THREE.Mesh(vg, std(0xd4a23a, { rough: 0.08, metal: 0.92, side: THREE.DoubleSide }));
+          vm.material.envMapIntensity = 1.6; visor.add(vm);
+          visor.rotation.x = -0.8;
+          for (const sx of [-1, 1]) {
+            const piv = new THREE.Mesh(cylAt(0.022, 0.022, 0.016, 14, 0, 0, 0, 0, Math.PI / 2), std(0xc9ced6, { rough: 0.35, metal: 0.5 }));
+            piv.position.set(sx * (SR + 0.01), 0, 0); helmet.add(piv);
+          }
+          // helmet lights and the camera: a white pod clamped to each side, LEDs looking where you look
           const lampM = new THREE.MeshBasicMaterial({ color: 0xfff3c4 });
           for (const sx of [-1, 1]) {
-            const hz = new THREE.Mesh(rboxAt(0.05, 0.07, 0.11, 0, 0, 0, 0.015), std(0xe6e8eb, { rough: 0.4 }));
-            hz.position.set(sx * 0.168, 0.25, -0.005); hz.castShadow = true; head.add(hz);
-            const lp = new THREE.Mesh(new THREE.CircleGeometry(0.018, 12), lampM); lp.position.set(sx * 0.168, 0.255, 0.052); head.add(lp);
-            if (sx > 0) { const cam = new THREE.Mesh(cylAt(0.014, 0.014, 0.03, 10, sx * 0.168, 0.205, 0.05, Math.PI / 2), std(0x2a2d33)); head.add(cam); }
+            const pod = new THREE.Group(); pod.position.copy(P3(sx * 1.32, 0.32, SR + 0.026)); helmet.add(pod);
+            pod.add(new THREE.Mesh(rboxAt(0.044, sx > 0 ? 0.085 : 0.06, 0.135, 0, sx > 0 ? -0.012 : 0, 0, 0.014), std(0xe9ebee, { rough: 0.4 })));
+            pod.add(new THREE.Mesh(rboxAt(0.03, 0.018, 0.05, -sx * 0.03, -0.012, -0.02, 0.006), std(0x9aa3ae, { rough: 0.4, metal: 0.4 })));
+            for (const [dy, r] of [[0.014, 0.014], [-0.013, 0.009]]) { const lp = new THREE.Mesh(new THREE.CircleGeometry(r, 14), lampM); lp.position.set(0, dy, 0.0685); pod.add(lp); }
+            if (sx > 0) { const cam = new THREE.Mesh(cylAt(0.011, 0.011, 0.02, 12, 0, -0.042, 0.072, Math.PI / 2), std(0x1b1f26, { rough: 0.2, metal: 0.4 })); pod.add(cam); }
           }
+          // the neck ring the helmet locks onto (part of the suit, so it stays when the helmet comes off)
           head.add(new THREE.Mesh((() => { const t = new THREE.TorusGeometry(0.15, 0.03, 10, 28); t.rotateX(Math.PI / 2); t.translate(0, 0.04, 0); return t; })(), std(0xc9ced6, { rough: 0.4, metal: 0.3 })));
+          // the safety tether's ring, on a bracket low on the back of the backpack
+          const br = new THREE.Mesh(rboxAt(0.07, 0.05, 0.03, 0.17, 0.04, -0.455, 0.008), std(0x9aa3ae, { rough: 0.4, metal: 0.5 }));
+          bones.chest.add(br);
+          const ring = new THREE.Mesh(new THREE.TorusGeometry(0.026, 0.0065, 8, 18), std(0xb8bec7, { rough: 0.3, metal: 0.7 }));
+          ring.rotation.y = Math.PI / 2; ring.position.set(0.17, 0.04, -0.492); bones.chest.add(ring);
+          tetherPt = new THREE.Object3D(); tetherPt.position.set(0.17, 0.04, -0.51); bones.chest.add(tetherPt);
         }
         if (suit && !worn) {
           const visor = new THREE.Mesh(new THREE.SphereGeometry(0.15, 28, 18, -1.0, 2.0, 0.65, 1.25), std(0xd9a441, { rough: 0.12, metal: 0.85 }));
@@ -3286,7 +3356,7 @@
         arms[0].wr.add(pouch);
         const zz = o.zz ? makeZz() : null;
         if (zz) { zz.position.set(0.3, 1.0, 0.1); root.add(zz); }
-        return { root, body: bones.body, chest: bones.chest, head, arms, legs, carryBox, pouch, zz, pick, cur: {}, vel: {}, female: !!o.female,
+        return { root, body: bones.body, chest: bones.chest, head, arms, legs, carryBox, pouch, zz, pick, cur: {}, vel: {}, female: !!o.female, helmet, visor, tetherPt,
           setFace: (i) => faceSets.forEach((g, j) => (g.visible = i === j)) };
       }
       function makeZz() {
@@ -3341,6 +3411,58 @@
           set("bx", 0.5); set("hx", -0.2); set("ch", 0.2);
           set("sh0x", -1.6); set("sh0z", 0.3); set("el0", -0.9); set("sh1x", -1.6); set("sh1z", -0.3); set("el1", -0.9);
           set("hp0", -1.1); set("kn0", 1.5); set("hp1", -1.0); set("kn1", 1.45); set("an0", -0.2); set("an1", -0.2);
+        } else if (name === "glide") {
+          // drifting along upright: leaning into the move, one hand out ahead for the next handhold, legs trailing
+          const w = s(t * 1.6);
+          set("bx", 0.32); set("ch", 0.04 + breath); set("hx", -0.22); set("hy", 0.06 * s(t * 0.5));
+          set("sh0x", -1.85 + 0.12 * w); set("sh0z", 0.16); set("el0", -0.3); set("wr0", 0.15);
+          set("sh1x", -0.45 - 0.1 * w); set("sh1z", -0.2); set("el1", -0.55); set("wr1", -0.2);
+          set("hp0", -0.22 + 0.08 * s(t * 1.9)); set("kn0", 0.42); set("an0", 0.55); set("hp1", -0.12 - 0.08 * s(t * 1.9)); set("kn1", 0.34); set("an1", 0.55);
+        } else if (name === "rise") {
+          // going up: pulling with both hands overhead, head tipped up to see where you go, legs long below
+          const w = s(t * 2.4);
+          set("bx", -0.04); set("ch", -0.1 + breath); set("hx", -0.42);
+          set("sh0x", -2.7 + 0.22 * w); set("sh0z", 0.22); set("el0", -0.25 - 0.25 * Math.max(0, w)); set("wr0", 0.2);
+          set("sh1x", -2.7 - 0.22 * w); set("sh1z", -0.22); set("el1", -0.25 - 0.25 * Math.max(0, -w)); set("wr1", 0.2);
+          set("hp0", -0.08); set("kn0", 0.2); set("an0", 0.6); set("hp1", -0.04); set("kn1", 0.16); set("an1", 0.6);
+        } else if (name === "sink") {
+          // going down: arms up and out pushing off overhead, knees drawn up, looking down at where you will stop
+          set("bx", 0.1); set("ch", 0.16 + breath); set("hx", 0.42);
+          set("sh0x", -0.9); set("sh0z", 1.05); set("el0", -0.45); set("wr0", 0.25);
+          set("sh1x", -0.9); set("sh1z", -1.05); set("el1", -0.45); set("wr1", 0.25);
+          set("hp0", -0.95); set("kn0", 1.35); set("an0", 0.3); set("hp1", -0.85); set("kn1", 1.25); set("an1", 0.3);
+        } else if (name === "turnL" || name === "turnR") {
+          // turning on the spot: the chest and head lead the turn, one hand pushes off, the hips follow
+          const d = name === "turnL" ? 1 : -1;
+          set("cy", 0.24 * d); set("hy", 0.42 * d); set("hx", 0.02); set("bz", -0.05 * d);
+          set(d > 0 ? "sh1x" : "sh0x", -1.25); set(d > 0 ? "sh1z" : "sh0z", -0.5 * d); set(d > 0 ? "el1" : "el0", -0.25);
+          set(d > 0 ? "sh0x" : "sh1x", -0.5); set(d > 0 ? "el0" : "el1", -0.9);
+          set("hp0", -0.5); set("kn0", 0.8); set("hp1", -0.62); set("kn1", 0.95);
+        } else if (name === "lookabout") {
+          // floating still, having a good look round (the head and chest sweep slowly side to side)
+          const sw = s(t * 0.42);
+          set("hy", 0.75 * sw); set("cy", 0.18 * sw); set("hx", -0.06 + 0.12 * s(t * 0.27));
+          set("sh0x", -0.25); set("sh0z", 0.3); set("el0", -0.7); set("sh1x", -0.2); set("sh1z", -0.3); set("el1", -0.75);
+        } else if (name === "stretch") {
+          // a long stretch: arms right up, back arched, legs straight
+          const k = 0.5 + 0.5 * s(t * 0.5);
+          set("ch", -0.18 * k + breath); set("hx", -0.25 * k); set("bx", -0.04);
+          set("sh0x", -2.95 * k - 0.3); set("sh0z", 0.18); set("el0", -0.12); set("sh1x", -2.95 * k - 0.3); set("sh1z", -0.18); set("el1", -0.12);
+          set("hp0", -0.15 * (1 - k) - 0.05); set("kn0", 0.12 + 0.5 * (1 - k)); set("hp1", -0.1 * (1 - k) - 0.05); set("kn1", 0.12 + 0.5 * (1 - k)); set("an0", 0.6); set("an1", 0.6);
+        } else if (name === "evaFly") {
+          // flying along out there: arms ahead guiding, the stiff suit's legs straight behind
+          const w = s(t * 1.3);
+          set("bx", 0); set("ch", 0.02 + breath); set("hx", -0.48); set("hy", 0.05 * s(t * 0.4));
+          set("sh0x", -2.05 + 0.1 * w); set("sh0z", 0.24); set("el0", -0.32); set("wr0", 0.1);
+          set("sh1x", -1.65 - 0.1 * w); set("sh1z", -0.26); set("el1", -0.42); set("wr1", 0.05);
+          set("hp0", -0.06 + 0.05 * s(t * 1.7)); set("kn0", 0.22); set("an0", 0.5); set("hp1", 0.02 - 0.05 * s(t * 1.7)); set("kn1", 0.2); set("an1", 0.5);
+        } else if (name === "climb") {
+          // hand over hand along the handrails on the hull: one glove reaches on as the other pulls
+          const w = s(t * 2.2);
+          set("bx", 0.12); set("ch", 0.08 + breath); set("hx", -0.15); set("cy", 0.1 * w);
+          set("sh0x", -1.75 + 0.5 * w); set("sh0z", 0.2); set("el0", -0.3 - 0.45 * Math.max(0, w)); set("wr0", 0.2 * Math.max(0, w));
+          set("sh1x", -1.75 - 0.5 * w); set("sh1z", -0.2); set("el1", -0.3 - 0.45 * Math.max(0, -w)); set("wr1", 0.2 * Math.max(0, -w));
+          set("hp0", -0.3 + 0.06 * w); set("kn0", 0.5); set("hp1", -0.3 - 0.06 * w); set("kn1", 0.5); set("an0", 0.4); set("an1", 0.4);
         } else if (name === "walk" || name === "run" || name === "duck") {
           // a real gait: the knee bends through the swing, the foot rolls heel to toe, arms swing
           // against the legs and the chest counter-turns, the hips rise and fall twice a stride
@@ -3859,7 +3981,7 @@
       scene.add(earthMain.group);
       const starsMain = makeStars(12000, 2600);
       scene.add(starsMain);
-      const sunSprite = makeSun(1100);
+      const sunSprite = makeSun(2700);
       scene.add(sunSprite);
 
       // ---- the orbit view: a small Earth with the whole station going round it ----
@@ -5206,7 +5328,9 @@
         if (e.target && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
         const k = KEY_ALIAS[e.code] || e.code;
         // space (or Enter) would "press" whichever button was clicked last, restarting the mode: swallow it
-        if (k === "Space" || k === "Enter") { e.preventDefault(); if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); if (k === "Space" && !e.repeat) taskPress(); return; }
+        if (k === "ShiftLeft" || k === "ShiftRight") KEYS.add("Shift");
+        if (k === "Escape" && S.egress) { e.preventDefault(); egressSkip(); return; }
+        if (k === "Space" || k === "Enter") { e.preventDefault(); if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); if (k === "Space" && S.eva) KEYS.add("Brake"); else if (k === "Space" && !e.repeat) taskPress(); return; }
         if (MOVE_KEYS.has(k)) { KEYS.add(k); e.preventDefault(); }
         else if (k === "KeyF" && !e.repeat) { e.preventDefault(); useAction(); }
         else if (k === "KeyG" && !e.repeat) { e.preventDefault(); penAction(); }
@@ -5219,7 +5343,7 @@
           if ($("factCard").classList.contains("show")) hideFact(); else showFact(m, { title: "You're in " + COMP[m].name, body: COMP[m].live, buttons: btns });
         }
       });
-      window.addEventListener("keyup", (e) => { KEYS.delete(KEY_ALIAS[e.code] || e.code); });
+      window.addEventListener("keyup", (e) => { KEYS.delete(KEY_ALIAS[e.code] || e.code); if (e.code === "ShiftLeft" || e.code === "ShiftRight") KEYS.delete("Shift"); if (e.code === "Space") KEYS.delete("Brake"); });
       window.addEventListener("blur", () => KEYS.clear());
       document.querySelectorAll("#pad .pk[data-k]").forEach((b) => {
         const k = b.dataset.k;
@@ -5578,6 +5702,7 @@
           // A / D turn your body; W / S go forward and back the way you face. Dragging the view never
           // turns you: it only looks around (the camera drifts back behind you once you let go)
           PL.turning = !!str && !(PL.yieldT > 0) && !PL.plan;   // (being guided round someone: your hands steer, the turn waits)
+          PL.turnDir = str;
           if (PL.turning) {
             const ny = PL.yaw - str * (walk ? 2.0 : 1.7) * dt;
             if (walk || !PL.horiz || fits(PL.pos, body(ny).lo, body(ny).hi)) PL.yaw = ny;
@@ -5768,15 +5893,24 @@
                 }
               }
             }
-            pose = PL.horiz ? (PL.touch && (input || vert) && v < 0.7 ? "pull" : "swim") : (input || vert || PL.turning ? "push" : "float");
+            // upright: lean into a glide, pull up or push down, twist into a turn; still, now and then a look round
+            if (PL.horiz) pose = PL.touch && (input || vert) && v < 0.7 ? "pull" : "swim";
+            else if (vert && !fwd) pose = vert > 0 ? "rise" : "sink";
+            else if (input) pose = v > 0.32 && fwd > 0 ? "glide" : "push";
+            else if (PL.turning) pose = str > 0 ? "turnR" : "turnL";
+            else pose = v < 0.12 && PL.idleT > 7 && Math.floor((PL.idleT - 7) / 6) % 2 === 0 ? "lookabout" : "float";
             PL.speed = v;
           }
         }
         const hv = Math.hypot(PL.vel.x, PL.vel.z);
         PL.moving = hv > 0.15 || Math.abs(PL.vel.y) > 0.2 || !!PL.transit;
+        PL.idleT = PL.moving || PL.turning || PL.act || walk ? 0 : (PL.idleT || 0) + dt;
         player.root.position.copy(PL.pos);
         if (!walk && !PL.act && !PL.transit) player.root.position.y += Math.sin(PL.t * 1.4) * 0.02;
-        player.root.rotation.y = PL.yaw;
+        // floating, you lean a little into a turn (on foot or squeezing through, you stay square)
+        const bankT = !walk && !PL.act && !PL.transit && !PL.horiz && PL.turning ? -0.07 * Math.sign(PL.turnDir || 0) : 0;
+        PL.bank = (PL.bank || 0) + (bankT - (PL.bank || 0)) * Math.min(1, dt * 4);
+        player.root.rotation.set(0, PL.yaw, Math.abs(PL.bank) > 1e-3 ? PL.bank : 0);
         // squeezing past someone: elbows in, so your own arms don't push into them
         if (player.roomT > 0) player.roomT -= dt;
         if (free && (PL.stuckT > 0.2 || PL.yieldT > 0 || PL.bumpT > 0)) player.roomT = 1;
@@ -5822,10 +5956,11 @@
       }
 
       /* ================= ASTRONAUT CAMERA: behind you, or through your eyes ================= */
-      const CAM = { mode: "behind", yaw: 0, pitch: 0.2, dist: 2.4, lastDrag: -9, cur: V3(), drag: null };
-      function setCam(m) {
+      const CAM = { mode: "behind", yaw: 0, pitch: 0.2, dist: 2.4, distT: 2.4, zoom: 1, lastDrag: -9, cur: V3(), drag: null };
+      function setCam(m, keepView) {
         CAM.mode = m;
-        CAM.pitch = m === "eyes" ? -0.1 : 0.2;
+        if (!keepView) CAM.pitch = m === "eyes" ? -0.1 : 0.2;
+        if (m !== "eyes") CAM.zoom = 1;
         document.querySelectorAll("#camSeg button").forEach((b) => b.classList.toggle("on", b.dataset.v === m));
         CAM.snap = true;
       }
@@ -5836,11 +5971,56 @@
         const dx = e.clientX - CAM.drag.x, dy = e.clientY - CAM.drag.y;
         CAM.drag.x = e.clientX; CAM.drag.y = e.clientY;
         CAM.yaw -= dx * 0.0055;
-        CAM.pitch = clamp(CAM.pitch + dy * 0.004 * (CAM.mode === "eyes" ? -1 : 1), CAM.mode === "eyes" ? -1.2 : S.eva ? -1.3 : -0.45, CAM.mode === "eyes" ? 1.2 : S.eva ? 1.3 : 1.05);
+        // (looking through a zoomed lens, the same drag turns the view less)
+        const zk = CAM.mode === "eyes" ? 1 / (CAM.zoom || 1) : 1;
+        CAM.yaw += dx * 0.0055 * (1 - zk);
+        CAM.pitch = clamp(CAM.pitch + dy * 0.004 * zk * (CAM.mode === "eyes" ? -1 : 1), CAM.mode === "eyes" ? -1.45 : S.eva ? -1.45 : -0.45, CAM.mode === "eyes" ? 1.45 : S.eva ? 1.45 : 1.05);
         CAM.lastDrag = PL.t;
       });
       window.addEventListener("pointerup", () => { CAM.drag = null; });
-      renderer.domElement.addEventListener("wheel", (e) => { if (!S.exploring) return; e.preventDefault(); if (S.eva) CAM.evaDist = clamp((CAM.evaDist || 4.2) * (e.deltaY > 0 ? 1.12 : 0.89), 2.2, 12); else CAM.dist = clamp(CAM.dist * (e.deltaY > 0 ? 1.1 : 0.9), 1.3, 4.2); }, { passive: false });
+      // zoom: the wheel (or a trackpad) moves the camera in and out smoothly; in past the closest it goes to your
+      // own eyes, and there it zooms the lens; out past the widest lens it comes back out behind you
+      const ZOOM = { dMin: 1.0, dMax: 4.5, eMin: 1.6, eMax: 14, zMax: 4 };
+      const zoomTag = document.createElement("div");
+      zoomTag.id = "zoomTag";
+      $("stage").appendChild(zoomTag);
+      function showZoom() {
+        let h;
+        if (CAM.mode === "eyes") h = (S.eva ? "Helmet view" : "Your eyes") + " · zoom " + (CAM.zoom || 1).toFixed(1) + "×" + ((CAM.zoom || 1) <= 1.01 ? " <small>scroll out to step back</small>" : "");
+        else {
+          const want = S.eva ? CAM.evaDistT : CAM.distT, got = S.eva ? CAM.evaD : CAM.d;
+          h = "Camera " + want.toFixed(1) + " m behind" + (got != null && got < want - 0.35 ? " <small>(" + (S.eva ? "the station" : "the walls") + " hold it at " + got.toFixed(1) + " m)</small>" : (S.eva ? want <= ZOOM.eMin + 0.01 : want <= ZOOM.dMin + 0.01) ? " <small>scroll in for " + (S.eva ? "helmet view" : "your eyes") + "</small>" : "");
+        }
+        zoomTag.innerHTML = h;
+        zoomTag.classList.add("show");
+        clearTimeout(showZoom.t);
+        showZoom.t = setTimeout(() => zoomTag.classList.remove("show"), 1400);
+      }
+      function zoomBy(k) {
+        if (CAM.mode === "eyes") {
+          if (k < 1 && (CAM.zoom || 1) <= 1.001) { setCam("behind", true); if (S.eva) CAM.evaDistT = ZOOM.eMin; else CAM.distT = ZOOM.dMin; showZoom(); return; }
+          CAM.zoom = clamp((CAM.zoom || 1) * k, 1, ZOOM.zMax);
+        } else if (S.eva) {
+          if (k > 1 && CAM.evaDistT <= ZOOM.eMin + 0.001) { setCam("eyes", true); CAM.zoom = 1; showZoom(); return; }
+          CAM.evaDistT = clamp(CAM.evaDistT / k, ZOOM.eMin, ZOOM.eMax);
+        } else {
+          if (k > 1 && CAM.distT <= ZOOM.dMin + 0.001) { setCam("eyes", true); CAM.zoom = 1; showZoom(); return; }
+          CAM.distT = clamp(CAM.distT / k, ZOOM.dMin, ZOOM.dMax);
+        }
+        showZoom();
+      }
+      renderer.domElement.addEventListener("wheel", (e) => {
+        if (!S.exploring) return;
+        e.preventDefault();
+        if (S.egress) return;
+        const dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
+        zoomBy(clamp(Math.exp(-dy * 0.0016), 0.8, 1.25));
+      }, { passive: false });
+      // the field of view follows the lens zoom (and eases back to normal behind you)
+      function updateFov(dt) {
+        const want = CAM.mode === "eyes" ? (2 * Math.atan(Math.tan((FOV_ASTRO * Math.PI) / 360) / (CAM.zoom || 1)) * 180) / Math.PI : FOV_ASTRO;
+        if (Math.abs(camera.fov - want) > 0.01) { camera.fov += (want - camera.fov) * ease1(10, dt); if (Math.abs(camera.fov - want) < 0.02) camera.fov = want; camera.updateProjectionMatrix(); }
+      }
       const _eye = new THREE.Vector3(), _want = new THREE.Vector3(), _look = new THREE.Vector3();
       // anyone right up against the lens is hidden for a moment (a head filling the screen helps no one)
       function hideCrewAtLens() {
@@ -5878,7 +6058,13 @@
         CAM.tube = (CAM.tube || 0) + ((nearPass ? 1 : 0) - (CAM.tube || 0)) * ease1(nearPass ? 4 : 2, dt);
         if (nearPass) CAM.tubeP = nearPass;
         // swing gently round behind you while you move forward (unless you are looking around)
-        if (!CAM.drag && !PL.act && (PL.transit || ((PL.moving || PL.turning) && PL.t - CAM.lastDrag > 1.2))) CAM.yaw = angTo(CAM.yaw, PL.yaw, dt * (PL.turning ? 3.4 : PL.transit ? 3 : 2.2));
+        // (eased: quick to start, soft to finish, never a whip round)
+        if (!CAM.drag && !PL.act && (PL.transit || ((PL.moving || PL.turning) && PL.t - CAM.lastDrag > 1.2))) {
+          const off = Math.abs(Math.atan2(Math.sin(PL.yaw - CAM.yaw), Math.cos(PL.yaw - CAM.yaw)));
+          CAM.yaw = angTo(CAM.yaw, PL.yaw, Math.min(dt * (PL.turning ? 3.4 : 2.2), off * ease1(PL.turning ? 6 : 3, dt)));
+        }
+        CAM.dist += (CAM.distT - CAM.dist) * ease1(8, dt);
+        updateFov(dt);
         // the view turns smoothly towards where you point it
         if (CAM.snap || CAM.sy == null) { CAM.sy = CAM.yaw; CAM.sp = CAM.pitch; }
         CAM.sy = angTo(CAM.sy, CAM.yaw, Math.abs(Math.atan2(Math.sin(CAM.yaw - CAM.sy), Math.cos(CAM.yaw - CAM.sy))) * ease1(14, dt));
@@ -5888,18 +6074,30 @@
           // your eyes: at the head (held steady, not jolted by every limb movement), looking where you look
           player.head.updateWorldMatrix(true, false);
           player.head.localToWorld(_eye.copy(EYE).divideScalar(PERSON_SCALE));
+          // the lens never goes into a wall: pressed up against one, it draws back towards your middle
+          // (the near clip plane reaches about 5 cm round the lens, so 7 cm of open air keeps walls solid)
+          if (!camAir(_eye, 0.07)) {
+            _ct.copy(PL.pos); _ct.y = clamp(_eye.y, PL.pos.y - 0.1, PL.pos.y + 0.45);
+            if (camAir(_ct, 0.07)) {
+              let lo = 0, hi = 1;
+              for (let k = 0; k < 7; k++) { const m = (lo + hi) / 2; _cq.copy(_ct).lerp(_eye, m); if (camAir(_cq, 0.07)) lo = m; else hi = m; }
+              _eye.copy(_ct).lerp(_eye, lo);
+            }
+          }
           if (CAM.snap || !CAM.eye) CAM.eye = _eye.clone(); else CAM.eye.lerp(_eye, ease1(18, dt));
-          if (!camAir(CAM.eye, 0.04)) CAM.eye.copy(_eye);
+          if (!camAir(CAM.eye, 0.05)) CAM.eye.copy(_eye);
           CAM.snap = false;
           camera.position.copy(CAM.eye);
           _look.set(CAM.eye.x + fx * cp, CAM.eye.y - sp, CAM.eye.z + fz * cp);
           camera.lookAt(_look);
-          player.head.visible = false;
+          // your own body stays out of the picture (arms and shoulders right at the lens only get in the way)
           setPlayerOpacity(1);
+          player.root.visible = false;
           hideCrewAtLens();
           return;
         }
         player.head.visible = true;
+        player.root.visible = true;
         // what the camera looks at: just above your shoulders, eased (lower while you glide flat)
         const flat = (PL.transit && !PL.transit.walk) || (PL.horiz && !PL.act);
         CAM.lh = CAM.snap || CAM.lh == null ? (flat ? 0.25 : 0.5) : CAM.lh + ((flat ? 0.25 : 0.5) - CAM.lh) * ease1(5, dt);
@@ -5914,7 +6112,10 @@
         // where it would like to be: behind and a little above, on the line of your view
         // never closer to the ceiling or floor than this (look down over the shoulder instead)
         const room = ROOMS.find((b) => S.placed.has(b.m) && inBox(_look, b)) || ROOMS.find((b) => b.m === PL.mod);
-        const p0 = (flat ? 0.04 : CAM.sp) * (1 - (CAM.tube || 0)) + 0.06 * (CAM.tube || 0);
+        // (gliding flat the camera sits level behind you; coming upright again it rises back gently, not in one go)
+        const p0w = (flat ? 0.04 : CAM.sp) * (1 - (CAM.tube || 0)) + 0.06 * (CAM.tube || 0);
+        CAM.p0 = CAM.snap || CAM.p0 == null || CAM.drag ? p0w : CAM.p0 + (p0w - CAM.p0) * ease1(2.5, dt);
+        const p0 = CAM.p0;
         const boom = (ex, out) => { const pp = clamp(p0 + ex, -1.2, 1.2); return out.set(-fx * Math.cos(pp), Math.sin(pp), -fz * Math.cos(pp)); };
         const wantOf = (u) => {
           let w = CAM.dist;
@@ -5961,8 +6162,11 @@
         for (let k = 0; k < 4; k++) { if (camAir(_ct.copy(_look).addScaledVector(_t3, CAM.sh), 0.12)) { _look.copy(_ct); break; } CAM.sh *= 0.6; }
         const soft = camReach(_look, _cu, want, 0.24), hard = camReach(_look, _cu, want, 0.1);
         CAM._r = soft; CAM._w = want; CAM._h = hard;
-        if (CAM.snap || CAM.d == null) CAM.d = soft;
-        else CAM.d += (soft - CAM.d) * ease1(soft < CAM.d ? 9 : 3, dt);
+        // (the wide probe only asks for comfort room: while the thin one still has plenty, it never pulls the
+        // camera in by more than a quarter, and it does so gently, not in a rush)
+        const comfy = Math.max(soft, Math.min(want, hard * 0.75));
+        if (CAM.snap || CAM.d == null) CAM.d = comfy;
+        else CAM.d += (comfy - CAM.d) * ease1(comfy < CAM.d ? 3.5 : 2.5, dt);
         // the hard limit: met within a few frames (a glide, not a jump); the final check below keeps it out of the walls
         if (hard < CAM.d) CAM.d = CAM.snap ? hard : Math.max(hard, CAM.d + (hard - CAM.d) * ease1(28, dt), CAM.d - 4 * dt);
         _np.copy(_look).addScaledVector(_cu, Math.max(0.05, CAM.d));
@@ -5971,7 +6175,13 @@
         else {
           _ct.copy(CAM.cur).lerp(_np, ease1(20, dt));
           // not clear? slide it in towards where you are looking from (always open air), not a jump
-          if (!camAir(_ct, 0.06)) { let ok = false; for (const f of [0.2, 0.4, 0.6, 0.8]) { _cq.copy(_ct).lerp(_look, f); if (camAir(_cq, 0.06)) { _ct.copy(_cq); ok = true; break; } } if (!ok) _ct.copy(_np); }
+          if (!camAir(_ct, 0.06)) {
+            if (camAir(_look, 0.06)) {
+              let lo = 0, hi = 1;
+              for (let k = 0; k < 8; k++) { const m = (lo + hi) / 2; _cq.copy(_ct).lerp(_look, m); if (camAir(_cq, 0.06)) hi = m; else lo = m; }
+              _ct.lerp(_look, hi);
+            } else _ct.copy(_np);
+          }
           CAM.cur.copy(_ct);
         }
         CAM.snap = false;
@@ -6077,7 +6287,7 @@
         $("useBtn").disabled = !near;
       }
       function useAction() {
-        if (!S.exploring) return;
+        if (!S.exploring || S.egress) return;
         if (S.eva) { evaUse(near || evaNear()); return; }
         const n = near || findNear();
         if (n && n.kind === "eva") { startEVA(); return; }
@@ -6274,6 +6484,7 @@
         return { g, vel: V3(), spin: V3(), t: 0 };
       })();
       function penAction() {
+        if (S.egress) return;
         if (S.eva) { setHint("No pens outside! Anything let go of out here floats off and becomes space junk, so every tool is tethered.", true); return; }
         if (!S.exploring || PL.transit) return;
         if (pen.g.visible && pen.g.position.distanceTo(PL.pos) < 1.3) {
@@ -7830,6 +8041,7 @@
       let obsCam = null;
       function toggleExplore(on, startMod) {
         if (on && S.mode !== "live") return;
+        if (S.egress) egressCancel();
         if (S.eva) endEVA(false);
         if (!on && PL.act) endActivity();
         const was = S.exploring;
@@ -8105,7 +8317,8 @@
         earthO.setSun(oSunDir);
         oSunLight.intensity = 0.12 + 0.95 * S.lit;
         updateCrew(dt);
-        if (S.eva) updateEVA(dt);
+        if (S.egress) updateEgress(dt);
+        else if (S.eva) updateEVA(dt);
         else if (S.exploring) updatePlayer(dt);
         updateFlight(dt);
         // the Canadarm2 moves cargo by itself (and holds still while someone is outside)
@@ -8347,6 +8560,13 @@
         for (let i = 1; i < E.chain.length; i++) L += E.chain[i - 1].distanceTo(E.chain[i]);
         return L + E.chain[E.chain.length - 1].distanceTo(to);
       }
+      function tetherChain(E, waist) {
+        const ch = E.chain;
+        while (ch.length > 1 && lineClear(ch[ch.length - 2], waist, 0.06)) ch.pop();
+        if (!lineClear(ch[ch.length - 1], waist, 0.03) && E.lastWaist && ch.length < 8) ch.push(E.lastWaist.clone());
+        E.lastWaist = (E.lastWaist || V3()).copy(waist);
+        return tetherLen(E, waist);
+      }
       function updateTether(E, waist) {
         const ch = E.chain;
         // unwrap when the line no longer needs the last corner; wrap round a corner it now meets
@@ -8437,11 +8657,315 @@
         tether.geometry.attributes.normal.needsUpdate = true;
       }
 
+
+      /* ---- getting out: suit up, pre-breathe, the crew lock, depress, the hatch, the tether, out ---- */
+      (() => {
+        const st = document.createElement("style");
+        st.textContent = `
+          #egCard { position:absolute; left:50%; top:160px; transform:translateX(-50%); z-index:8; width:min(540px, calc(100% - 28px)); display:none;
+            background:rgba(10,14,22,.86); border:1px solid rgba(255,181,71,.45); border-radius:12px; padding:10px 14px 12px; color:#e9eef5;
+            font:13px/1.45 var(--sans, system-ui); box-shadow:0 8px 28px rgba(0,0,0,.45); pointer-events:auto; }
+          #egCard.show { display:block; }
+          #egCard .eh { display:flex; align-items:center; gap:10px; font:700 11px var(--mono, monospace); letter-spacing:.08em; text-transform:uppercase; color:#ffb547; }
+          #egCard .eh span { flex:1; }
+          #egCard button { font:600 12px var(--sans, system-ui); color:#0b0f16; background:#ffb547; border:0; border-radius:7px; padding:5px 11px; cursor:pointer; }
+          #egCard ol { display:flex; flex-wrap:wrap; gap:4px 6px; margin:8px 0 6px; padding:0; list-style:none; counter-reset:eg; }
+          #egCard li { counter-increment:eg; font-size:11.5px; padding:2px 8px; border-radius:20px; background:rgba(255,255,255,.07); color:#9aa6b6; }
+          #egCard li::before { content:counter(eg) " · "; }
+          #egCard li.done { color:#7fe0a6; background:rgba(61,220,132,.12); }
+          #egCard li.now { color:#0b0f16; background:#ffb547; font-weight:700; }
+          #egCard .ec { min-height:40px; }
+          #egCard .eb { height:4px; border-radius:3px; background:rgba(255,255,255,.1); margin-top:8px; overflow:hidden; }
+          #egCard .eb i { display:block; height:100%; width:0; background:#ffb547; }
+          #egGauge { display:none; margin-top:8px; align-items:center; gap:12px; }
+          #egGauge.show { display:flex; }
+          #egGauge b { font:700 22px var(--mono, monospace); color:#fff; min-width:118px; }
+          #egGauge .gt { flex:1; height:10px; border-radius:6px; background:linear-gradient(90deg,#d9534f,#f2c14e 34%,#3ddc84); position:relative; }
+          #egGauge .gt i { position:absolute; top:-4px; width:3px; height:18px; background:#fff; border-radius:2px; box-shadow:0 0 6px #fff; }
+          #egGauge small { color:#9aa6b6; }
+          #egDip { position:absolute; inset:0; background:#000; opacity:0; pointer-events:none; z-index:7; }
+          #zoomTag { position:absolute; left:50%; top:58px; transform:translateX(-50%); z-index:6; padding:5px 12px; border-radius:20px; background:rgba(10,14,22,.78);
+            color:#e9eef5; font:600 12px var(--sans, system-ui); opacity:0; transition:opacity .25s; pointer-events:none; white-space:nowrap; }
+          #zoomTag small { color:#9aa6b6; font-weight:500; }
+          #zoomTag.show { opacity:1; }
+          #helmetHud { position:absolute; inset:0; z-index:3; pointer-events:none; display:none;
+            background: radial-gradient(ellipse 78% 82% at 50% 46%, rgba(0,0,0,0) 62%, rgba(8,10,14,.45) 78%, rgba(4,5,8,.94) 96%); }
+          #helmetHud.show { display:block; }
+          #helmetHud .tint { position:absolute; inset:0; background:rgba(201,142,38,1); mix-blend-mode:multiply; opacity:0; }
+          #helmetHud .glint { position:absolute; left:8%; top:5%; width:46%; height:30%; border-radius:50%; border-top:2px solid rgba(255,255,255,.13); transform:rotate(-14deg); }
+          #helmetHud .rd { position:absolute; left:50%; top:22px; transform:translateX(-50%); font:600 11px var(--mono, monospace); letter-spacing:.06em; color:rgba(160,255,200,.82);
+            background:rgba(0,0,0,.35); padding:3px 10px; border-radius:6px; white-space:nowrap; }
+          #sunTag { position:absolute; left:0; top:0; z-index:5; display:none; align-items:center; gap:5px; padding:3px 9px 3px 7px; border-radius:20px; cursor:pointer;
+            background:rgba(40,30,8,.8); border:1px solid rgba(255,214,120,.6); color:#ffe3a3; font:700 11.5px var(--sans, system-ui); pointer-events:auto; white-space:nowrap; }
+          #sunTag i { font-style:normal; display:inline-block; }
+          #flare { position:absolute; inset:0; z-index:2; pointer-events:none; overflow:hidden; opacity:0; }
+          #flare div { position:absolute; border-radius:50%; transform:translate(-50%,-50%); mix-blend-mode:screen; }
+          #flare .veil { left:0; top:0; width:100%; height:100%; border-radius:0; transform:none; }
+        `;
+        document.head.appendChild(st);
+      })();
+      const egCard = document.createElement("div"); egCard.id = "egCard"; $("stage").appendChild(egCard);
+      const egDip = document.createElement("div"); egDip.id = "egDip"; $("stage").appendChild(egDip);
+      const helmetHud = document.createElement("div"); helmetHud.id = "helmetHud";
+      helmetHud.innerHTML = '<div class="tint"></div><div class="glint"></div><div class="rd"></div>';
+      $("stage").appendChild(helmetHud);
+      const EG_STEPS = ["Suit on", "Helmet on", "Pre-breathe", "Crew lock", "Depress", "Hatch & tether"];
+      const EG = [
+        { t: 0, s: 0, cap: "First the cooling underwear (cool water runs through thin tubes, or you would overheat), then the suit's lower half." },
+        { t: 2.0, s: 0, cap: "The hard upper half hangs on the wall: you float up into it from below, arms first." },
+        { t: 3.0, s: 1, cap: "Gloves on, then the helmet. It locks onto the neck ring with a click, and the suit is airtight." },
+        { t: 5.2, s: 2, cap: "Breathe pure oxygen to wash nitrogen out of your blood (hours, in real life). Otherwise, in the low-pressure suit it would fizz out like a shaken drink: \"the bends\"." },
+        { t: 7.0, s: 3, cap: "Into the crew lock, head first. The hatch behind you is shut and sealed." },
+        { t: 10.5, s: 4, cap: "Depress: pumps take the air back into the station to save it, a pause at 5 psi to check for leaks, then a valve vents the last of it to space." },
+        { t: 14.5, s: 5, cap: "Vacuum outside and in. The outer hatch swings open, and out you go, hand over hand." },
+        { t: 20.6, s: 5, cap: "Clip your safety tether to the ring beside the hatch. Its reel pays out behind you as you go, up to 22 m." },
+        { t: 22.0, s: 6, cap: "You are outside, 400 km above the Earth. Over to you!" },
+      ];
+      const EG_END = 23.4, EG_DIPS = [2.55, 7.0, 14.5];
+      const _egA = V3(), _egB = V3(), _egC = V3(), _egT = V3();
+      function renderEgress() {
+        const G = S.egress, row = G.row;
+        let h = '<div class="eh"><span>Getting ready for a spacewalk</span><button type="button" id="egSkip">Skip &#9656;</button></div><ol>';
+        EG_STEPS.forEach((x, i) => { h += '<li class="' + (i < row.s ? "done" : i === row.s ? "now" : "") + '">' + x + "</li>"; });
+        h += '</ol><div class="ec">' + row.cap + '</div><div id="egGauge"><b id="egP">14.7 psi</b><div class="gt"><i id="egPi"></i></div><small id="egPs"></small></div><div class="eb"><i id="egBar"></i></div>';
+        egCard.innerHTML = h;
+        egCard.classList.add("show");
+        $("egSkip").addEventListener("click", egressSkip);
+      }
       function startEVA() {
-        if (!S.exploring || S.eva) return;
+        if (!S.exploring || S.eva || S.egress) return;
         if (PL.act) endActivity();
         hideFact();
-        const E = S.eva = { pos: V3(0, HATCH_Y + 0.2, 9.3), vel: V3(), yaw: Math.PI, t: 0, rep: null, chain: [EVA_ANCHOR.clone()], lastWaist: null, warnT: 0, saw: {} };
+        KEYS.clear();
+        S.egress = { t: 0, row: null, out: false, swapped: false, cam: null };
+        $("moveRow").style.display = "none";
+        playerBlob.visible = false;
+        evaFig.setFace(S.female ? 1 : 0);
+        evaFig.helmet.position.set(0, 0.175 + 0.55, 0.012); evaFig.helmet.rotation.x = -0.35; evaFig.visor.rotation.x = -1.05;
+        S.egress.row = EG[0]; renderEgress();
+        egHud(true);
+        PL.mod = "quest"; setPhaseTag();
+        setHint("<b>Getting ready.</b> Real crews take most of a day over this; here it takes about 20 seconds. Press <b>Skip</b> (or <b>Esc</b>) to go straight out.");
+        refreshEvaUI();
+      }
+      function egressSkip() { if (S.egress) { S.egress.skipped = true; egressFinish(); } }
+      // the map and the touch pad step aside while the cinematic plays
+      function egHud(on) { $("miniWrap").classList.toggle("show", !on && S.exploring); $("pad").classList.toggle("show", !on && S.exploring); }
+      function egressCancel() {
+        const G = S.egress; if (!G) return;
+        S.egress = null;
+        egCard.classList.remove("show"); egDip.style.opacity = 0;
+        egHud(false);
+        evaFig.helmet.position.set(0, 0.175, 0.012); evaFig.helmet.rotation.x = 0;
+        if (!G.out) { evaFig.root.visible = false; setPlayerOpacity(1); player.root.visible = S.exploring; }
+        refreshEvaUI();
+      }
+      // a cinematic camera that glides between shots
+      function egCam(dt, pos, tgt, rate, snap) {
+        const G = S.egress;
+        // (indoors, a shot that would put the lens in a rack or wall comes in towards what it looks at)
+        if (S.exploring && !S.eva && !camAir(pos, 0.1)) {
+          let lo = 0, hi = 1;
+          for (let k = 0; k < 7; k++) { const m = (lo + hi) / 2; if (camAir(_egC.copy(pos).lerp(tgt, m), 0.1)) hi = m; else lo = m; }
+          pos.lerp(tgt, hi);
+        }
+        if (!G.cam || snap) G.cam = { p: pos.clone(), t: tgt.clone() };
+        else { G.cam.p.lerp(pos, ease1(rate, dt)); G.cam.t.lerp(tgt, ease1(rate * 1.6, dt)); }
+        camera.position.copy(G.cam.p); camera.lookAt(G.cam.t);
+      }
+      function egPose(pos, yaw, pitch, pose, dt, t) {
+        const R = evaFig.root;
+        R.position.copy(pos); R.rotation.set(0, yaw, 0); if (pitch) R.rotateX(pitch);
+        animateAstronaut(evaFig, pose, t, dt, 0);
+      }
+      function updateEgress(dt) {
+        const G = S.egress;
+        G.t += dt; PL.t += dt;
+        KEYS.clear();
+        const t = G.t;
+        let row = EG[0];
+        for (const r of EG) if (t >= r.t) row = r;
+        if (row !== G.row) { G.row = row; renderEgress(); }
+        const bar = $("egBar"); if (bar) bar.style.width = Math.min(100, (t / EG_END) * 100).toFixed(1) + "%";
+        let dip = 0;
+        for (const ts of EG_DIPS) dip = Math.max(dip, 1 - Math.abs(t - ts) / 0.32);
+        egDip.style.opacity = clamp(dip, 0, 1).toFixed(3);
+        const SU = PIECES.quest.suitA[1].root, sp = SU.position, sy = SU.rotation.y;
+        const snap = G.lastT == null || (G.lastT < 2.55) !== (t < 2.55) || (G.lastT < 7) !== (t < 7) || (G.lastT < 14.5) !== (t < 14.5);
+        G.lastT = t;
+        if (t < 14.5) {
+          // ---- inside Quest ----
+          PL.mod = "quest";
+          for (const c of CREW) if (moduleAt(c.a.root.position) === "quest") c.a.root.visible = false;
+          if (t < 2.55) {
+            // you, in front of the suit on the wall, then up into it
+            const k = clamp((t - 1.9) / 0.65, 0, 1);
+            _egA.set(sp.x - 0.57, -0.25, sp.z).lerp(_egB.set(sp.x - 0.12, sp.y, sp.z), ease(k));
+            player.root.visible = true; player.root.position.copy(_egA); player.root.rotation.set(0, sy + Math.PI, 0);
+            animateAstronaut(player, k > 0 ? "rise" : "suit", PL.t, dt, 0);
+            setPlayerOpacity(1 - 0.85 * k);
+            evaFig.root.visible = false;
+            PL.pos.copy(_egA);
+            egCam(dt, _egB.set(sp.x - 1.3, 0.3, sp.z + 0.75), _egT.set(sp.x - 0.2, 0.0, sp.z), 1.2, snap);
+          } else if (t < 7) {
+            // the suit is on you now: gloves, then the helmet comes down and locks; the checks
+            if (!G.swapped) { G.swapped = true; setPlayerOpacity(1); }
+            player.root.visible = false;
+            evaFig.root.visible = true;
+            const hk = ease(clamp((t - 3.3) / 1.7, 0, 1));
+            evaFig.helmet.position.y = 0.175 + 0.55 * (1 - hk); evaFig.helmet.rotation.x = -0.35 * (1 - hk);
+            egPose(sp, sy, 0, t < 3.3 ? "glove" : t < 5.1 ? "rise" : "press", dt, PL.t);
+            PL.pos.copy(sp);
+            egCam(dt, _egB.set(sp.x - 1.25 + 0.2 * clamp((t - 2.55) / 4, 0, 1), 0.28, sp.z + 0.7), _egT.set(sp.x, 0.12, sp.z), 1.2, snap);
+          } else {
+            // head first through the hatchway into the crew lock, then the air is pumped out
+            evaFig.helmet.position.y = 0.175; evaFig.helmet.rotation.x = 0;
+            const a = ease(clamp((t - 7.0) / 1.0, 0, 1)), b = ease(clamp((t - 8.0) / 2.0, 0, 1)), c = ease(clamp((t - 10.0) / 0.6, 0, 1));
+            let yaw, pitch, pose;
+            if (t < 8) { _egA.copy(sp).lerp(_egB.set(0, -0.22, 4.55), a); yaw = sy * (1 - a); pitch = 1.1 * a; pose = "push"; }
+            else if (t < 10) { _egA.set(0, -0.22, 4.55).lerp(_egB.set(0, -0.22, 6.2), b); yaw = 0; pitch = 1.1; pose = "evaFly"; }
+            else { _egA.set(0, -0.22, 6.2).lerp(_egB.set(-0.1, -0.2, 6.35), c); yaw = -0.4 * c; pitch = 1.1 * (1 - c); pose = t < 10.8 ? "float" : "press"; }
+            egPose(_egA, yaw, pitch, pose, dt, PL.t);
+            PL.pos.copy(_egA);
+            evaFig.root.updateMatrixWorld(true);
+            evaFig.chest.getWorldPosition(_egT);
+            // (from the corner by the outer hatch: you come in, then turn to work the depress valve)
+            if (t >= 10.5) evaFig.head.getWorldPosition(_egT);
+            egCam(dt, _egB.set(0.72 - 0.1 * c, 0.38 - 0.06 * c, 7.38), _egT, 2.2, snap);
+            // the pressure falling
+            const gg = $("egGauge");
+            if (gg) {
+              gg.classList.toggle("show", t >= 10.5);
+              const p = t < 10.5 ? 14.7 : t < 12.0 ? lerp(14.7, 5.0, ease((t - 10.5) / 1.5)) : t < 12.8 ? 5.0 : lerp(5.0, 0, ease(clamp((t - 12.8) / 1.5, 0, 1)));
+              $("egP").textContent = p.toFixed(1) + " psi";
+              $("egPi").style.left = "calc(" + (100 - (p / 14.7) * 100).toFixed(1) + "% - 1px)";
+              $("egPs").textContent = t < 12.0 ? "pumping air back in" : t < 12.8 ? "holding: leak check" : p > 0.05 ? "venting to space" : "vacuum";
+            }
+          }
+          astroLight.position.copy(PL.pos).add(_egT.set(0, 0.9, 0));
+        } else {
+          // ---- outside: the hatch opens and you climb out ----
+          if (!G.out) {
+            G.out = true;
+            beginEVA();
+            tether.visible = false;
+            S.eva.pos.set(0, -0.25, 7.45);
+          }
+          const E = S.eva;
+          E.t += dt;
+          const D = PIECES.quest.props.questDoor;
+          D.ang = 1.9 * ease(clamp((t - 14.7) / 1.4, 0, 1));
+          let yaw = 0, pitch = 1.35, pose = "climb";
+          if (t < 15.8) _egA.set(0, -0.25, 7.45);
+          else if (t < 19) _egA.set(0, -0.25, 7.45).lerp(_egB.set(0, -0.25, 9.0), ease((t - 15.8) / 3.2));
+          else if (t < 20.6) { const k = ease((t - 19) / 1.6); _egA.set(0, -0.25, 9.0).lerp(_egB.set(0, HATCH_Y + 0.2, 9.3), k); pitch = 1.35 * (1 - k); yaw = Math.PI * k; pose = "reach"; }
+          else { _egA.set(0, HATCH_Y + 0.2, 9.3); pitch = 0; yaw = Math.PI; pose = t < 22 ? "reach" : "float"; }
+          E.pos.copy(_egA); E.yaw = yaw;
+          egPose(_egA, yaw, pitch, pose, dt, E.t);
+          if (t >= 21.0) {
+            if (!tether.visible) { tether.visible = true; E.chain = [EVA_ANCHOR.clone()]; E.rope = null; E.lastWaist = null; }
+            evaFig.root.updateMatrixWorld(true);
+            evaFig.tetherPt.getWorldPosition(_egT);
+            ropeStep(E, _egT, tetherLen(E, _egT)); ropeDraw(E.rope);
+          }
+          evaVisor(dt);
+          const k = ease(clamp((t - 14.5) / 9, 0, 1));
+          evaFig.root.updateMatrixWorld(true);
+          evaFig.chest.getWorldPosition(_egT);
+          egCam(dt, _egB.set(2.6 - 0.5 * k, 0.75 - 0.15 * k, 11.3 + 0.5 * k), _egC.set(0, -0.3, 8.3).lerp(_egT, clamp((t - 16.5) / 3, 0, 1)), 1.5, snap);
+          astroLight.position.copy(E.pos).add(_egT.set(Math.sin(E.yaw) * 0.6, 0.5, Math.cos(E.yaw) * 0.6));
+        }
+        if (t >= EG_END) egressFinish();
+      }
+      function egressFinish() {
+        const G = S.egress;
+        if (!G) return;
+        if (!G.out) { G.out = true; beginEVA(); }
+        S.egress = null;
+        egCard.classList.remove("show"); egDip.style.opacity = 0;
+        const E = S.eva;
+        E.pos.set(0, HATCH_Y + 0.2, 9.3); E.yaw = Math.PI; E.vel.set(0, 0, 0);
+        evaFig.helmet.position.set(0, 0.175, 0.012); evaFig.helmet.rotation.x = 0;
+        setPlayerOpacity(1); player.root.visible = false;
+        egHud(false);
+        PIECES.quest.props.questDoor.ang = 1.9;
+        tether.visible = true;
+        E.chain = [EVA_ANCHOR.clone()]; E.rope = null; E.lastWaist = null;
+        E.blend = G.skipped ? null : { p: camera.position.clone(), q: camera.quaternion.clone(), t: 0 };
+        CAM.yaw = E.yaw; CAM.pitch = 0.32; CAM.snap = true; CAM.evaD = null;
+        refreshEvaUI();
+        setHint("<b>Spacewalk!</b> You are clipped to the station by a " + EVA_TETHER + " m safety tether. Fly to the glowing rings and press <b>F</b> to fix each fault. <b>W</b>/<b>S</b> move, <b>A</b>/<b>D</b> turn (<b>Shift</b> to sidestep), <b>E</b>/<b>Q</b> up/down, <b>Space</b> to stop. <b>Drag</b> to look round, <b>scroll</b> to zoom (in past the closest for the helmet view), and follow the &#9728; tag to find the Sun.");
+      }
+      /* ---- the Sun outside: a tag that points the way (tap it to look), and lens flare when it is in view ---- */
+      const sunTag = document.createElement("div");
+      sunTag.id = "sunTag";
+      sunTag.innerHTML = "<i>&#10148;</i>&#9728; Sun";
+      $("stage").appendChild(sunTag);
+      sunTag.addEventListener("click", () => {
+        // turn the view to face the Sun (the camera looks along the same line, from behind you or from your eyes)
+        // (from behind you, a little to one side and below the line, so the Sun sits clear above your shoulder)
+        const d = sunLocal, side = CAM.mode === "eyes" ? 0 : 0.2, up = CAM.mode === "eyes" ? 0 : 0.16;
+        CAM.yaw = Math.atan2(d.x, d.z) + side;
+        CAM.pitch = clamp(-Math.asin(clamp(d.y, -1, 1)) + up, -1.45, 1.45);
+        CAM.lastDrag = PL.t + 3;
+      });
+      const flareEl = document.createElement("div");
+      flareEl.id = "flare";
+      const FLARE = [[0.32, 70, "rgba(255,190,110,.20)"], [0.55, 26, "rgba(150,210,255,.28)"], [0.78, 120, "rgba(120,255,190,.07)"], [1.12, 44, "rgba(255,140,90,.18)"], [1.42, 90, "rgba(170,140,255,.10)"], [1.8, 30, "rgba(255,230,160,.22)"]];
+      flareEl.innerHTML = '<div class="veil"></div>' + FLARE.map(([, s, c]) => '<div style="width:' + s + "px;height:" + s + "px;background:radial-gradient(circle, " + c + " 0%, " + c.replace(/[\d.]+\)$/, "0)") + ' 70%)"></div>').join("");
+      $("stage").appendChild(flareEl);
+      const _sunV = V3(), _sunP = V3();
+      let flareVis = 0;
+      function sunFxHide() { sunTag.style.display = "none"; flareEl.style.opacity = 0; flareVis = 0; }
+      // is the Sun hidden from here, behind the station or the Earth?
+      function sunBlocked(from) {
+        const d = sunLocal;
+        // the Earth
+        const cx = from.x, cy = from.y + EARTH_R + EARTH_DROP, cz = from.z, b = cx * d.x + cy * d.y + cz * d.z, c = cx * cx + cy * cy + cz * cz - EARTH_R * EARTH_R;
+        if (b < 0 && b * b - c > 0) return true;
+        // the station: march along the line
+        let t = 0.05;
+        for (let i = 0; i < 48 && t < 90; i++) {
+          const s = evaSDF(_sunP.copy(from).addScaledVector(d, t), _en);
+          if (s < 0.01) return true;
+          t += Math.max(s, 0.04);
+        }
+        return false;
+      }
+      function updateSunFx(dt) {
+        const L = $("stage"), W = L.clientWidth, H = L.clientHeight;
+        _sunV.copy(camera.position).addScaledVector(sunLocal, 5000).project(camera);
+        const behind = _sunV.z > 1, lit = S.lit;
+        let x = (_sunV.x * 0.5 + 0.5) * W, y = (-_sunV.y * 0.5 + 0.5) * H;
+        const onScreen = !behind && x > 0 && x < W && y > 0 && y < H;
+        // the tag: at the screen edge pointing the way while the Sun is out of view (not during the cinematic)
+        if (!S.egress && lit > 0.05 && !onScreen) {
+          if (behind) { x = W - x; y = H - y; }
+          const cx = W / 2, cy = H / 2;
+          let dx = x - cx, dy = y - cy;
+          if (behind) { dx = -dx || 1; dy = -Math.abs(dy) - 1; }
+          const k = Math.min((W / 2 - 64) / Math.max(1e-3, Math.abs(dx)), (H / 2 - 74) / Math.max(1e-3, Math.abs(dy)));
+          const tx = cx + dx * k, ty = cy + dy * k;
+          sunTag.style.display = "flex";
+          sunTag.style.transform = "translate(" + Math.round(tx) + "px," + Math.round(ty) + "px) translate(-50%,-50%)";
+          sunTag.firstChild.style.transform = "rotate(" + Math.atan2(ty - cy, tx - cx) + "rad)";
+        } else sunTag.style.display = "none";
+        // lens flare and glare, only with the Sun in view and nothing in the way
+        const want = onScreen && lit > 0.2 && !sunBlocked(camera.position) ? clamp(lit, 0, 1) : 0;
+        flareVis += (want - flareVis) * ease1(want > flareVis ? 10 : 14, dt);
+        if (flareVis < 0.01) { flareEl.style.opacity = 0; return; }
+        const cx = W / 2, cy = H / 2, kids = flareEl.children, near = 1 - clamp(Math.hypot(x - cx, y - cy) / Math.hypot(cx, cy), 0, 1);
+        const visor = S.eva && CAM.mode === "eyes" ? 1 - 0.55 * clamp((evaFig.visor.rotation.x + 1.05) / 0.93, 0, 1) : 1;
+        flareEl.style.opacity = (flareVis * visor).toFixed(3);
+        kids[0].style.background = "radial-gradient(circle at " + x.toFixed(0) + "px " + y.toFixed(0) + "px, rgba(255,250,235," + (0.16 * near + 0.05).toFixed(3) + ") 0%, rgba(255,240,210," + (0.05 * near).toFixed(3) + ") 18%, rgba(0,0,0,0) 42%)";
+        for (let i = 0; i < FLARE.length; i++) {
+          const f = FLARE[i][0], el = kids[i + 1];
+          el.style.left = (x + (cx - x) * f * 2).toFixed(1) + "px";
+          el.style.top = (y + (cy - y) * f * 2).toFixed(1) + "px";
+        }
+      }
+      function beginEVA() {
+        const E = S.eva = { pos: V3(0, HATCH_Y + 0.2, 9.3), vel: V3(), yaw: Math.PI, t: 0, rep: null, chain: [EVA_ANCHOR.clone()], lastWaist: null, warnT: 0, saw: {}, att: { p: 0, r: 0 }, idleT: 0 };
         if (!S.evaDone) S.evaDone = {};
         // the arm parks while someone is outside
         EVA_CAP.length = 0;
@@ -8456,15 +8980,20 @@
         for (const T of EVA_TASKS) setTaskLook(T);
         $("moveRow").style.display = "none";
         CAM.yaw = E.yaw; CAM.pitch = 0.32; CAM.snap = true; CAM.evaD = null;
-        camera.near = 0.06; camera.updateProjectionMatrix();
+        if (CAM.evaDistT == null) CAM.evaDistT = CAM.evaDist = 4.2;
+        camera.near = 0.04; camera.updateProjectionMatrix();
         refreshEvaUI();
         setPhaseTag();
-        setHint("<b>Spacewalk!</b> You are clipped to the station by a " + EVA_TETHER + " m safety tether. Fly to the glowing rings and press <b>F</b> to fix each fault. <b>W</b>/<b>S</b> move, <b>A</b>/<b>D</b> turn, <b>E</b>/<b>Q</b> up/down, <b>drag</b> to look round.");
+        return E;
       }
       function endEVA(back) {
+        if (S.egress) egressCancel();
         if (!S.eva) return;
         if (S.eva.rep) evaRepStop();
         S.eva = null;
+        PIECES.quest.props.questDoor.ang = 0;
+        helmetHud.classList.remove("show");
+        sunFxHide();
         taskCard.classList.remove("show");
         evaFig.root.visible = false;
         evaGroup.visible = tether.visible = false;
@@ -8590,7 +9119,7 @@
       }
       function refreshEvaUI() {
         const b = $("evaBtn");
-        if (b) { b.innerHTML = S.eva ? "&#8617; End spacewalk (back inside)" : "&#128752; Go on a spacewalk"; b.style.display = S.exploring ? "block" : "none"; }
+        if (b) { b.innerHTML = S.eva ? "&#8617; End spacewalk (back inside)" : "&#128752; Go on a spacewalk"; b.style.display = S.exploring && !S.egress ? "block" : "none"; }
         renderChecklist();
       }
       const _ev = V3(), _ef = V3(), _er = V3();
@@ -8599,12 +9128,14 @@
         E.t += dt;
         PL.t += dt;
         // input, relative to where the camera looks
-        const fwd = (KEYS.has("KeyW") ? 1 : 0) - (KEYS.has("KeyS") ? 1 : 0), str = (KEYS.has("KeyD") ? 1 : 0) - (KEYS.has("KeyA") ? 1 : 0), vert = (KEYS.has("KeyE") ? 1 : 0) - (KEYS.has("KeyQ") ? 1 : 0);
-        // A / D turn you, W / S push forward and back the way you face (dragging only looks around)
+        const fwd = (KEYS.has("KeyW") ? 1 : 0) - (KEYS.has("KeyS") ? 1 : 0), side = (KEYS.has("KeyD") ? 1 : 0) - (KEYS.has("KeyA") ? 1 : 0), vert = (KEYS.has("KeyE") ? 1 : 0) - (KEYS.has("KeyQ") ? 1 : 0);
+        // A / D turn you (with Shift: a sidestep along the rail), W / S push forward and back the way you face
+        const shift = KEYS.has("Shift"), str = shift ? 0 : side, strafe = shift ? side : 0;
         E.turning = !!str && !E.rep;
         if (E.turning) E.yaw -= str * 1.5 * dt;
         _ef.set(Math.sin(E.yaw), 0, Math.cos(E.yaw));
         _ev.set(0, 0, 0).addScaledVector(_ef, fwd * (fwd < 0 ? 0.6 : 1));
+        _ev.x -= Math.cos(E.yaw) * strafe * 0.7; _ev.z += Math.sin(E.yaw) * strafe * 0.7;
         _ev.y = vert;
         const input = _ev.lengthSq() > 0.01;
         if (input && E.rep) evaRepStop("Repair stopped (you moved away). Press <b>F</b> by the fault to start again.");
@@ -8618,6 +9149,8 @@
           // let go: your suit's little thrusters (like the real SAFER) hold you steady
           E.vel.multiplyScalar(Math.exp(-1.3 * dt));
         }
+        // Space: grab hold and stop
+        if (KEYS.has("Brake")) E.vel.multiplyScalar(Math.exp(-5 * dt));
         if (E.rep) {
           // hold position at the work site and face it
           _ev.subVectors(E.rep.T.stand, E.pos);
@@ -8635,8 +9168,9 @@
           if (!hit) break;
         }
         // the tether: you cannot float further than its length
-        _ev.copy(E.pos); _ev.y -= 0.08;
-        const used = updateTether(E, _ev);
+        // (the line runs to the ring on your backpack: where it was a moment ago, carried along with you)
+        _ev.copy(E.pos); if (E.tpOff) _ev.add(E.tpOff); else _ev.y -= 0.08;
+        const used = tetherChain(E, _ev);
         if (used > EVA_TETHER) {
           const A = E.chain[E.chain.length - 1], left = Math.max(0.5, EVA_TETHER - (used - A.distanceTo(_ev)));
           _er.subVectors(E.pos, A);
@@ -8654,15 +9188,34 @@
 
         const sp = E.vel.length();
         const repS = E.rep && EVA_STEPS[E.rep.T.id][E.rep.i];
-        const pose = E.rep ? (E.rep.phase === "run" ? repS.pose : "reach") : input || sp > 0.25 ? "push" : "float";
+        const hull = evaSDF(_ep.copy(E.pos), _en) < 1.1, fv = E.vel.dot(_ef);
+        E.idleT = input || E.turning || E.rep || sp > 0.2 ? 0 : E.idleT + dt;
+        let pose;
+        if (E.rep) pose = E.rep.phase === "run" ? repS.pose : "reach";
+        else if (input) pose = vert && !fwd ? (vert > 0 ? "rise" : "sink") : hull ? "climb" : fwd > 0 ? "evaFly" : "push";
+        else if (E.turning) pose = str > 0 ? "turnR" : "turnL";
+        else if (sp > 0.25) pose = hull ? "climb" : "float";
+        else pose = E.idleT > 5 ? ["lookabout", "float", "glove", "float"][Math.floor((E.idleT - 5) / 6) % 4] : "float";
         PGT.g.visible = !!(E.rep && E.rep.phase === "run" && repS.tool);
         if (PGT.g.visible) PGT.sock.rotation.z = E.t * 20;
+        // how the whole body sits: tipped forward into a flight (less by the hull), a little back going up,
+        // banked into a turn or sidestep, and a slow drift when still
+        let pT = E.rep ? 0 : pose === "evaFly" ? 0.3 + 0.55 * clamp(fv / 1.0, 0, 1) : pose === "climb" ? 0.22 : clamp(hv * 0.28, 0, 0.3);
+        if (!E.rep) pT += -0.14 * clamp(E.vel.y, 0, 1) + 0.12 * clamp(-E.vel.y, 0, 1) + 0.045 * Math.sin(E.t * 0.23);
+        const rT = E.rep ? 0 : (E.turning ? 0.15 * str : 0) + 0.1 * strafe + 0.04 * Math.sin(E.t * 0.31 + 1);
+        E.att.p += (pT - E.att.p) * ease1(2.4, dt); E.att.r += (rT - E.att.r) * ease1(2.4, dt);
         const R = evaFig.root;
         R.position.copy(E.pos);
         R.position.y += Math.sin(E.t * 1.1) * 0.025;
         R.rotation.set(0, E.yaw, 0);
-        R.rotateX(Math.min(0.32, hv * 0.28));
+        R.rotateX(E.att.p); R.rotateZ(E.att.r);
         animateAstronaut(evaFig, pose, E.t, dt, sp);
+        // the tether, drawn right to the ring on your backpack
+        R.updateMatrixWorld(true);
+        evaFig.tetherPt.getWorldPosition(_er);
+        E.tpOff = (E.tpOff || V3()).subVectors(_er, E.pos);
+        ropeStep(E, _er, used); ropeDraw(E.rope);
+        evaVisor(dt);
         // repairs
         if (E.rep && E.pos.distanceTo(E.rep.T.p) > 2.6) evaRepStop("Too far from the fault: the repair stopped. Move back and press <b>F</b>.");
         if (E.rep && E.rep.phase === "run") {
@@ -8755,57 +9308,108 @@
       const _ecu = V3(), _ecl = V3();
       // during a repair the camera moves to a clear side view of the work (camera, then what it looks at, from the fault)
       const EVA_VIEW = { cam: [V3(-1.05, 0.8, 1.5), V3(-0.45, -0.05, 0.12)], pwr: [V3(-3.0, -0.55, 0.7), V3(-0.65, 0.0, 0)], con: [V3(1.35, 0.62, -1.55), V3(0.1, -0.05, -0.3)] };
+      // how far from p along u the camera can go before it comes within r of the station (continuous, to a few mm)
+      function evaReach(p, u, maxD, r) {
+        let lo = 0, hi = maxD;
+        for (let d = 0.15; d <= maxD + 1e-6; d += 0.15) {
+          if (evaSDF(_t3.copy(p).addScaledVector(u, d), _en) < r) { hi = d; break; }
+          lo = d;
+          if (d + 0.15 > maxD) return maxD;
+        }
+        for (let k = 0; k < 6; k++) { const m = (lo + hi) / 2; if (evaSDF(_t3.copy(p).addScaledVector(u, m), _en) >= r) lo = m; else hi = m; }
+        return lo;
+      }
+      // the gold sun visor comes down in sunlight and goes up in Earth's shadow
+      function evaVisor(dt) {
+        const want = S.lit > 0.35 ? -0.12 : -1.05, v = evaFig.visor;
+        v.rotation.x += (want - v.rotation.x) * ease1(1.6, dt);
+      }
+      const _bq = new THREE.Quaternion();
       function updateEvaCam(dt) {
         const E = S.eva;
         dt = Math.min(dt, 0.1);
+        updateEvaCamCore(dt);
+        // just out of the hatch: glide from the last cinematic shot into the usual view
+        if (E.blend) {
+          E.blend.t += dt;
+          const k = ease(clamp(E.blend.t / 1.4, 0, 1));
+          _bq.copy(camera.quaternion);
+          camera.position.lerpVectors(E.blend.p, camera.position, k);
+          camera.quaternion.copy(E.blend.q).slerp(_bq, k);
+          if (k >= 1) E.blend = null;
+        }
+        // the helmet view: the inside of the bubble round the edge, gold-tinted with the sun visor down
+        const eyes = CAM.mode === "eyes";
+        helmetHud.classList.toggle("show", eyes);
+        if (eyes) {
+          const vk = clamp((evaFig.visor.rotation.x + 1.05) / 0.93, 0, 1);
+          helmetHud.firstChild.style.opacity = (0.24 * vk).toFixed(3);
+          const mins = Math.floor(E.t / 60), secs = Math.floor(E.t % 60);
+          helmetHud.lastChild.textContent = "O\u2082 " + Math.max(60, 99 - E.t / 40).toFixed(0) + "%  \u00b7  SUIT 4.3 psi  \u00b7  BATT " + Math.max(50, 100 - E.t / 60).toFixed(0) + "%  \u00b7  EVA " + String(mins).padStart(2, "0") + ":" + String(secs).padStart(2, "0") + (CAM.zoom > 1.01 ? "  \u00b7  " + CAM.zoom.toFixed(1) + "\u00d7" : "");
+        }
+      }
+      function updateEvaCamCore(dt) {
+        const E = S.eva;
+        updateFov(dt);
+        CAM.evaDist += (CAM.evaDistT - CAM.evaDist) * ease1(8, dt);
         if (E.rep && CAM.mode !== "eyes" && !CAM.drag) {
           const T = E.rep.T, V = EVA_VIEW[T.id];
           _ecu.copy(T.p).add(V[0]); _ecl.copy(T.p).add(V[1]);
           if (!CAM.rv) CAM.rv = { p: camera.position.clone(), t: CAM.elk ? CAM.elk.clone() : _ecl.clone() };
           CAM.rv.p.lerp(_ecu, ease1(3, dt)); CAM.rv.t.lerp(_ecl, ease1(3, dt));
           camera.position.copy(CAM.rv.p); camera.lookAt(CAM.rv.t);
-          evaFig.head.visible = true; CAM.snap = false;
+          evaFig.head.visible = true; evaFig.root.visible = true; CAM.snap = false;
           return;
         }
         CAM.rv = null;
-        if (!CAM.drag && PL.t - CAM.lastDrag > 1.2 && (E.turning || E.rep || Math.hypot(E.vel.x, E.vel.z) > 0.2)) CAM.yaw = angTo(CAM.yaw, E.yaw + (E.rep ? 1.15 : 0), dt * (E.turning ? 3 : 1.6));
+        if (!CAM.drag && PL.t - CAM.lastDrag > 1.2 && (E.turning || E.rep || Math.hypot(E.vel.x, E.vel.z) > 0.2)) {
+          const tgt = E.yaw + (E.rep ? 1.15 : 0), off = Math.abs(Math.atan2(Math.sin(tgt - CAM.yaw), Math.cos(tgt - CAM.yaw)));
+          CAM.yaw = angTo(CAM.yaw, tgt, Math.min(dt * (E.turning ? 3 : 1.6), off * ease1(E.turning ? 6 : 2.5, dt)));
+        }
         if (CAM.snap || CAM.sy == null) { CAM.sy = CAM.yaw; CAM.sp = CAM.pitch; }
         CAM.sy = angTo(CAM.sy, CAM.yaw, Math.abs(Math.atan2(Math.sin(CAM.yaw - CAM.sy), Math.cos(CAM.yaw - CAM.sy))) * ease1(12, dt));
         CAM.sp += (CAM.pitch - CAM.sp) * ease1(12, dt);
         const fx = Math.sin(CAM.sy), fz = Math.cos(CAM.sy);
         if (CAM.mode === "eyes") {
+          // inside your helmet: held steady (not shaken by every arm movement), never in the station's skin
           evaFig.head.updateWorldMatrix(true, false);
           evaFig.head.localToWorld(_ecl.copy(EYE).divideScalar(PERSON_SCALE));
-          camera.position.copy(_ecl);
+          if (CAM.snap || !CAM.eeye) CAM.eeye = _ecl.clone(); else CAM.eeye.lerp(_ecl, ease1(16, dt));
+          if (evaSDF(CAM.eeye, _en) < 0.07) CAM.eeye.copy(_ecl);
+          camera.position.copy(CAM.eeye);
           const cp = Math.cos(CAM.sp);
-          camera.lookAt(_ecu.set(_ecl.x + fx * cp, _ecl.y - Math.sin(CAM.sp), _ecl.z + fz * cp));
-          evaFig.head.visible = false;
+          camera.lookAt(_ecu.set(CAM.eeye.x + fx * cp, CAM.eeye.y - Math.sin(CAM.sp), CAM.eeye.z + fz * cp));
+          // your own suit is kept out of the picture (its inside right at the lens is no use to anyone)
+          evaFig.root.visible = false;
           CAM.snap = false;
           return;
         }
         evaFig.head.visible = true;
         _ecl.copy(E.pos); _ecl.y += 0.45;
         if (CAM.snap || !CAM.elk) CAM.elk = _ecl.clone(); else CAM.elk.lerp(_ecl, ease1(9, dt));
-        const want = CAM.evaDist || 4.2;
-        // as far back as the station allows (rising over your shoulder when your back is to the hull)
-        let best = 0, lift = 0;
-        for (const ex of [0, 0.35, 0.7, 1.05]) {
-          const pp = clamp(CAM.sp + ex, -1.35, 1.35);
+        const want = CAM.evaDist;
+        // as far back as the station allows (rising over your shoulder, or dropping under you, when your back is to it)
+        let best = -1, lift = 0;
+        for (const ex of [0, 0.35, -0.35, 0.7, 1.05]) {
+          const pp = clamp(CAM.sp + ex, -1.45, 1.45);
           _ecu.set(-fx * Math.cos(pp), Math.sin(pp), -fz * Math.cos(pp));
-          let d = 0;
-          for (let s = 0.2; s <= want + 1e-6; s += 0.2) { if (evaSDF(_t3.copy(CAM.elk).addScaledVector(_ecu, s), _en) < 0.3) break; d = s; }
+          const d = evaReach(CAM.elk, _ecu, want, 0.3);
           if (d > best + 0.3) { best = d; lift = ex; }
           if (best >= Math.min(want, 2.2)) break;
         }
-        CAM.elift = CAM.snap || CAM.elift == null ? lift : CAM.elift + (lift - CAM.elift) * ease1(lift > CAM.elift ? 3 : 1.4, dt);
-        const pp = clamp(CAM.sp + CAM.elift, -1.35, 1.35);
+        CAM.elift = CAM.snap || CAM.elift == null ? lift : CAM.elift + (lift - CAM.elift) * ease1(Math.abs(lift) > Math.abs(CAM.elift) ? 3 : 1.4, dt);
+        const pp = clamp(CAM.sp + CAM.elift, -1.45, 1.45);
         _ecu.set(-fx * Math.cos(pp), Math.sin(pp), -fz * Math.cos(pp));
-        let d = 0;
-        for (let s = 0.1; s <= want + 1e-6; s += 0.1) { if (evaSDF(_t3.copy(CAM.elk).addScaledVector(_ecu, s), _en) < 0.25) break; d = s; }
-        CAM.evaD = CAM.snap || CAM.evaD == null ? d : d < CAM.evaD ? CAM.evaD + (d - CAM.evaD) * ease1(14, dt) : CAM.evaD + (d - CAM.evaD) * ease1(2.5, dt);
-        CAM.evaD = Math.min(CAM.evaD, d + 0.02);
+        // a wide probe eases the camera in early; a thin one is the hard limit, met in a glide, never a jump
+        const soft = evaReach(CAM.elk, _ecu, want, 0.3), hard = evaReach(CAM.elk, _ecu, want, 0.12);
+        if (CAM.snap || CAM.evaD == null) CAM.evaD = soft;
+        else CAM.evaD += (soft - CAM.evaD) * ease1(soft < CAM.evaD ? 9 : 2.5, dt);
+        if (hard < CAM.evaD) CAM.evaD = CAM.snap ? hard : Math.max(hard, CAM.evaD + (hard - CAM.evaD) * ease1(28, dt), CAM.evaD - 5 * dt);
         camera.position.copy(CAM.elk).addScaledVector(_ecu, Math.max(0.05, CAM.evaD));
+        if (evaSDF(camera.position, _en) < 0.06) { CAM.evaD = hard; camera.position.copy(CAM.elk).addScaledVector(_ecu, Math.max(0.05, hard)); }
         camera.lookAt(CAM.elk);
+        // right up against you (a tight spot)? you are hidden rather than filling the lens from inside
+        evaFig.root.visible = CAM.evaD > 0.55;
         CAM.snap = false;
       }
       /* =================================================================
@@ -9282,7 +9886,13 @@
           const lift = S.view === "cut" && !S.exploring;
           PIECES.s0.group.visible = PIECES.arm.group.visible = !lift;
         }
-        for (const s of PIECES.quest.suits) s.visible = S.placed.has("quest");
+        // (the second suit is the one you are wearing while you are out)
+        PIECES.quest.suits.forEach((s, i) => (s.visible = S.placed.has("quest") && !(i === 1 && ((S.egress && S.egress.swapped) || S.eva))));
+        {
+          const D = PIECES.quest.props.questDoor;
+          D.door.rotation.y = -D.e * D.ang;
+          D.hole.visible = D.glow.visible = D.ang > 0.05;
+        }
         // hatch doors swing open and shut
         let doorMoved = false;
         for (const H of HATCHES) {
@@ -9296,7 +9906,8 @@
         if (doorMoved) refreshDoorObst();
         if (bubble) bubble.t -= dt;
         // as an astronaut, the camera is behind you or at your eyes; nothing outside can be seen
-        if (S.eva) updateEvaCam(dt);
+        if (S.egress) { /* the cinematic camera was placed by updateEgress */ }
+        else if (S.eva) updateEvaCam(dt);
         else if (S.cut) { updateAstroCam(dt); updateCutCam(); }
         else if (S.exploring) updateAstroCam(dt);
         if (S.eva) for (const c of CREW) c.a.root.visible = false;
@@ -9312,7 +9923,9 @@
         if (!S.exploring) controls.update();
         camera.updateMatrixWorld(); // so tags line up with this frame, not the last one
         updateTags();
-        if (S.eva) updateEvaTags();
+        if (S.eva && !S.egress) updateEvaTags();
+        else if (S.eva) for (const T of EVA_TASKS) T.tag.style.display = "none";
+        if (S.eva) updateSunFx(dt); else sunFxHide();
         if (S.exploring && (frameNo & 1)) drawMini(tNow);
         const hudOn = S.mode === "live";
         if (hudOn !== update.hud) { $("hudR").classList.toggle("show", hudOn); update.hud = hudOn; }
