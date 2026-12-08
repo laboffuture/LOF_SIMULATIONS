@@ -689,6 +689,7 @@
       .resultline { font-family: var(--sans); font-size: 13px; line-height: 1.45; color: var(--text-primary); }
       .resultline b { font-weight: 700; }
       .resultline .why { display: block; margin-top: 3px; font-size: 12px; color: var(--accent-pink); }
+      .resultline .land { display: block; margin-top: 3px; font-size: 12px; color: var(--text-secondary); }
       .resultline .ok { color: var(--accent-green); font-weight: 700; }
       .st-track { position: relative; height: 8px; margin-top: 10px; border-radius: 4px; background: rgba(255, 255, 255, 0.1); }
       .st-band { position: absolute; top: 0; bottom: 0; border-radius: 4px; background: rgba(0, 242, 254, 0.35); border: 1px solid rgba(0, 242, 254, 0.8); }
@@ -806,7 +807,6 @@
       .eq-r { font-family: var(--mono); font-size: 11.5px; font-weight: 700; color: var(--accent-green); margin-top: 2px; }
       .eq-w { margin-top: 8px; padding-top: 7px; border-top: 1px dashed rgba(255, 255, 255, 0.12); font-size: 11.5px; line-height: 1.55; color: var(--text-secondary); }
       .eq-w b { font-family: "Cambria Math", "Times New Roman", serif; font-size: 13px; color: var(--text-primary); font-weight: 400; font-style: italic; margin-right: 4px; }
-      #manualLegend { font-size: 13px; }
       .frac { display: inline-flex; flex-direction: column; vertical-align: middle; text-align: center; font-size: 0.85em; line-height: 1.1; margin: 0 2px; }
       .frac > span:first-child { border-bottom: 1px solid currentColor; padding: 0 2px; }
       /* LEGEND */
@@ -1388,8 +1388,8 @@
               Check the <b>Stability margin (SM)</b> meter under the blueprint. At
               <b>1 cal or more</b> it is <b>STABLE</b>; from 0.5 to 1 cal it is
               <b>MARGINAL</b> and wobbles; below 0.5 cal it is <b>UNSTABLE</b> and
-              tumbles instead of climbing straight. The <b>Legend</b> explains
-              every short form.
+              tumbles instead of climbing straight. The <b>Legend</b> at the
+              bottom of the panel explains every short form.
             </li>
             <li>
               Pick the <b>Launch Pressure</b> — <b>Low</b> (3 bar),
@@ -1651,9 +1651,8 @@
             <span class="fx">SM = (X<sub>cp</sub> − X<sub>cg</sub>) ÷ d<small>in calibers (cal)</small></span>
             <b>SM ≥ 1 cal</b> = stable, flies straight. <b>0.5–1 cal</b> = marginal, wobbles. <b>Below 0.5 cal</b> = unstable, tumbles and loses height.
           </li>
+          <li><b>Coming down</b> — once the water has gone, the nose is the heaviest end, so the CG sits well ahead of the CP. Like a dart or a weathervane, the air then swings the rocket to point the way it is moving: it arcs over at the top and falls <b>nose first</b>. The launch rail leans 5° away from the crowd (as on a real range), so even in still air the path is a gentle arc. In a crosswind the rocket turns its nose <b>into</b> the wind (weathercocking), then drifts with it on the way down. An unstable rocket (no fins) cannot do this: it tumbles, side-on to the air, and falls short.</li>
         </ol>
-        <h3>Legend · Symbols, Short Forms &amp; Units</h3>
-        <div id="manualLegend"></div>
         <button class="close" id="helpClose">Begin Mission</button>
       </div>
     </div>
@@ -1670,6 +1669,7 @@
       const AREA = Math.PI * (DIAM / 2) * (DIAM / 2);
       const K_IMPULSE = 0.9;
       const TB = 0.12;
+      const RAIL = 5 * Math.PI / 180;   // the launch rail leans 5° downrange, away from the crowd
 
       const NOSE = {
         pointed: { label: "Pointed", cd: 0.35 },
@@ -2044,7 +2044,7 @@
         // Rocket
         const F = S.flight;
         if (F && (F.active || F.landed)) {
-          drawRocket(AX(F.x), AY(F.y), F.tilt, F.c, 1, F);
+          drawRocket(AX(F.x), F.landed ? groundY() + 3 + (F.lowPx || 0) : AY(F.y), F.tilt, F.c, 1, F);
           if (F.y / S.viewMax > 1.02) {
             ctx.fillStyle = "#ff6b35";
             ctx.font = '800 11px "Roboto Mono",monospace';
@@ -2052,7 +2052,7 @@
             ctx.fillText("▲ ASCENDING ABOVE VIEW CEILING", AX(F.x), 44);
           }
         } else {
-          drawRocket(padX(), gY - 6, 0, cfg(), 1, null);
+          drawRocket(padX(), gY - 6, RAIL, cfg(), 1, null);
         }
       }
 
@@ -2284,7 +2284,10 @@
           S.history.push(S.trace);
           if (S.history.length > 4) S.history.shift();
         }
-        S.trace = [[0, boostH(v0(c))]];
+        // the rail leans RAIL downrange; during the push a stable rocket turns into the wind (weathercocking)
+        const wc = sm >= 0.5 ? Math.atan2(S.wind, vv) * clamp(sm / 1.5, 0, 1) * 0.9 : 0;
+        const th0 = RAIL - wc, hb = boostH(v0(c));
+        S.trace = [[hb * Math.sin(th0) * 0.5, hb * Math.cos(th0)]];
         S.flight = {
           active: true,
           landed: false,
@@ -2292,45 +2295,60 @@
           apogee: 0,
           t: 0,
           acc: 0,
-          x: 0,
-          y: boostH(v0(c)),
-          vx: 0,
-          vy: vv,
-          tilt: 0,
+          x: hb * Math.sin(th0) * 0.5,
+          y: hb * Math.cos(th0),
+          vx: vv * Math.sin(th0),
+          vy: vv * Math.cos(th0),
+          th: th0,
+          om: 0.25,      // a small knock as it leaves the rail
+          alpha: 0,
+          tilt: th0,
           b: dragB(c.cd),
           mass: c.mass,
           cd: c.cd,
           sm: sm,
           c: c,
           drag: 0,
-          spin: 0,
         };
         S.lastResult = null;
         setResult(`Lift-off at <b>${vv.toFixed(1)} m/s</b>. The push is over — gravity and drag are now slowing the rocket as it climbs.`, "");
       }
 
+      // where the rocket's ends are, as drawn (in pixels, up the rocket from its tail)
+      function rocketPx(c) { return { body: 28 + ((c.len - 0.25) / 0.17) * 24, nose: c.nose === "pointed" ? 18 : c.nose === "rounded" ? 9 : 6, fin: c.fin === "none" ? 0 : 16 }; }
       function stepFlight(dt) {
         const F = S.flight;
         if (!F || !F.active) return;
-        const m = F.mass, b = F.b, windX = S.wind;
+        const m = F.mass, windX = S.wind;
+        // the air as the rocket feels it, and the angle between its nose and that airflow (angle of attack)
         const relx = F.vx - windX, rely = F.vy, spd = Math.hypot(relx, rely);
-        let ax = -(b / m) * spd * relx;
-        let ay = -G - (b / m) * spd * rely;
-
-        if (F.sm < 1) {
-          const instab = clamp(1 - F.sm, 0, 1.6);
-          ax += instab * 7 * Math.sin(F.t * 8) * (F.vy > 0 ? 1 : 0.4);
-          F.spin += instab * dt * 6;
-        }
+        const gam = Math.atan2(relx, rely);
+        const al = Math.atan2(Math.sin(F.th - gam), Math.cos(F.th - gam));
+        const q = 0.5 * RHO * spd * spd, sa = Math.sin(al);
+        // drag along the airflow, much more when it goes through the air side-on (tumbling)
+        const cdEff = F.cd * (1 + 1.4 * sa * sa), Fd = q * cdEff * AREA;
+        let ax = spd > 1e-6 ? -(Fd / m) * (relx / spd) : 0;
+        let ay = -G + (spd > 1e-6 ? -(Fd / m) * (rely / spd) : 0);
+        // the body and fins at an angle to the air also push it sideways, towards where the nose points
+        if (spd > 1e-6) { const Fn = q * AREA * 2.0 * sa * Math.abs(Math.cos(al)); ax += (Fn / m) * (rely / spd); ay += (Fn / m) * (-relx / spd); }
+        // turning: with the CP behind the CG (nose heavy) the air swings the nose back into the airflow,
+        // like a weathervane; with the CP in front it swings it away, and the rocket tumbles
+        const smE = F.sm - 0.45;
+        const damp = 0.3 * spd * clamp(F.sm, 0.12, 2) / 1.5 + 0.15;
+        const gust = 0.35 * Math.sin(F.t * 3.1) + 0.25 * Math.sin(F.t * 7.3 + 1.0);
+        // (the swing is strongest when it is furthest off, even falling tail first, so it turns over smoothly at
+        // the top; the nose-heavy rocket keeps a little of this even when the air is slow, near the apogee)
+        const qT = 0.5 * RHO * (spd * spd + 16), turn = 2 * Math.sin(al / 2);
+        F.om += (-0.12 * qT * smE * turn - damp * F.om + gust * (F.sm < 1 ? 1.6 : 0.4)) * dt;
+        F.th += F.om * dt;
+        F.alpha = al;
         F.vx += ax * dt;
         F.vy += ay * dt;
         F.x += F.vx * dt;
         F.y += F.vy * dt;
         F.t += dt;
-        F.drag = 0.5 * RHO * F.cd * AREA * spd * spd;
-
-        const base = Math.atan2(F.vx - windX * 0.0, Math.max(0.5, Math.abs(F.vy))) * (F.vy >= 0 ? 1 : -1);
-        F.tilt = clamp(base, -1.2, 1.2) + F.spin;
+        F.drag = Fd;
+        F.tilt = F.th;
 
         if (!F.apogeeSet && F.vy <= 0 && F.t > 0.05) {
           F.apogeeSet = true;
@@ -2345,11 +2363,18 @@
           if (S.trace.length > 1200) S.trace.shift();
         }
 
-        if (F.y <= 0 && F.t > 0.15) {
-          F.y = 0;
+        const R = rocketPx(F.c), mpp = S.viewMax / Math.max(1, groundY() - CH * TOP_FY), ct = Math.cos(F.th);
+        const lowPx = Math.min(0, (R.body + R.nose) * ct, -R.fin * ct);
+        if (F.y + lowPx * mpp <= 0 && F.t > 0.15) {
           F.active = false;
           F.landed = true;
-          S.trace.push([F.x, 0]);
+          F.lowPx = lowPx;
+          F.vx = F.vy = F.om = 0;
+          S.trace.push([F.x, Math.max(0, F.y)]);
+          F.y = 0;   // (it is on the ground: the readouts say so)
+          const gx = AX(F.x) + Math.sin(F.th) * (ct < 0 ? R.body + R.nose : 0), gy = groundY();
+          for (let i = 0; i < 18; i++) S.particles.push({ x: gx + (Math.random() - 0.5) * 10, y: gy - 2, vx: (Math.random() - 0.5) * 3, vy: -Math.random() * 1.6, life: 0.8, size: 2 + Math.random() * 3, type: "smoke" });
+          setResult($("resultLine").innerHTML.replace(/<span class="land">.*<\/span>/, "") + `<span class="land">Landed ${Math.abs(F.x).toFixed(1)} m ${F.x >= 0 ? "downrange" : "upwind"} of the pad, ${F.sm >= 0.5 ? "nose first" : "after tumbling"}.</span>`, $("statusCard").className.replace("status", "").trim());
         }
       }
 
@@ -2548,7 +2573,6 @@
           `</div>`).join("");
       }
       $("legendPanel").innerHTML = legendHTML();
-      $("manualLegend").innerHTML = legendHTML();
 
       function buildBars() {
         const el = $("cbars");
