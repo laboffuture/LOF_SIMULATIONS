@@ -343,11 +343,13 @@
       #zoomctl {
         position: absolute;
         top: 156px;
-        right: 16px;
+        left: 16px;
         z-index: 6;
         display: flex;
         flex-direction: column;
+        align-items: center;
         gap: 4px;
+        width: 84px;
         background: rgba(9, 13, 22, 0.88);
         border: 1px solid var(--border-highlight);
         border-radius: 10px;
@@ -372,6 +374,34 @@
         color: var(--accent-cyan);
         background: var(--panel-card-hover);
       }
+      #zoomctl button { width: 100%; height: 30px; font-size: 17px; }
+      #zoomctl button:disabled { opacity: 0.35; cursor: default; border-color: var(--border-color); color: var(--text-primary); }
+      #zoomctl .zlab { font-family: var(--mono); font-size: 10px; font-weight: 800; letter-spacing: 0.12em; color: var(--text-secondary); }
+      #zoomctl .zval { font-family: var(--mono); font-size: 11px; font-weight: 700; color: var(--accent-cyan); white-space: nowrap; }
+      #zoomctl .zsub { font-family: var(--sans); font-size: 10px; color: var(--text-muted); text-align: center; line-height: 1.2; }
+
+      /* ---- manual: the same layout every LOF flight manual uses ---- */
+      .ovl h2 { font-family: var(--sans); font-size: 18px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent-cyan); margin: 0 0 4px; }
+      .ovl .sub { font-family: var(--mono); font-size: 12px; color: var(--text-secondary); margin-bottom: 16px; }
+      .ovl p { font-size: 13.5px; line-height: 1.6; color: var(--text-secondary); margin: 0 0 12px; }
+      .ovl h3 { font-family: var(--mono); font-size: 11.5px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: var(--accent-cyan); margin: 18px 0 8px; }
+      .ovl ol, .ovl ul { margin: 0 0 14px 20px; padding: 0; }
+      .ovl li { font-size: 13px; line-height: 1.6; color: var(--text-secondary); margin-bottom: 7px; }
+      .ovl b { color: var(--text-primary); }
+      .ovl .fx { display: block; font-family: "Cambria Math", "Times New Roman", serif; font-size: 17px; color: #fff; background: rgba(0, 0, 0, 0.35);
+        border: 1px solid var(--border-color); border-left: 3px solid var(--accent-cyan); border-radius: 6px; padding: 7px 12px; margin: 6px 0; }
+      .ovl .fx small { font-family: var(--sans); font-size: 12px; color: var(--text-secondary); margin-left: 10px; }
+      .ovl .wtable { width: 100%; border-collapse: collapse; font-size: 12.5px; margin: 4px 0 6px; }
+      .ovl .wtable th { font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted); text-align: left; padding: 6px 6px; border-bottom: 1px solid var(--border-color); }
+      .ovl .wtable td { color: var(--text-secondary); padding: 7px 6px; border-bottom: 1px dotted rgba(255, 255, 255, 0.1); vertical-align: top; }
+      .ovl .wtable td.n { font-family: var(--mono); color: var(--text-primary); white-space: nowrap; }
+      .ovl .lg-row { display: grid; grid-template-columns: 84px 1fr; gap: 8px; padding: 5px 0; border-bottom: 1px dotted rgba(255, 255, 255, 0.1); font-size: 13px; line-height: 1.45; }
+      .ovl .lg-sym { font-family: "Cambria Math", "Times New Roman", serif; font-size: 15px; color: #fff; }
+      .ovl .lg-sym.ab { font-family: var(--mono); font-size: 12px; font-weight: 700; }
+      .ovl .lg-txt { color: var(--text-secondary); }
+      .ovl .close { margin-top: 14px; font-family: var(--mono); font-size: 12px; font-weight: 700; background: var(--accent-cyan); color: var(--bg-dark);
+        border: none; border-radius: 6px; padding: 10px 20px; cursor: pointer; }
+      .ovl .close:hover { filter: brightness(1.1); }
 
       /* ---- PANEL ---- */
       #panel {
@@ -1297,7 +1327,9 @@
               <b>Crosswind Shear &amp; Gusts</b> and set the
               <b>Wind Velocity</b>, or turn on
               <b>Show Lift Equation &amp; Curves</b> to see the maths and the
-              hover-RPM graph. Use <b>+</b> and <b>−</b> to zoom the view.
+              hover-RPM graph. Use the <b>+</b> and <b>−</b> <b>View</b> buttons at the
+              top-left of the sky to zoom the camera in and out — they do not change
+              the throttle.
             </li>
             <li>
               Press <b>Reset Flight</b> to start again, then change
@@ -1364,9 +1396,12 @@
 
 
         <!-- VIEW ZOOM CONTROL -->
-        <div id="zoomctl">
-          <button id="zoomIn" title="Zoom in">+</button>
-          <button id="zoomOut" title="Zoom out">&minus;</button>
+        <div id="zoomctl" role="group" aria-label="View zoom — changes only the camera, not the throttle">
+          <span class="zlab">🔍 VIEW</span>
+          <button id="zoomIn" title="Zoom in: show less height, bigger drone (view only — not the throttle)">+</button>
+          <span class="zval" id="zoomVal">0–20 m</span>
+          <button id="zoomOut" title="Zoom out: show more height (view only — not the throttle)">&minus;</button>
+          <span class="zsub">camera only</span>
         </div>
 
         <!-- THROTTLE CONTROL BAR -->
@@ -1495,16 +1530,37 @@
     <div id="scrim">
       <div class="ovl">
         <h2>AeroVoyage Flight Manual</h2>
-        <div class="sub">Aerodynamics across Solar System Atmospheres</div>
+        <div class="sub">Rotorcraft Flight across Solar System Atmospheres</div>
         <p>
-          Rotorcraft generate aerodynamic lift by spinning blades to push atmospheric gas downwards. Lift force depends on atmospheric density (&rho;), rotor radius (R), and rotation speed (&omega;).
+          A rotorcraft flies by spinning its blades to push the surrounding gas downwards; the gas pushes the craft
+          up. How much push (thrust) you get depends on how dense the atmosphere is, how big and steep the blades
+          are and how fast they spin. How much you <b>need</b> depends on the craft's mass and the world's gravity.
         </p>
+
+        <h3>How Lift Works</h3>
+        <span class="fx">T = N · C<sub>t</sub> · ρ · R<sup>4</sup> · ω<sup>2</sup><small>rotor thrust</small></span>
+        <span class="fx">W = m · g<small>weight</small></span>
+        <p>
+          <b>T &gt; W</b> → it climbs. <b>T = W</b> → it hovers. <b>T &lt; W</b> → it descends. Setting T = W gives the
+          rotor speed needed to hover; thin air (small ρ) needs a much faster spin, and no air (ρ = 0) can never hover.
+        </p>
+
+        <h3>Flight Setup</h3>
         <ol>
-          <li><b>Earth:</b> Standard atmosphere (&rho; = 1.225 kg/m³) and gravity (9.81 m/s²).</li>
-          <li><b>Mars:</b> Extremely thin air (&rho; = 0.016 kg/m³). High-speed rotors (Ingenuity mission) required to achieve lift.</li>
-          <li><b>Titan:</b> Dense atmosphere (&rho; = 5.2 kg/m³) and low gravity (1.35 m/s²). Ideal environment for heavy aerial explorers (Dragonfly mission).</li>
-          <li><b>Moon:</b> Vacuum environment (&rho; = 0). Rotorcraft cannot fly without an atmosphere to push against.</li>
+          <li><b>Choose a world</b> with the cards across the top of the sky: Earth, Mars, Titan or the Moon.</li>
+          <li><b>Build the craft</b> under <b>Vehicle Configuration</b>: number of rotors, <b>Vehicle Mass</b>, <b>Rotor Diameter</b> and <b>Blade Pitch Angle</b>.</li>
+          <li><b>Fly with the Throttle Control</b> bar at the bottom: drag the slider, or tap <b>−10%</b>, <b>−1%</b>, <b>+1%</b>, <b>+10%</b>. <b>Motor Power</b> shows the setting; <b>Reset Flight</b> cuts the throttle and lands at once.</li>
+          <li><b>Read the telemetry</b>: compare <b>Rotor Thrust</b> with <b>Vehicle Weight</b>, watch the <b>Flight State</b>, and use the <b>Hover Effort</b> bar — the white marker shows the effort needed to hover here.</li>
+          <li><b>View zoom</b>: the <b>+</b> / <b>−</b> box at the top-left of the sky only moves the camera (how many metres of height the view shows, with the ruler on the right). It never changes the throttle.</li>
+          <li>Turn on <b>Show Lift Equation &amp; Curves</b> to see the formula with your numbers and the hover-RPM graph.</li>
         </ol>
+
+        <h3>The Four Worlds</h3>
+        <table class="wtable" id="manWorlds"></table>
+
+        <h3>Symbols &amp; Short Forms</h3>
+        <div id="manLegend"></div>
+
         <button class="close" id="helpClose">Begin Flight</button>
       </div>
     </div>
@@ -1644,9 +1700,8 @@
         // Cap altitude so an over-throttled climb can't build up a huge, invisible
         // altitude that then takes ages to bleed back off — flights stay bounded and
         // quick to bring back down even if lifted way too high.
-        const altCap = VIS_ALT + 8;
-        if (S.alt > altCap) {
-          S.alt = altCap;
+        if (S.alt > ALT_CAP) {
+          S.alt = ALT_CAP;
           if (S.vel > 0) S.vel = 0;
         }
         if (S.alt <= 0) {
@@ -1675,8 +1730,27 @@
       const VIS_ALT_MIN = 10, VIS_ALT_MAX = 40, VIS_ALT_STEP = 5;
       let VIS_ALT = 20; // zoomed-out default (was 14) so more of the flight is visible on screen
 
+      const ALT_CAP = VIS_ALT_MAX; // flight ceiling: fixed, so zooming the camera never changes the physics
       function setZoom(v) {
         VIS_ALT = clamp(v, VIS_ALT_MIN, VIS_ALT_MAX);
+        const zv = $("zoomVal");
+        if (zv) zv.textContent = "0–" + VIS_ALT + " m";
+        if ($("zoomIn")) $("zoomIn").disabled = VIS_ALT <= VIS_ALT_MIN;
+        if ($("zoomOut")) $("zoomOut").disabled = VIS_ALT >= VIS_ALT_MAX;
+      }
+      // camera scale: the craft is drawn bigger when fewer metres are on screen
+      const viewScale = () => clamp(Math.sqrt(20 / VIS_ALT), 0.7, 1.45);
+      // keep the zoom box just under the world cards, whatever height they wrap to
+      let VIEW_TOP = 76; // canvas y of the top of the altitude view; kept below the world cards
+      function placeZoom() {
+        const wt = $("worldtabs"), zc = $("zoomctl");
+        if (wt && zc) zc.style.top = wt.offsetTop + wt.offsetHeight + 12 + "px";
+        if (wt) VIEW_TOP = wt.offsetTop + wt.offsetHeight + 34;
+      }
+      // y of an altitude on the canvas: 0 m just above the ground, VIS_ALT at the top of the open sky
+      function altY(groundY, a) {
+        const top = Math.min(VIEW_TOP, groundY - 140);
+        return groundY - 24 - (a / VIS_ALT) * (groundY - 24 - top);
       }
 
       function drawScene() {
@@ -1745,7 +1819,7 @@
         }
 
         const cx = CW * 0.42 + S.drift * 10;
-        const dy = groundY - 24 - clamp(S.alt / VIS_ALT, 0, 1) * (groundY - 76);
+        const dy = altY(groundY, clamp(S.alt, 0, VIS_ALT));
 
         if (S.thrust > S.weight * 0.4 && w.rhoF > 0 && S.alt < 8) {
           const power = clamp(S.thrust / (S.weight || 1), 0.3, 2.5);
@@ -1763,13 +1837,40 @@
           ctx.globalAlpha = 1;
         }
 
-        drawDrone(cx, dy);
-
-        if (S.alt / VIS_ALT > 1) {
+        // altitude ruler on the right edge: shows what the zoom is doing, in metres
+        {
+          const y0 = altY(groundY, 0), y1 = altY(groundY, VIS_ALT);
+          const ay = (a) => altY(groundY, a);
+          const rx = CW - 18, step = VIS_ALT <= 15 ? 2.5 : VIS_ALT <= 25 ? 5 : 10;
+          ctx.strokeStyle = "rgba(255,255,255,0.35)"; ctx.lineWidth = 1;
+          ctx.beginPath(); ctx.moveTo(rx, y0); ctx.lineTo(rx, y1); ctx.stroke();
+          ctx.font = '600 11px "Roboto Mono", monospace'; ctx.textAlign = "right"; ctx.textBaseline = "middle";
+          for (let a = 0; a <= VIS_ALT + 1e-6; a += step) {
+            const yy = ay(a);
+            ctx.strokeStyle = "rgba(255,255,255,0.08)"; ctx.beginPath(); ctx.moveTo(0, yy); ctx.lineTo(rx, yy); ctx.stroke();
+            ctx.strokeStyle = "rgba(255,255,255,0.45)"; ctx.beginPath(); ctx.moveTo(rx - 6, yy); ctx.lineTo(rx, yy); ctx.stroke();
+            ctx.fillStyle = "rgba(226,232,240,0.85)";
+            ctx.fillText((step % 1 ? a.toFixed(1) : a) + " m", rx - 9, yy);
+          }
+          // the craft's own height on the ruler
+          const my = ay(clamp(S.alt, 0, VIS_ALT));
           ctx.fillStyle = "#00f2fe";
-          ctx.font = '700 11px "Roboto Mono",monospace';
+          ctx.beginPath(); ctx.moveTo(rx + 1, my); ctx.lineTo(rx + 9, my - 5); ctx.lineTo(rx + 9, my + 5); ctx.closePath(); ctx.fill();
+          ctx.textBaseline = "alphabetic";
+        }
+
+        const k = viewScale();
+        ctx.save();
+        ctx.translate(cx, dy); ctx.scale(k, k); ctx.translate(-cx, -dy);
+        drawDrone(cx, dy);
+        ctx.restore();
+
+        if (S.alt > VIS_ALT) {
+          ctx.fillStyle = "#00f2fe";
+          ctx.font = '700 12px "Roboto Mono",monospace';
           ctx.textAlign = "center";
-          ctx.fillText("▲ ASCENDING ABOVE FLYABLE CEILING", cx, 54);
+          const wt = $("worldtabs");
+          ctx.fillText(`▲ CRAFT ABOVE VIEW (${S.alt.toFixed(0)} m) — PRESS − TO ZOOM OUT`, cx, wt ? wt.offsetTop + wt.offsetHeight + 26 : 54);
         }
 
         drawSeesaw(CW * 0.18, groundY + (CH - groundY) * 0, groundY);
@@ -2059,6 +2160,9 @@
         $("resetBtn").onclick = resetFlight;
         $("zoomIn").onclick = () => setZoom(VIS_ALT - VIS_ALT_STEP);
         $("zoomOut").onclick = () => setZoom(VIS_ALT + VIS_ALT_STEP);
+        setZoom(VIS_ALT);
+        placeZoom();
+        window.addEventListener("resize", placeZoom);
       }
 
       function setThrottle(val) {
@@ -2130,7 +2234,7 @@
         const eq = $("eqbox");
         const w = WORLDS[S.world];
         if (w.rhoF <= 0) {
-          eq.innerHTML = `<span class="lbl">Lift Equation:</span><br>T = N &middot; C<sub>t</sub> &middot; &rho; &middot; R<sup>4</sup> &middot; &omega;<sup>2</sup><br><span class="res" style="color:#ff2a85;">&rho; = 0 kg/m³ &implies; Thrust = 0.0 N</span>`;
+          eq.innerHTML = `<span class="lbl">Lift Equation:</span><br>T = N &middot; C<sub>t</sub> &middot; &rho; &middot; R<sup>4</sup> &middot; &omega;<sup>2</sup><br><span class="res" style="color:#ff2a85;">&rho; = 0 kg/m³ ⇒ Thrust = 0.0 N</span>`;
           return;
         }
         const rho = rhoNow(), ct = ctNow(), N = S.rotors, R = S.radius;
@@ -2220,6 +2324,33 @@
       };
 
       $("helpBtn").onclick = () => $("scrim").classList.add("show");
+      // manual tables are built from the same WORLDS data the physics uses, so they can never disagree
+      (function buildManual() {
+        const rows = Object.keys(WORLDS).map((k) => {
+          const w = WORLDS[k], rho = RHO_EARTH * w.rhoF;
+          const note = w.rhoF <= 0 ? "No air at all: rotors have nothing to push, so it can never hover."
+            : w.rhoF < 0.1 ? "Very thin air: rotors must spin far faster (NASA's Ingenuity helicopter flew here)."
+            : w.rhoF > 2 ? "Thick air and weak gravity: the easiest place to fly (NASA's Dragonfly mission)."
+            : "The baseline: the default craft is tuned to hover here.";
+          return `<tr><td><b>${w.name}</b></td><td class="n">${rho > 0 ? rho.toFixed(3) : "0"} kg/m³</td><td class="n">${w.g.toFixed(2)} m/s²</td><td>${note}</td></tr>`;
+        }).join("");
+        $("manWorlds").innerHTML = `<tr><th>World</th><th>Air density ρ</th><th>Gravity g</th><th>What it means</th></tr>` + rows;
+        const LG = [
+          ["T", 0, "Rotor thrust — the upward push from all rotors (N)."],
+          ["W", 0, "Weight — the downward pull of gravity, m·g (N)."],
+          ["N", 0, "Number of rotors (2, 4, 6 or 8)."],
+          ["C<sub>t</sub>", 0, "Thrust coefficient — set by the blade pitch (shallow, standard, steep)."],
+          ["ρ", 0, "Air density of the world (rho), kg/m³."],
+          ["R", 0, "Rotor radius — half the rotor diameter (m)."],
+          ["ω", 0, "Rotor spin rate (omega), radians per second."],
+          ["m", 0, "Vehicle mass (kg)."],
+          ["g", 0, "Gravity of the world (m/s²)."],
+          ["RPM", 1, "Revolutions per minute — rotor speed. Motor limit " + RPM_MAX + " RPM."],
+          ["Hover Effort", 1, "Motor power compared with what the default craft needs to hover on Earth (100%). Power grows with the cube of rotor speed."],
+          ["units", 1, "<b>N</b> newtons (force) · <b>kg</b> kilograms · <b>m/s²</b> metres per second squared (gravity)"],
+        ];
+        $("manLegend").innerHTML = LG.map(([sy, ab, t]) => `<div class="lg-row"><span class="lg-sym${ab ? " ab" : ""}">${sy}</span><span class="lg-txt">${t}</span></div>`).join("");
+      })();
       $("helpClose").onclick = () => $("scrim").classList.remove("show");
       $("scrim").addEventListener("click", (e) => {
         if (e.target === $("scrim")) $("scrim").classList.remove("show");
