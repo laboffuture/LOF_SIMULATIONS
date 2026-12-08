@@ -8381,7 +8381,18 @@
         for (let i = 0; i < 3; i++) { const z = s * (12.8 + i * 3.25); ebox(key, TRUSS_X - 10.7, TRUSS_X - 1.1, TRUSS_Y - 0.68, TRUSS_Y - 0.52, z - 1.56, z + 1.56, 0.18); }
         ebox(key, TRUSS_X - 2.1, TRUSS_X + 2.1, TRUSS_Y - 2.1, TRUSS_Y + 2.1, s * 29 - 0.34, s * 29 + 0.34);
       }
-      const EVA_CAP = [];   // the arm: filled in when the walk starts (it holds still while you are outside)
+      const EVA_CAP = [];   // the arm and the grab bars by the hatch: filled in when the walk starts
+      // the outer hatch, once it has swung open: a disc on its hinge (kept in step with the door every frame)
+      const EVA_DOOR = { c: V3(), n: V3(), on: false };
+      function evaDoorSync() {
+        const D = PIECES.quest.props.questDoor;
+        EVA_DOOR.on = S.placed.has("quest") && D.ang > 0.05;
+        if (!EVA_DOOR.on) return;
+        D.door.rotation.y = -D.e * D.ang;
+        D.door.updateMatrixWorld(true);
+        D.door.localToWorld(EVA_DOOR.c.set(0, 0, -0.7));
+        EVA_DOOR.n.set(1, 0, 0).transformDirection(D.door.matrixWorld);
+      }
       const _sdN = V3(), _sdQ = V3(), _sdA = V3();
       // signed distance from p to the nearest surface, and the way out (in _sdN)
       function evaSDF(p, out) {
@@ -8425,6 +8436,19 @@
           _sdQ.subVectors(p, _sdA);
           const l = _sdQ.length(), d = l - C.r;
           if (d < best) { best = d; if (l > 1e-6) out.copy(_sdQ).divideScalar(l); else out.set(0, 1, 0); }
+        }
+        if (EVA_DOOR.on) {
+          _sdQ.subVectors(p, EVA_DOOR.c);
+          const h = _sdQ.dot(EVA_DOOR.n);
+          _sdQ.addScaledVector(EVA_DOOR.n, -h);
+          const rr = _sdQ.length(), qx = rr - 0.7, qy = Math.abs(h) - 0.045, sh = h >= 0 ? 1 : -1;
+          const d = qx > 0 && qy > 0 ? Math.hypot(qx, qy) : Math.max(qx, qy);
+          if (d < best) {
+            best = d;
+            if (qx > 0 && qy > 0) out.copy(_sdQ).multiplyScalar(qx / Math.max(rr, 1e-6)).addScaledVector(EVA_DOOR.n, sh * qy).normalize();
+            else if (qx > qy && rr > 1e-6) out.copy(_sdQ).divideScalar(rr);
+            else out.copy(EVA_DOOR.n).multiplyScalar(sh);
+          }
         }
         return best;
       }
@@ -8521,6 +8545,7 @@
         const hook = mk(new THREE.TorusGeometry(0.07, 0.016, 6, 14), 0xc9ced6, { metal: 0.6, rough: 0.35 });
         hook.position.copy(EVA_ANCHOR); hook.rotation.x = Math.PI / 2;
         evaGroup.add(hook);
+        evaGroup.userData.hook = hook;
       }
       function ringTex() {
         if (ringTex.t) return ringTex.t;
@@ -8593,6 +8618,70 @@
         E.rope = { P, Q, L: tot * 1.05 + 0.4, w: waist.clone() };
       }
       const _rn = V3(), _rd = V3();
+      // the spacewalker's own body, so the rope drapes round the suit and never through it: the backpack (with
+      // the jet pack under it) and the torso in the chest's own frame, the helmet, and a capsule down each arm and
+      // leg; read from the figure once a frame
+      const RB = { m: null, inv: new THREE.Matrix4(), mid: V3(), head: V3(), back: V3(), caps: [] };
+      for (let i = 0; i < 8; i++) RB.caps.push({ a: V3(), b: V3(), r: 0 });
+      function ropeBody() {
+        const F = evaFig;
+        RB.m = F.chest.matrixWorld; RB.inv.copy(RB.m).invert();
+        RB.mid.set(0, 0.05, -0.1).applyMatrix4(RB.m);
+        F.helmet.getWorldPosition(RB.head);
+        RB.back.set(0, 0, -1).transformDirection(RB.m);
+        let k = 0;
+        const cap = (o1, o2, r, ext) => {
+          const C = RB.caps[k++]; o1.getWorldPosition(C.a); o2.getWorldPosition(C.b); C.r = r;
+          if (ext) C.b.addScaledVector(_rd.subVectors(C.b, C.a).normalize(), ext);   // on past the wrist to the glove
+        };
+        for (const A of F.arms) { cap(A.sh, A.el, 0.095); cap(A.el, A.wr, 0.085, 0.1); }
+        for (const L of F.legs) { cap(L.hip, L.kn, 0.12); cap(L.kn, L.an, 0.105, 0.06); }
+      }
+      const _rbq = V3(), _rbp = V3(), _rbc = V3();
+      // push one rope point out of the suit; returns how far it moved
+      function ropeBodyPush(p) {
+        if (p.distanceToSquared(RB.mid) > 1.9 * 1.9) return 0;
+        const m = ROPE_R + 0.012;
+        _rbp.copy(p);
+        const q = _rbq.copy(p).applyMatrix4(RB.inv);
+        let moved = false;
+        for (let pass = 0; pass < 2; pass++) {
+          // the backpack: a box behind the shoulders, from the hips to above the shoulders
+          const x = q.x, y = q.y - 0.08, z = q.z + 0.31;
+          const px = 0.265 + m - Math.abs(x), py = 0.39 + m - Math.abs(y), pz = 0.15 + m - Math.abs(z);
+          if (px > 0 && py > 0 && pz > 0) {
+            if (pz <= px && pz <= py) q.z += (z < 0 ? -1 : 1) * pz; else if (px <= py) q.x += (x < 0 ? -1 : 1) * px; else q.y += (y < 0 ? -1 : 1) * py;
+            moved = true;
+          }
+          // the torso: an upright capsule, a little flatter front to back
+          const ty = clamp(q.y, -0.26, 0.4), dx = q.x, dy = q.y - ty, dz = q.z * 1.16, dl = Math.hypot(dx, dy, dz), R = 0.245 + m;
+          if (dl < R) {
+            if (dl > 1e-5) { const s = R / dl; q.set(dx * s, ty + dy * s, (dz * s) / 1.16); } else q.z = -R;
+            moved = true;
+          } else break;
+        }
+        if (moved) p.copy(q).applyMatrix4(RB.m);
+        // the helmet
+        _rbc.subVectors(p, RB.head);
+        let l = _rbc.length();
+        if (l < 0.215 + m) { p.copy(RB.head).addScaledVector(l > 1e-5 ? _rbc.divideScalar(l) : RB.back, 0.215 + m); }
+        // arms and legs
+        for (const C of RB.caps) {
+          _rbc.subVectors(C.b, C.a);
+          const t = clamp(_rd.subVectors(p, C.a).dot(_rbc) / Math.max(1e-6, _rbc.lengthSq()), 0, 1);
+          _rd.copy(C.a).addScaledVector(_rbc, t);
+          _rbc.subVectors(p, _rd); l = _rbc.length();
+          if (l < C.r + m) p.copy(_rd).addScaledVector(l > 1e-5 ? _rbc.divideScalar(l) : RB.back, C.r + m);
+        }
+        return p.distanceTo(_rbp);
+      }
+      // push one rope point out of the station; returns its distance from it
+      function ropeStationPush(P, Q, i) {
+        const d = evaSDF(P[i], _rn), m = ROPE_R + 0.02;
+        if (d < m) { P[i].addScaledVector(_rn, m - d); Q[i].addScaledVector(_rn, (m - d) * 0.8); }
+        return d;
+      }
+      const _rmid = V3();
       function ropeStep(E, waist, used) {
         // a fresh rope at the start, or if you were moved in one go (a reset, or a long frame)
         if (!E.rope || E.rope.w.distanceTo(waist) > 0.8) ropeInit(E, waist);
@@ -8602,6 +8691,9 @@
         const want = Math.min(EVA_TETHER + 0.6, used * 1.06 + 0.45);
         R.L += clamp(want - R.L, -1.5 * 0.05, 3 * 0.05);
         const seg = R.L / (n - 1), t = E.t;
+        evaDoorSync();
+        ropeBody();
+        const far = R.far || (R.far = new Float32Array(n));
         for (let sub = 0; sub < 2; sub++) {
           // drift: almost no forces up here, just a slow wander so the slack floats in soft curves
           for (let i = 1; i < n - 1; i++) {
@@ -8614,6 +8706,8 @@
             p.z += 0.00012 * Math.cos(t * 0.33 + i * 0.31);
           }
           P[0].copy(E.chain[0]); P[n - 1].copy(waist);
+          // (which points are anywhere near the station this step: only those need checking on every pass)
+          for (let i = 1; i < n - 1; i++) far[i] = evaSDF(P[i], _rn);
           for (let it = 0; it < 14; it++) {
             for (let i = 0; i < n - 1; i++) {
               const a = P[i], b = P[i + 1];
@@ -8625,10 +8719,28 @@
               const wa = i === 0 ? 0 : i + 1 === n - 1 ? 1 : 0.5, wb = i + 1 === n - 1 ? 0 : i === 0 ? 1 : 0.5;
               a.addScaledVector(_rd, diff * wa); b.addScaledVector(_rd, -diff * wb);
             }
-            // never through the station: push out of anything it is inside
-            if (it % 3 === 2 || it === 13) for (let i = 1; i < n - 1; i++) {
-              const d = evaSDF(P[i], _rn);
-              if (d < ROPE_R + 0.02) { P[i].addScaledVector(_rn, ROPE_R + 0.02 - d); Q[i].addScaledVector(_rn, (ROPE_R + 0.02 - d) * 0.8); }
+            // it leaves the ring on the backpack outwards, not back into the pack
+            {
+              const a = P[n - 2];
+              _rd.copy(waist).addScaledVector(RB.back, Math.min(seg, 0.14));
+              a.lerp(_rd, 0.55);
+            }
+            // never through the suit, and never through the station: every pass for the points touching it, every
+            // other pass (and the last) for those merely near it
+            const stn = it % 2 === 1 || it === 13;
+            for (let i = 1; i < n - 1; i++) {
+              const mv = ropeBodyPush(P[i]);
+              if (mv > 0) Q[i].lerp(P[i], 0.8);
+              if (far[i] < 0.25 || (stn && far[i] < 0.9)) ropeStationPush(P, Q, i);
+            }
+            // and not between two points either: where a straight piece would cut a corner, both ends move out
+            if (it === 6 || it === 13) for (let i = 0; i < n - 1; i++) {
+              if (far[i] > 1.2 && far[i + 1] > 1.2) continue;
+              const dm = evaSDF(_rmid.lerpVectors(P[i], P[i + 1], 0.5), _rn), m = ROPE_R + 0.01;
+              if (dm < m) {
+                if (i > 0) P[i].addScaledVector(_rn, m - dm);
+                if (i + 1 < n - 1) P[i + 1].addScaledVector(_rn, m - dm);
+              }
             }
           }
         }
@@ -8662,24 +8774,24 @@
       (() => {
         const st = document.createElement("style");
         st.textContent = `
-          #egCard { position:absolute; left:50%; top:160px; transform:translateX(-50%); z-index:8; width:min(540px, calc(100% - 28px)); display:none;
-            background:rgba(10,14,22,.86); border:1px solid rgba(255,181,71,.45); border-radius:12px; padding:10px 14px 12px; color:#e9eef5;
-            font:13px/1.45 var(--sans, system-ui); box-shadow:0 8px 28px rgba(0,0,0,.45); pointer-events:auto; }
+          #egCard { position:absolute; left:50%; bottom:12px; transform:translateX(-50%); z-index:8; width:min(680px, calc(100% - 24px)); display:none;
+            background:rgba(10,14,22,.8); border:1px solid rgba(255,181,71,.4); border-radius:11px; padding:8px 12px 9px; color:#e9eef5;
+            font:13px/1.45 var(--sans, system-ui); box-shadow:0 6px 22px rgba(0,0,0,.4); pointer-events:auto; backdrop-filter:blur(6px); }
           #egCard.show { display:block; }
-          #egCard .eh { display:flex; align-items:center; gap:10px; font:700 11px var(--mono, monospace); letter-spacing:.08em; text-transform:uppercase; color:#ffb547; }
-          #egCard .eh span { flex:1; }
-          #egCard button { font:600 12px var(--sans, system-ui); color:#0b0f16; background:#ffb547; border:0; border-radius:7px; padding:5px 11px; cursor:pointer; }
-          #egCard ol { display:flex; flex-wrap:wrap; gap:4px 6px; margin:8px 0 6px; padding:0; list-style:none; counter-reset:eg; }
-          #egCard li { counter-increment:eg; font-size:11.5px; padding:2px 8px; border-radius:20px; background:rgba(255,255,255,.07); color:#9aa6b6; }
+          #egCard .eh { display:flex; align-items:center; gap:8px; }
+          #egCard .et { flex:none; font:700 11px var(--mono, monospace); letter-spacing:.08em; text-transform:uppercase; color:#ffb547; }
+          #egCard button { flex:none; font:600 12px var(--sans, system-ui); color:#0b0f16; background:#ffb547; border:0; border-radius:7px; padding:4px 10px; cursor:pointer; }
+          #egCard ol { flex:1; display:flex; flex-wrap:wrap; gap:3px 4px; margin:0; padding:0; list-style:none; counter-reset:eg; }
+          #egCard li { counter-increment:eg; font:500 11px var(--sans, system-ui); padding:2px 7px; border-radius:20px; background:rgba(255,255,255,.07); color:#9aa6b6; white-space:nowrap; }
           #egCard li::before { content:counter(eg) " · "; }
           #egCard li.done { color:#7fe0a6; background:rgba(61,220,132,.12); }
           #egCard li.now { color:#0b0f16; background:#ffb547; font-weight:700; }
-          #egCard .ec { min-height:40px; }
-          #egCard .eb { height:4px; border-radius:3px; background:rgba(255,255,255,.1); margin-top:8px; overflow:hidden; }
+          #egCard .ec { margin-top:6px; min-height:38px; }
+          #egCard .eb { height:3px; border-radius:3px; background:rgba(255,255,255,.1); margin-top:7px; overflow:hidden; }
           #egCard .eb i { display:block; height:100%; width:0; background:#ffb547; }
-          #egGauge { display:none; margin-top:8px; align-items:center; gap:12px; }
+          #egGauge { display:none; margin-top:6px; align-items:center; gap:12px; }
           #egGauge.show { display:flex; }
-          #egGauge b { font:700 22px var(--mono, monospace); color:#fff; min-width:118px; }
+          #egGauge b { font:700 18px var(--mono, monospace); color:#fff; min-width:100px; }
           #egGauge .gt { flex:1; height:10px; border-radius:6px; background:linear-gradient(90deg,#d9534f,#f2c14e 34%,#3ddc84); position:relative; }
           #egGauge .gt i { position:absolute; top:-4px; width:3px; height:18px; background:#fff; border-radius:2px; box-shadow:0 0 6px #fff; }
           #egGauge small { color:#9aa6b6; }
@@ -8715,19 +8827,23 @@
         { t: 2.0, s: 0, cap: "The hard upper half hangs on the wall: you float up into it from below, arms first." },
         { t: 3.0, s: 1, cap: "Gloves on, then the helmet. It locks onto the neck ring with a click, and the suit is airtight." },
         { t: 5.2, s: 2, cap: "Breathe pure oxygen to wash nitrogen out of your blood (hours, in real life). Otherwise, in the low-pressure suit it would fizz out like a shaken drink: \"the bends\"." },
-        { t: 7.0, s: 3, cap: "Into the crew lock, head first. The hatch behind you is shut and sealed." },
-        { t: 10.5, s: 4, cap: "Depress: pumps take the air back into the station to save it, a pause at 5 psi to check for leaks, then a valve vents the last of it to space." },
+        { t: 7.0, s: 3, cap: "Push off from the wall and float head first through the hatchway into the crew lock, the small room between the station and space." },
+        { t: 10.3, s: 3, cap: "The hatch behind you swings shut and is sealed, so the rest of the station keeps its air." },
+        { t: 11.3, s: 4, cap: "Depress: pumps take the air back into the station to save it, a pause at 5 psi to check for leaks, then a valve vents the last of it to space." },
         { t: 14.5, s: 5, cap: "Vacuum outside and in. The outer hatch swings open, and out you go, hand over hand." },
         { t: 20.6, s: 5, cap: "Clip your safety tether to the ring beside the hatch. Its reel pays out behind you as you go, up to 22 m." },
         { t: 22.0, s: 6, cap: "You are outside, 400 km above the Earth. Over to you!" },
       ];
-      const EG_END = 23.4, EG_DIPS = [2.55, 7.0, 14.5];
+      const EG_END = 23.4, EG_DIPS = [2.55, 8.0, 14.5];
+      // the hatch between the equipment lock and the crew lock: shut for the whole walk (the crew lock is in vacuum)
+      const QLOCK = PASS.find((P) => P.a === "quest" && P.b === "quest");
+      function qlockOpen(on, instant) { if (!QLOCK) return; QLOCK.doors.forEach((h) => h.setOpen(on, instant)); if (instant) refreshDoorObst(); }
       const _egA = V3(), _egB = V3(), _egC = V3(), _egT = V3();
       function renderEgress() {
         const G = S.egress, row = G.row;
-        let h = '<div class="eh"><span>Getting ready for a spacewalk</span><button type="button" id="egSkip">Skip &#9656;</button></div><ol>';
+        let h = '<div class="eh"><span class="et">Spacewalk prep</span><ol>';
         EG_STEPS.forEach((x, i) => { h += '<li class="' + (i < row.s ? "done" : i === row.s ? "now" : "") + '">' + x + "</li>"; });
-        h += '</ol><div class="ec">' + row.cap + '</div><div id="egGauge"><b id="egP">14.7 psi</b><div class="gt"><i id="egPi"></i></div><small id="egPs"></small></div><div class="eb"><i id="egBar"></i></div>';
+        h += '</ol><button type="button" id="egSkip">Skip &#9656;</button></div><div class="ec">' + row.cap + '</div><div id="egGauge"><b id="egP">14.7 psi</b><div class="gt"><i id="egPi"></i></div><small id="egPs"></small></div><div class="eb"><i id="egBar"></i></div>';
         egCard.innerHTML = h;
         egCard.classList.add("show");
         $("egSkip").addEventListener("click", egressSkip);
@@ -8750,14 +8866,14 @@
       }
       function egressSkip() { if (S.egress) { S.egress.skipped = true; egressFinish(); } }
       // the map and the touch pad step aside while the cinematic plays
-      function egHud(on) { $("miniWrap").classList.toggle("show", !on && S.exploring); $("pad").classList.toggle("show", !on && S.exploring); }
+      function egHud(on) { $("miniWrap").classList.toggle("show", !on && S.exploring); $("pad").classList.toggle("show", !on && S.exploring); $("hintbar").style.visibility = on ? "hidden" : ""; }
       function egressCancel() {
         const G = S.egress; if (!G) return;
         S.egress = null;
         egCard.classList.remove("show"); egDip.style.opacity = 0;
         egHud(false);
         evaFig.helmet.position.set(0, 0.175, 0.012); evaFig.helmet.rotation.x = 0;
-        if (!G.out) { evaFig.root.visible = false; setPlayerOpacity(1); player.root.visible = S.exploring; }
+        if (!G.out) { evaFig.root.visible = false; setPlayerOpacity(1); player.root.visible = S.exploring; qlockOpen(true, true); }
         refreshEvaUI();
       }
       // a cinematic camera that glides between shots
@@ -8788,10 +8904,10 @@
         if (row !== G.row) { G.row = row; renderEgress(); }
         const bar = $("egBar"); if (bar) bar.style.width = Math.min(100, (t / EG_END) * 100).toFixed(1) + "%";
         let dip = 0;
-        for (const ts of EG_DIPS) dip = Math.max(dip, 1 - Math.abs(t - ts) / 0.32);
+        for (const ts of EG_DIPS) dip = Math.max(dip, 1 - Math.abs(t - ts) / 0.38);
         egDip.style.opacity = clamp(dip, 0, 1).toFixed(3);
         const SU = PIECES.quest.suitA[1].root, sp = SU.position, sy = SU.rotation.y;
-        const snap = G.lastT == null || (G.lastT < 2.55) !== (t < 2.55) || (G.lastT < 7) !== (t < 7) || (G.lastT < 14.5) !== (t < 14.5);
+        const snap = G.lastT == null || EG_DIPS.some((ts) => (G.lastT < ts) !== (t < ts));
         G.lastT = t;
         if (t < 14.5) {
           // ---- inside Quest ----
@@ -8816,30 +8932,41 @@
             evaFig.helmet.position.y = 0.175 + 0.55 * (1 - hk); evaFig.helmet.rotation.x = -0.35 * (1 - hk);
             egPose(sp, sy, 0, t < 3.3 ? "glove" : t < 5.1 ? "rise" : "press", dt, PL.t);
             PL.pos.copy(sp);
-            egCam(dt, _egB.set(sp.x - 1.25 + 0.2 * clamp((t - 2.55) / 4, 0, 1), 0.28, sp.z + 0.7), _egT.set(sp.x, 0.12, sp.z), 1.2, snap);
+            // (from the far end of the equipment lock, clear of the other suit: the whole body, the gloves going
+            // on, the helmet coming down onto the neck ring)
+            egCam(dt, _egB.set(sp.x - 0.72 - 0.08 * clamp((t - 2.55) / 4, 0, 1), 0.42, 2.78), _egT.set(sp.x, 0.08 + 0.1 * clamp((t - 3.0) / 2, 0, 1), sp.z), 1.2, snap);
           } else {
             // head first through the hatchway into the crew lock, then the air is pumped out
             evaFig.helmet.position.y = 0.175; evaFig.helmet.rotation.x = 0;
-            const a = ease(clamp((t - 7.0) / 1.0, 0, 1)), b = ease(clamp((t - 8.0) / 2.0, 0, 1)), c = ease(clamp((t - 10.0) / 0.6, 0, 1));
+            // push off from the suit wall, turn head first down the module, glide through the hatchway, then
+            // straighten up in the crew lock, clear of the inner hatch, and face the depress panel
+            const a = ease(clamp((t - 7.0) / 1.0, 0, 1)), b = ease(clamp((t - 8.0) / 2.0, 0, 1)), c = ease(clamp((t - 10.0) / 0.8, 0, 1));
             let yaw, pitch, pose;
             if (t < 8) { _egA.copy(sp).lerp(_egB.set(0, -0.22, 4.55), a); yaw = sy * (1 - a); pitch = 1.1 * a; pose = "push"; }
-            else if (t < 10) { _egA.set(0, -0.22, 4.55).lerp(_egB.set(0, -0.22, 6.2), b); yaw = 0; pitch = 1.1; pose = "evaFly"; }
-            else { _egA.set(0, -0.22, 6.2).lerp(_egB.set(-0.1, -0.2, 6.35), c); yaw = -0.4 * c; pitch = 1.1 * (1 - c); pose = t < 10.8 ? "float" : "press"; }
+            else if (t < 10) { _egA.set(0, -0.22, 4.55).lerp(_egB.set(0, -0.22, 6.3), b); yaw = 0; pitch = 1.1; pose = "evaFly"; }
+            else { _egA.set(0, -0.22, 6.3).lerp(_egB.set(-0.2, -0.2, 6.62), c); yaw = -0.4 * c; pitch = 1.1 * (1 - c); pose = t < 11.4 ? "float" : "press"; }
             egPose(_egA, yaw, pitch, pose, dt, PL.t);
             PL.pos.copy(_egA);
+            // the inner hatch swings shut behind you once you are clear of it
+            if (t >= 10.5 && !G.shut) { G.shut = true; qlockOpen(false); }
             evaFig.root.updateMatrixWorld(true);
             evaFig.chest.getWorldPosition(_egT);
-            // (from the corner by the outer hatch: you come in, then turn to work the depress valve)
-            if (t >= 10.5) evaFig.head.getWorldPosition(_egT);
-            egCam(dt, _egB.set(0.72 - 0.1 * c, 0.38 - 0.06 * c, 7.38), _egT, 2.2, snap);
+            if (t < 8) {
+              // (from the back of the equipment lock, the camera drifts round to watch you push off for the hatchway)
+              egCam(dt, _egB.set(0.45, 0.5, 2.7), _egT, 1.1, snap);
+            } else {
+              // (from the far corner of the crew lock: you come through the hatchway towards us, the hatch shuts
+              // behind you, then you turn to work the depress panel)
+              egCam(dt, _egB.set(0.78 - 0.06 * c, 0.62 - 0.12 * c, 7.45), _egT, 1.6, snap);
+            }
             // the pressure falling
             const gg = $("egGauge");
             if (gg) {
-              gg.classList.toggle("show", t >= 10.5);
-              const p = t < 10.5 ? 14.7 : t < 12.0 ? lerp(14.7, 5.0, ease((t - 10.5) / 1.5)) : t < 12.8 ? 5.0 : lerp(5.0, 0, ease(clamp((t - 12.8) / 1.5, 0, 1)));
+              gg.classList.toggle("show", t >= 11.3);
+              const p = t < 11.3 ? 14.7 : t < 12.6 ? lerp(14.7, 5.0, ease((t - 11.3) / 1.3)) : t < 13.2 ? 5.0 : lerp(5.0, 0, ease(clamp((t - 13.2) / 1.2, 0, 1)));
               $("egP").textContent = p.toFixed(1) + " psi";
               $("egPi").style.left = "calc(" + (100 - (p / 14.7) * 100).toFixed(1) + "% - 1px)";
-              $("egPs").textContent = t < 12.0 ? "pumping air back in" : t < 12.8 ? "holding: leak check" : p > 0.05 ? "venting to space" : "vacuum";
+              $("egPs").textContent = t < 12.6 ? "pumping air back in" : t < 13.2 ? "holding: leak check" : p > 0.05 ? "venting to space" : "vacuum";
             }
           }
           astroLight.position.copy(PL.pos).add(_egT.set(0, 0.9, 0));
@@ -8863,7 +8990,9 @@
           E.pos.copy(_egA); E.yaw = yaw;
           egPose(_egA, yaw, pitch, pose, dt, E.t);
           if (t >= 21.0) {
-            if (!tether.visible) { tether.visible = true; E.chain = [EVA_ANCHOR.clone()]; E.rope = null; E.lastWaist = null; }
+            if (!tether.visible) { tether.visible = true; E.chain = [EVA_ANCHOR.clone()]; E.rope = null; E.lastWaist = null; G.clipT = t; }
+            const hk = evaGroup.userData.hook, fl = Math.max(0, 1 - (t - G.clipT) / 1.4);
+            if (hk && hk.material.emissive) hk.material.emissive.setRGB(fl, fl * 0.7, fl * 0.28);
             evaFig.root.updateMatrixWorld(true);
             evaFig.tetherPt.getWorldPosition(_egT);
             ropeStep(E, _egT, tetherLen(E, _egT)); ropeDraw(E.rope);
@@ -8872,7 +9001,7 @@
           const k = ease(clamp((t - 14.5) / 9, 0, 1));
           evaFig.root.updateMatrixWorld(true);
           evaFig.chest.getWorldPosition(_egT);
-          egCam(dt, _egB.set(2.6 - 0.5 * k, 0.75 - 0.15 * k, 11.3 + 0.5 * k), _egC.set(0, -0.3, 8.3).lerp(_egT, clamp((t - 16.5) / 3, 0, 1)), 1.5, snap);
+          egCam(dt, _egB.set(2.9 - 0.6 * k, 0.95 - 0.2 * k, 11.8 + 0.4 * k), _egC.set(0, -0.3, 8.3).lerp(_egT, ease(clamp((t - 16.0) / 3.5, 0, 1))), 1.3, snap);
           astroLight.position.copy(E.pos).add(_egT.set(Math.sin(E.yaw) * 0.6, 0.5, Math.cos(E.yaw) * 0.6));
         }
         if (t >= EG_END) egressFinish();
@@ -8889,6 +9018,8 @@
         setPlayerOpacity(1); player.root.visible = false;
         egHud(false);
         PIECES.quest.props.questDoor.ang = 1.9;
+        qlockOpen(false, true);
+        { const hk = evaGroup.userData.hook; if (hk && hk.material.emissive) hk.material.emissive.setRGB(0, 0, 0); }
         tether.visible = true;
         E.chain = [EVA_ANCHOR.clone()]; E.rope = null; E.lastWaist = null;
         E.blend = G.skipped ? null : { p: camera.position.clone(), q: camera.quaternion.clone(), t: 0 };
@@ -8972,6 +9103,9 @@
         const ch = PIECES.arm.group.children, wp = (o) => o.getWorldPosition(V3());
         EVA_CAP.push({ a: wp(ch[2]), b: wp(ch[3]), r: 0.42 }, { a: wp(ch[3]), b: wp(ch[4]), r: 0.42 });
         if (ch[6].visible) EVA_CAP.push({ a: wp(ch[6]), b: wp(ch[6]), r: 1.15 });
+        // the two gold grab bars either side of the outer hatch
+        { const e = PIECES.quest.props.questDoor.e, x = e * (COMP.quest.L / 2 + 0.36);
+          for (const s of [-1, 1]) EVA_CAP.push({ a: toWorld("quest", x, HATCH_Y - 0.6, s), b: toWorld("quest", x, HATCH_Y + 0.6, s), r: 0.055 }); }
         KEYS.clear();
         player.root.visible = playerBlob.visible = false;
         evaFig.setFace(S.female ? 1 : 0);
@@ -8992,6 +9126,7 @@
         if (S.eva.rep) evaRepStop();
         S.eva = null;
         PIECES.quest.props.questDoor.ang = 0;
+        qlockOpen(true, true);   // (the crew lock is filled with air again first)
         helmetHud.classList.remove("show");
         sunFxHide();
         taskCard.classList.remove("show");
