@@ -87,7 +87,7 @@
         position: relative;
         overflow: hidden;
         display: grid;
-        grid-template-rows: 1.35fr 1fr;
+        grid-template-rows: 1.12fr 1fr;
         background: var(--bg-stage);
       }
       .view {
@@ -188,6 +188,72 @@
       #screenReadout b {
         color: var(--accent-cyan);
         font-weight: 700;
+      }
+      #screenReadout {
+        padding: 6px 12px;
+        font-size: 11px;
+        line-height: 1.45;
+      }
+      #screenReadout .ro2 {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 16px;
+        margin-top: 3px;
+        font-size: 10.5px;
+        color: #94a3b8;
+      }
+      #screenReadout .ro2 b {
+        color: #e2e8f0;
+      }
+      #screenReadout .sig-on {
+        color: #00f2fe;
+        font-weight: 700;
+      }
+      #screenReadout .sig-off {
+        color: #ff6b35;
+        font-weight: 700;
+      }
+      #zoomBar {
+        position: absolute;
+        top: 12px;
+        right: 14px;
+        z-index: 4;
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        font-family: var(--mono);
+        font-size: 10px;
+        background: rgba(9, 13, 22, 0.85);
+        border: 1px solid var(--border-color);
+        border-radius: 6px;
+        padding: 3px 5px;
+      }
+      #zoomBar button {
+        background: rgba(255, 255, 255, 0.06);
+        color: #e2e8f0;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        border-radius: 4px;
+        font: 700 10px var(--mono);
+        min-width: 24px;
+        height: 22px;
+        cursor: pointer;
+        padding: 0 6px;
+      }
+      #zoomBar button:hover {
+        border-color: var(--accent-cyan);
+        color: var(--accent-cyan);
+      }
+      #zoomBar #zVal {
+        min-width: 38px;
+        text-align: center;
+        color: var(--accent-cyan);
+        font-weight: 700;
+      }
+      #screen {
+        cursor: ew-resize;
+      }
+      #screenView.short .viewtag small {
+        display: none;
       }
 
       /* ---- PANEL ---- */
@@ -739,7 +805,27 @@
           max-height: 48vh;
         }
         #stage {
-          grid-template-rows: 1.2fr 1fr;
+          grid-template-rows: 0.9fr 1.3fr;
+        }
+        .viewtag small {
+          display: none;
+        }
+        .viewtag {
+          top: 8px;
+          left: 10px;
+          padding: 4px 8px;
+          font-size: 9px;
+        }
+        #zoomBar {
+          top: 6px;
+          right: 8px;
+        }
+        #screenReadout {
+          left: 8px;
+          right: 8px;
+          bottom: 8px;
+          padding: 4px 8px;
+          font-size: 10px;
         }
       }
     
@@ -1108,7 +1194,7 @@
     <script id="lof-help-js">
       /* Settings help: an (i) next to every setting's label explains what it does and why. Hover, focus or tap it. */
       (() => {
-        const HELP = {"Brightness": "How strong the light source is. Each reflection loses a little light, so long paths need a brighter source.", "Wavelength": "The colour of single-colour light (400 nm violet to 700 nm red). Prisms bend shorter wavelengths more.", "Auto-aim screen at beam centroid": "Turns the screen automatically to face where the light lands.", "Screen Angle": "Rotates the screen. Light hitting it at a slant spreads out and looks dimmer.", "Beam Emission Mode": "White light contains all colours and splits into a spectrum in a prism; monochromatic light is one colour and doesn't split.", "Active Slot Target for Placement": "Which slot the next mirror or prism goes into."};
+        const HELP = {"Brightness": "How strong the light source is (100 % = 5 mW). Each mirror, prism or lens loses a little light, so long paths need a brighter source.", "Wavelength": "The colour of single-colour light (400 nm violet to 700 nm red). Prisms bend shorter wavelengths more.", "Auto-aim screen at beam centroid": "Turns the screen automatically to face where the light lands.", "Screen Angle": "Rotates the screen. Light hitting it at a slant spreads out and looks dimmer.", "Beam Emission Mode": "White light contains all colours and splits into a spectrum in a prism; monochromatic light is one colour and doesn't split.", "Active Slot Target for Placement": "Which slot the next mirror or prism goes into.", "Beam Width": "How wide the slit beam is. A narrow beam gives sharp, pure colours; a wide one is brighter but its colours overlap (white in the middle).", "Screen Distance": "How far the screen is from the last element. Spreading light gets dimmer and wider further away.", "Detection Threshold": "The weakest light the detector counts as a signal. Real detectors need one so that faint stray light and noise are ignored.", "Zoom": "Magnifies part of the screen so you can see a narrow spectrum in detail.", "Intensity Scale": "Linear shows brightness as it is; Log squeezes it so that faint and bright light both show."};
         const norm = (s) => s.replace(/\s+/g, " ").trim().replace(/[:：]$/, "").trim().toLowerCase();
         const byText = new Map(), bySel = [];
         let SKIP = "script,style,svg,canvas,button,#lof-tip,.lof-i,p,li,td,th,h1,h2,.lof-nohelp";
@@ -1239,14 +1325,22 @@
             </li>
             <li>
               <b>Auto-aim</b> keeps the screen on the beam. Turn it off to move
-              the screen with the <b>Screen Angle</b> slider.
+              the screen with the <b>Screen Angle</b> slider, or drag the
+              screen on the bench. <b>Screen Distance</b> moves it nearer or
+              further.
             </li>
             <li>
-              Read the line under the detector view: it names the pattern you
-              made, such as a rainbow, a focused spot or a dark screen.
+              In the detector view, zoom with the wheel or the <b>Zoom</b>
+              buttons (<b>Fit</b> zooms onto the signal) and drag to slide
+              along the screen. The numbers under a spectrum are wavelengths in
+              nm. Set the <b>Detection Threshold</b>: only light brighter than
+              it counts as a signal.
             </li>
             <li>
-              Change <b>one</b> thing at a time and compare the results.
+              Read the line under the detector view: it names the pattern and
+              gives the peak brightness, the power reaching the screen and the
+              colour at the screen's centre. Change <b>one</b> thing at a time
+              and compare.
             </li>
           </ol>
         </div>
@@ -1303,7 +1397,15 @@
         </div>
         <div class="view" id="screenView">
           <canvas id="screen"></canvas>
-          <div class="viewtag">Detector Screen — Spectral Projection &amp; Intensity</div>
+          <div class="viewtag">Detector Screen — Spectrum &amp; Intensity<small>Wheel or buttons to zoom · drag to slide along the screen</small></div>
+          <div id="zoomBar">
+            <span style="color: #64748b; margin-right: 2px">ZOOM</span>
+            <button type="button" id="zOut" title="Zoom out">−</button>
+            <span id="zVal">×1.0</span>
+            <button type="button" id="zIn" title="Zoom in">+</button>
+            <button type="button" id="zFit" title="Zoom onto the detected signal">Fit</button>
+            <button type="button" id="zFull" title="Show the whole screen">Full</button>
+          </div>
           <div id="screenReadout">&nbsp;</div>
         </div>
       </div>
@@ -1330,6 +1432,13 @@
               ><span class="ctl-val" id="intVal">75%</span>
             </div>
             <input type="range" id="intensity" min="0" max="100" value="75" />
+          </div>
+          <div class="ctl">
+            <div class="ctl-top">
+              <span class="ctl-name">Beam Width <span class="sym">(slit)</span></span
+              ><span class="ctl-val" id="bwVal">0.5 cm</span>
+            </div>
+            <input type="range" id="beamW" min="0.2" max="4" step="0.1" value="0.5" />
           </div>
           <div class="ctl">
             <div class="ctl-top">
@@ -1386,21 +1495,50 @@
 
         <!-- SCREEN -->
         <div class="sec">
-          <div class="sec-h">Detector Screen <span>Positioning</span></div>
+          <div class="sec-h">Detector Screen <span>Position &amp; Readout</span></div>
           <label class="tog"
             ><span>Auto-aim screen at beam centroid</span
             ><input type="checkbox" id="autoAim" checked
           /></label>
           <div class="ctl" style="margin-top: 8px">
             <div class="ctl-top">
-              <span class="ctl-name"
-                >Screen Angle <span class="sym">(&theta;)</span></span
-              ><span class="ctl-val" id="scVal">0&deg;</span>
+              <span class="ctl-name">Screen Angle <span class="sym">(&theta;)</span></span
+              ><span class="ctl-val" id="scVal">0.0&deg;</span>
             </div>
-            <input type="range" id="scAngle" min="-170" max="170" value="0" />
+            <input type="range" id="scAngle" min="-180" max="180" step="0.1" value="0" />
+          </div>
+          <div class="ctl">
+            <div class="ctl-top">
+              <span class="ctl-name">Screen Distance</span
+              ><span class="ctl-val" id="distVal">50 cm</span>
+            </div>
+            <input type="range" id="detDist" min="20" max="100" step="1" value="50" />
+          </div>
+          <div class="ctl">
+            <div class="ctl-top">
+              <span class="ctl-name">Detection Threshold</span
+              ><span class="ctl-val" id="thrVal">5.00 µW/cm²</span>
+            </div>
+            <input type="range" id="thr" min="0" max="100" step="1" value="42" />
+          </div>
+          <div class="ctl">
+            <div class="ctl-top">
+              <span class="ctl-name">Zoom</span
+              ><span class="ctl-val" id="zoomVal">×1.0</span>
+            </div>
+            <input type="range" id="zoom" min="0" max="100" step="0.5" value="0" />
+          </div>
+          <div class="ctl">
+            <div class="ctl-top">
+              <span class="ctl-name">Intensity Scale</span>
+            </div>
+            <div class="seg" id="scaleSeg">
+              <button data-scale="lin" class="on">Linear</button>
+              <button data-scale="log">Log</button>
+            </div>
           </div>
           <div class="note">
-            Turn off auto-aim to manually position the screen detector along the orbital arc.
+            The screen is 36 cm wide and swings round the last element. Drag it on the bench, or turn auto-aim off and use the slider. Only light brighter than the <b>threshold</b> counts as a signal (cyan marks under the graph); weaker light is greyed out.
           </div>
         </div>
       </div>
@@ -1451,11 +1589,33 @@
       const DEG = Math.PI / 180;
       const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
-      const L = 50; // screen distance, cm
-      const SW = 18; // screen half-width, cm
-      const PRISM_APEX = 60; // equilateral prism apex angle, deg
+      /* =================================================================
+         THE BENCH: a real 2D layout, every length in centimetres.
+         The source sends a slit beam along +x. Slot 1 sits on that beam;
+         slot 2 sits further along the light that LEAVES slot 1 (so after a
+         mirror or prism the second element is where the light actually goes).
+         The screen swings round the last element on an arc.
+         ================================================================= */
+      const D1 = 26;            // source -> slot 1
+      const D2 = 16;            // slot 1 -> slot 2, along the light leaving slot 1
+      const APER = 2.6;         // half-aperture of a prism, grating, lens, filter, blocker or diffuser in slot 1
+      const MIRROR_HALF = 3.2;  // half-length of the mirror in slot 1
+      const APER2 = 5, MIRROR_HALF2 = 5.5; // slot 2 holds wider optics, wide enough to catch a spread-out fan
+      const SHEET2 = 10;        // in slot 2 a filter, blocker or diffuser is a 20 cm sheet (it covers a scattered cone)
+      const PLATES = { filter: 1, blocker: 1, diffuser: 1 };
+      const halfAp = (o, g) => (o.type === "mirror" ? (g.big ? MIRROR_HALF2 : MIRROR_HALF) : g.big ? (PLATES[o.type] ? SHEET2 : APER2) : APER);
+      const SW = 18;            // half-width of the screen
+      const L_REF = 50;         // distance at which the graph's full scale is set
+      const SLIT_H = 1;         // the beam is a slit 1 cm tall (out of the page)
+      const P_MAX = 5;          // source power at 100 % brightness, mW
+      const NH = 7;             // rays across the beam width
+      const PRISM_APEX = 60;    // equilateral prism apex angle, deg
       const CAUCHY_A = 1.5046, CAUCHY_B = 0.0042; // crown glass
-      const LENS_HMAX = 4; // beam half-aperture at lens, cm
+      const WL_MIN = 380, WL_MAX = 720, WL_STEP = 2;
+      const DIFF_SIGMA = 12;    // diffuser scatter (1 sigma), deg
+      const TRANS = { mirror: 0.92, prism: 0.92, lens: 0.96, diffuser: 0.8, filter: 0.9 };
+      const GRATING_EFF = [0.34, 0.24, 0.07]; // orders 0, +-1, +-2 (total 0.96)
+      const NP = 900;           // samples across the screen profile
 
       const FILTER_BANDS = {
         Violet: [380, 450],
@@ -1463,16 +1623,9 @@
         Green: [495, 570],
         Yellow: [570, 590],
         Orange: [590, 620],
-        Red: [620, 700],
+        Red: [620, 720],
       };
-      const FILTER_ORDER = [
-        "Red",
-        "Orange",
-        "Yellow",
-        "Green",
-        "Blue",
-        "Violet",
-      ];
+      const FILTER_ORDER = ["Red", "Orange", "Yellow", "Green", "Blue", "Violet"];
 
       const TRAY = {
         none: { name: "None", ic: "🚫" },
@@ -1490,904 +1643,1127 @@
         return CAUCHY_A + CAUCHY_B / (um * um);
       }
 
-      function wlRGB(wl) {
-        wl = clamp(wl, 380, 780);
-        let r = 0, g = 0, b = 0;
-        if (wl < 440) {
-          r = -(wl - 440) / 60;
-          g = 0;
-          b = 1;
-        } else if (wl < 490) {
-          r = 0;
-          g = (wl - 440) / 50;
-          b = 1;
-        } else if (wl < 510) {
-          r = 0;
-          g = 1;
-          b = -(wl - 510) / 20;
-        } else if (wl < 580) {
-          r = (wl - 510) / 70;
-          g = 1;
-          b = 0;
-        } else if (wl < 645) {
-          r = 1;
-          g = -(wl - 645) / 65;
-          b = 0;
-        } else {
-          r = 1;
-          g = 0;
-          b = 0;
-        }
-        let f = 1;
-        if (wl < 420) f = 0.3 + (0.7 * (wl - 380)) / 40;
-        else if (wl > 700) f = 0.3 + (0.7 * (780 - wl)) / 80;
-        f = clamp(f, 0, 1);
-        const gm = 0.8;
+      /* ---------- colour: CIE 1931 matching functions (Wyman, Sloan & Shirley 2013 fit) ---------- */
+      function gpw(x, mu, s1, s2) {
+        const t = (x - mu) / (x < mu ? s1 : s2);
+        return Math.exp(-0.5 * t * t);
+      }
+      function cieXYZ(l) {
         return [
-          Math.round(255 * Math.pow(Math.max(0, r) * f, gm)),
-          Math.round(255 * Math.pow(Math.max(0, g) * f, gm)),
-          Math.round(255 * Math.pow(Math.max(0, b) * f, gm)),
+          1.056 * gpw(l, 599.8, 37.9, 31.0) + 0.362 * gpw(l, 442.0, 16.0, 26.7) - 0.065 * gpw(l, 501.1, 20.4, 26.2),
+          0.821 * gpw(l, 568.8, 46.9, 40.5) + 0.286 * gpw(l, 530.9, 16.3, 31.1),
+          1.217 * gpw(l, 437.0, 11.8, 36.0) + 0.681 * gpw(l, 459.0, 26.0, 13.8),
         ];
+      }
+      // the eye's fade at both ends of the spectrum (deep violet and deep red look dim)
+      function edgeFade(l) {
+        if (l < 430) return clamp(0.22 + (0.78 * (l - 380)) / 50, 0, 1);
+        if (l > 655) return clamp(0.22 + (0.78 * (720 - l)) / 65, 0, 1);
+        return 1;
+      }
+      // linear-light display colour of one unit of power at wavelength l: the true hue at full strength
+      function hueLin(l) {
+        const [X, Y, Z] = cieXYZ(l);
+        const r = Math.max(0, 3.2406 * X - 1.5372 * Y - 0.4986 * Z);
+        const g = Math.max(0, -0.9689 * X + 1.8758 * Y + 0.0415 * Z);
+        const b = Math.max(0, 0.0557 * X - 0.204 * Y + 1.057 * Z);
+        const m = Math.max(r, g, b, 1e-6), f = edgeFade(l) / m;
+        return [r * f, g * f, b * f];
+      }
+      const enc = (v) => {
+        v = clamp(v, 0, 1);
+        return Math.round(255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055));
+      };
+      const smooth = (e0, e1, x) => {
+        const t = clamp((x - e0) / (e1 - e0), 0, 1);
+        return t * t * (3 - 2 * t);
+      };
+      // the white source: a 5800 K (sunlight-like) spectrum with soft ends, as power fractions
+      const WHITE = (() => {
+        const L = [];
+        let sum = 0;
+        for (let wl = WL_MIN; wl <= WL_MAX; wl += WL_STEP) {
+          const x = 1.4388e7 / (wl * 5800);
+          const v = (1 / (Math.pow(wl / 500, 5) * (Math.exp(x) - 1))) * smooth(WL_MIN, 425, wl) * smooth(WL_MAX, 672, wl);
+          L.push([wl, v]);
+          sum += v;
+        }
+        L.forEach((e) => (e[1] /= sum));
+        return L;
+      })();
+      // white balance: the white source must look white on the screen
+      const WB = (() => {
+        const w = [0, 0, 0];
+        WHITE.forEach(([wl, f]) => {
+          const c = hueLin(wl);
+          w[0] += c[0] * f; w[1] += c[1] * f; w[2] += c[2] * f;
+        });
+        return [1 / w[0], 1 / w[1], 1 / w[2]];
+      })();
+      const COL = new Map(); // wavelength -> balanced linear colour per unit power
+      function colLin(wl) {
+        const k = Math.round(wl);
+        let c = COL.get(k);
+        if (!c) {
+          const h = hueLin(k);
+          c = [h[0] * WB[0], h[1] * WB[1], h[2] * WB[2]];
+          COL.set(k, c);
+        }
+        return c;
+      }
+      // how strongly each drawn colour line of the white beam is painted, so that together they look white
+      const VW = (() => {
+        const m = new Map();
+        let mx = 0;
+        WHITE.forEach(([wl, f]) => {
+          if ((wl - WL_MIN) % 20) return;
+          const c = colLin(wl), v = f * Math.max(c[0], c[1], c[2]);
+          m.set(wl, v);
+          mx = Math.max(mx, v);
+        });
+        m.forEach((v, k) => m.set(k, v / mx));
+        return m;
+      })();
+      function beamCss(wl) {
+        const c = colLin(wl), m = Math.max(c[0], c[1], c[2], 1e-9);
+        return `${enc(c[0] / m)},${enc(c[1] / m)},${enc(c[2] / m)}`;
+      }
+      // a CSS colour showing the pure hue of one wavelength (for beams and swatches)
+      function wlRGB(wl) {
+        const c = hueLin(clamp(wl, WL_MIN, WL_MAX));
+        const m = Math.max(c[0], c[1], c[2], 1e-6), f = Math.min(1, edgeFade(wl) * 1.6) / m;
+        return [enc(c[0] * f), enc(c[1] * f), enc(c[2] * f)];
       }
 
       function colorName(wl) {
         if (wl < 450) return "violet";
-        if (wl < 495) return "blue";
-        if (wl < 570) return "green";
+        if (wl < 485) return "blue";
+        if (wl < 500) return "cyan";
+        if (wl < 565) return "green";
         if (wl < 590) return "yellow";
         if (wl < 620) return "orange";
         return "red";
+      }
+
+      function erf(x) {
+        const s = x < 0 ? -1 : 1;
+        x = Math.abs(x);
+        const t = 1 / (1 + 0.3275911 * x);
+        const y = 1 - ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x);
+        return s * y;
+      }
+      function filterT(color, wl) {
+        const b = FILTER_BANDS[color] || [WL_MIN, WL_MAX];
+        const e = 5; // edge steepness, nm
+        return TRANS.filter / ((1 + Math.exp((b[0] - wl) / e)) * (1 + Math.exp((wl - b[1]) / e))) + 0.001;
+      }
+      // prism deviation (deg) for incidence th1 (deg), or null when the light is trapped (total internal reflection)
+      function prismDev(th1, wl) {
+        const n = cauchy(wl), A = PRISM_APEX * DEG, t1 = th1 * DEG;
+        if (t1 <= -Math.PI / 2 || t1 >= Math.PI / 2) return null;
+        const t2 = Math.asin(Math.sin(t1) / n), s4 = n * Math.sin(A - t2);
+        if (Math.abs(s4) > 1) return null;
+        return (t1 + Math.asin(s4) - A) / DEG;
+      }
+      const thrOf = (pos) => 0.1 * Math.pow(10, pos / 25);      // slider 0..100 -> 0.1 .. 1000 uW/cm2
+      const zoomOf = (pos) => Math.pow(40, pos / 100);          // slider 0..100 -> x1 .. x40
+      const zoomPos = (z) => (100 * Math.log(z)) / Math.log(40);
+      function fmtE(v) {
+        if (v >= 1000) return (v / 1000).toFixed(v < 1e4 ? 2 : 1) + " mW/cm²";
+        if (v >= 100) return v.toFixed(0) + " µW/cm²";
+        if (v >= 10) return v.toFixed(1) + " µW/cm²";
+        return v.toFixed(2) + " µW/cm²";
+      }
+      function fmtP(mw) {
+        if (mw >= 1) return mw.toFixed(2) + " mW";
+        if (mw >= 0.001) return (mw * 1000).toFixed(mw >= 0.01 ? 0 : 1) + " µW";
+        return (mw * 1e6).toFixed(0) + " nW";
+      }
+      function niceUp(v) {
+        const e = Math.pow(10, Math.floor(Math.log10(v)));
+        for (const m of [1, 2, 5, 10]) if (m * e >= v * 0.999) return m * e;
+        return 10 * e;
+      }
+      function niceStep(span, n) {
+        const raw = span / n, e = Math.pow(10, Math.floor(Math.log10(raw)));
+        for (const m of [1, 2, 5, 10]) if (m * e >= raw) return m * e;
+        return 10 * e;
       }
 
       const S = {
         intensity: 75,
         lightType: "white", // 'white' | 'mono'
         wl: 550,
+        beamW: 0.5,
         slots: [null, null],
         targetSlot: 0,
         autoAim: true,
         screenAngle: 0,
-        picked: null,
-        out: [],
-        bins: null,
-        maxW: 0,
-        survived: 0,
+        detDist: 50,
+        thrPos: 42,
+        thr: thrOf(42),
+        logScale: false,
+        zoom: 1,
+        zoomC: 0,
+        rays: [],
+        hits: [],
+        fs: 1000,
         describe: "",
+        need: 3,
+        screenDirty: true,
         animTime: 0,
+        bz: 1, bpx: 0, bpy: 0, // bench zoom and pan
       };
 
       function defaultObj(type) {
         const o = { type, angle: 45 };
         if (type === "prism") o.angle = 50;
-        if (type === "grating") {
-          o.lpm = 300;
-          o.angle = 0;
-        }
-        if (type === "filter") {
-          o.color = "Green";
-          o.angle = 0;
-        }
-        if (type === "lens") {
-          o.diverging = false;
-          o.focal = 50;
-          o.angle = 0;
-        }
+        if (type === "grating") { o.lpm = 300; o.angle = 0; }
+        if (type === "filter") { o.color = "Green"; o.angle = 0; }
+        if (type === "lens") { o.diverging = false; o.focal = 50; o.angle = 0; }
         if (type === "blocker" || type === "diffuser") o.angle = 0;
         return o;
       }
 
-      function loadPreset(presetKey) {
-        if (presetKey === "prism") {
-          S.lightType = "white";
-          S.intensity = 80;
-          S.slots[0] = defaultObj("prism");
-          S.slots[1] = null;
-        } else if (presetKey === "laser") {
-          S.lightType = "mono";
-          S.wl = 632;
-          S.intensity = 90;
-          S.slots[0] = defaultObj("prism");
-          S.slots[1] = null;
-        } else if (presetKey === "grating") {
-          S.lightType = "white";
-          S.intensity = 85;
-          S.slots[0] = defaultObj("grating");
-          S.slots[0].lpm = 300;
-          S.slots[1] = null;
-        } else if (presetKey === "mirror") {
-          S.lightType = "white";
-          S.intensity = 80;
-          S.slots[0] = defaultObj("mirror");
-          S.slots[0].angle = 30;
-          S.slots[1] = defaultObj("filter");
-          S.slots[1].color = "Cyan" in FILTER_BANDS ? "Cyan" : "Blue";
-        }
-
-        // Update UI controls
+      function syncSourceUI() {
         $("intensity").value = S.intensity;
         $("intVal").textContent = S.intensity + "%";
-        $("typeSeg").querySelectorAll("button").forEach((btn) => {
-          btn.classList.toggle("on", btn.dataset.type === S.lightType);
-        });
+        $("typeSeg").querySelectorAll("button").forEach((btn) => btn.classList.toggle("on", btn.dataset.type === S.lightType));
         $("wlWrap").style.display = S.lightType === "mono" ? "block" : "none";
         $("wl").value = S.wl;
         $("wlVal").textContent = S.wl + " nm";
+        $("srcNote").innerHTML =
+          S.lightType === "mono"
+            ? "<b>Monochromatic beam:</b> one pure wavelength, like a laser. A prism bends it but cannot split it."
+            : "<b>White light beam:</b> every wavelength from violet to red. Prisms and gratings spread it into a spectrum.";
+      }
 
+      function loadPreset(presetKey) {
+        if (presetKey === "prism") {
+          S.lightType = "white"; S.intensity = 80;
+          S.slots[0] = defaultObj("prism"); S.slots[1] = null;
+        } else if (presetKey === "laser") {
+          S.lightType = "mono"; S.wl = 632; S.intensity = 90;
+          S.slots[0] = defaultObj("prism"); S.slots[1] = null;
+        } else if (presetKey === "grating") {
+          S.lightType = "white"; S.intensity = 85;
+          S.slots[0] = defaultObj("grating"); S.slots[0].lpm = 300; S.slots[1] = null;
+        } else if (presetKey === "mirror") {
+          S.lightType = "white"; S.intensity = 80;
+          S.slots[0] = defaultObj("mirror"); S.slots[0].angle = 30;
+          S.slots[1] = defaultObj("filter"); S.slots[1].color = "Blue";
+        }
+        setAutoAim(true);
+        setZoom(1, 0);
+        syncSourceUI();
         renderSlot(0);
         renderSlot(1);
-        recompute();
+        recompute(3);
       }
 
-      function makeBeam() {
-        const rays = [];
-        const b = S.intensity / 100;
-        if (S.lightType === "mono") {
-          rays.push({ wl: S.wl, ang: 0, br: b, h: 0 });
-        } else {
-          const list = [];
-          for (let wl = 400; wl <= 700; wl += 8) list.push(wl);
-          const per = b / list.length;
-          list.forEach((wl) => rays.push({ wl, ang: 0, br: per, h: 0 }));
+      /* =================================================================
+         RAY TRACE
+         ================================================================= */
+      function refWl() {
+        return S.lightType === "mono" ? S.wl : 550;
+      }
+      // direction (deg) of the beam's central ray after element o, arriving along a
+      function axisOut(o, a) {
+        if (o.type === "mirror") return a + 2 * o.angle;
+        if (o.type === "prism") {
+          const d = prismDev(o.angle, refWl());
+          return d == null ? a : a - d;
         }
-        return rays;
+        return a;
       }
-
-      function applyObject(rays, o) {
-        const out = [];
+      function geometry() {
+        const s0 = { x: D1, y: 0, axis: 0 };
+        const a1 = S.slots[0] ? axisOut(S.slots[0], 0) : 0;
+        const s1 = { x: D1 + D2 * Math.cos(a1 * DEG), y: D2 * Math.sin(a1 * DEG), axis: a1 };
+        s1.big = true;
+        return { slots: [s0, s1], pivot: S.slots[1] ? s1 : s0 };
+      }
+      // the face an element presents to the light: a line through its centre (unit tangent)
+      function faceDir(o, g) {
+        return (o.type === "mirror" ? g.axis + o.angle : g.axis + 90) * DEG;
+      }
+      const wrap180 = (a) => {
+        a = ((a + 180) % 360 + 360) % 360 - 180;
+        return a;
+      };
+      function interact(r, o, g, out) {
+        const ca = Math.cos(r.a * DEG), sa = Math.sin(r.a * DEG);
+        const fa = faceDir(o, g), tx = Math.cos(fa), ty = Math.sin(fa), nx = -ty, ny = tx;
+        const den = ca * nx + sa * ny;
+        if (Math.abs(den) < 1e-6) { out.push(r); return; }
+        const s = ((g.x - r.x) * nx + (g.y - r.y) * ny) / den;
+        if (s <= 1e-6) { out.push(r); return; }
+        const px = r.x + ca * s, py = r.y + sa * s;
+        const h = (px - g.x) * tx + (py - g.y) * ty;
+        const A = halfAp(o, g);
+        // a scattered ray has a wide footprint: only the part that lands on the element is affected
+        const foot = r.spr > 0 ? Math.hypot(r.sig, s * Math.tan(r.spr)) : r.sig;
+        const sg = foot / Math.max(0.05, Math.abs(den));
+        let f;
+        if (r.spr > 0) f = 0.5 * (erf((A - h) / (Math.SQRT2 * sg)) + erf((A + h) / (Math.SQRT2 * sg)));
+        else f = Math.abs(h) <= A ? 1 : 0;
+        if (f <= 1e-4) { out.push(r); return; }
+        if (f < 0.9999) {
+          // the part that misses carries on (drawn only from here, at its own strength)
+          const lp = r.path[r.path.length - 1], mp = r.path.slice(0, -1).concat([[lp[0], lp[1], lp[2], lp[3] * (1 - f)]]);
+          out.push(Object.assign({}, r, { p: r.p * (1 - f), from: r.path.length - 1, path: mp }));
+        }
+        const hr = Object.assign({}, r, { p: r.p * f, x: px, y: py, path: r.path });
+        // finish a ray leaving this element: its new segment starts here with its own spread and brightness
+        const fin = (q, from) => {
+          q.path = r.path.concat([[px, py, q.spr, q.p / q.p0]]);
+          if (from != null) q.from = from;
+          out.push(q);
+        };
+        // light that stops here is still drawn up to this point
+        const stop = () => {
+          S.lost += hr.p;
+          if (r.draw) S.dead.push({ path: r.path.concat([[px, py, 0, 0]]), wl: r.wl, p0: r.p0, mid: r.mid, from: r.from || 0 });
+        };
+        if (r.spr > 0) hr.sig = foot;
+        S.hitTypes.add(o.type);
+        const delta = wrap180(r.a - g.axis);
         switch (o.type) {
-          case "mirror":
-            rays.forEach((r) => out.push({ ...r, ang: r.ang + 2 * o.angle }));
-            break;
+          case "mirror": {
+            // only the silvered front reflects; light reaching the back is stopped
+            let fx = nx, fy = ny;
+            if (fx * Math.cos(g.axis * DEG) + fy * Math.sin(g.axis * DEG) > 0) { fx = -fx; fy = -fy; }
+            if (ca * fx + sa * fy >= 0) return stop();
+            hr.a = 2 * (g.axis + o.angle) - r.a;
+            hr.p *= TRANS.mirror;
+            return fin(hr);
+          }
           case "prism": {
-            const A = PRISM_APEX * DEG, th1 = o.angle * DEG;
-            rays.forEach((r) => {
-              const n = cauchy(r.wl);
-              const s2 = Math.sin(th1) / n;
-              if (Math.abs(s2) > 1) {
-                out.push({ ...r, br: 0 });
-                return;
-              }
-              const th2 = Math.asin(s2);
-              const th3 = A - th2;
-              const s4 = n * Math.sin(th3);
-              if (Math.abs(s4) > 1) {
-                out.push({ ...r, br: 0 });
-                return;
-              }
-              const th4 = Math.asin(s4);
-              const dev = (th1 + th4 - A) / DEG;
-              out.push({ ...r, ang: r.ang - dev });
-            });
-            break;
+            const dv = prismDev(o.angle + delta, r.wl);
+            if (dv == null) return stop();
+            hr.a = r.a - dv;
+            hr.p *= TRANS.prism;
+            return fin(hr);
           }
           case "grating": {
-            const d = 1e6 / o.lpm;
-            rays.forEach((r) => {
-              out.push({ ...r, ang: r.ang + o.angle, br: r.br * 0.5 });
-              [1, -1].forEach((m) => {
-                const s = (m * r.wl) / d;
-                if (Math.abs(s) <= 1) {
-                  const thm = Math.asin(s) / DEG;
-                  out.push({
-                    ...r,
-                    ang: r.ang + o.angle + thm,
-                    br: r.br * 0.25,
-                  });
-                }
-              });
-            });
-            break;
+            const d = 1e6 / o.lpm, al = (delta - o.angle) * DEG;
+            for (let m = -2; m <= 2; m++) {
+              const sm = Math.sin(al) + (m * r.wl) / d;
+              if (Math.abs(sm) > 1) continue;
+              // every order shares the path so far: only the straight-through one redraws it
+              fin(Object.assign({}, hr, {
+                a: g.axis + o.angle + Math.asin(sm) / DEG,
+                p: hr.p * GRATING_EFF[Math.abs(m)],
+                draw: hr.draw && (m === 0 || hr.mid || S.lightType === "mono"),
+                order: m,
+              }), m === 0 ? undefined : r.path.length);
+            }
+            return;
           }
-          case "filter": {
-            const band = FILTER_BANDS[o.color] || [400, 700];
-            rays.forEach((r) => {
-              const pass = r.wl >= band[0] && r.wl <= band[1];
-              out.push({ ...r, br: pass ? r.br : 0 });
-            });
-            break;
-          }
+          case "filter":
+            hr.p *= filterT(o.color, r.wl);
+            return fin(hr);
           case "blocker":
-            rays.forEach((r) => out.push({ ...r, br: 0 }));
-            break;
-          case "diffuser": {
-            const N = 7;
-            rays.forEach((r) => {
-              for (let i = 0; i < N; i++) {
-                const spread = (i / (N - 1) - 0.5) * 50;
-                out.push({ ...r, ang: r.ang + spread, br: (r.br * 0.5) / N });
-              }
-            });
-            break;
-          }
+            S.blocked += hr.p;
+            return stop();
+          case "diffuser":
+            hr.spr = Math.atan(Math.hypot(Math.tan(r.spr), Math.tan(DIFF_SIGMA * DEG)));
+            hr.p *= TRANS.diffuser;
+            return fin(hr);
           case "lens": {
-            const f = o.focal * (o.diverging ? -1 : 1);
-            const N = 9;
-            rays.forEach((r) => {
-              for (let i = 0; i < N; i++) {
-                const h = (i / (N - 1) - 0.5) * 2 * LENS_HMAX;
-                const dAng = -Math.atan(h / f) / DEG;
-                out.push({
-                  ...r,
-                  ang: r.ang + o.angle + dAng,
-                  h: (r.h || 0) + h,
-                  br: r.br / N,
-                });
-              }
-            });
-            break;
+            const fcm = o.focal * (o.diverging ? -1 : 1);
+            hr.a = g.axis + Math.atan(Math.tan(delta * DEG) - h / fcm) / DEG;
+            hr.p *= TRANS.lens;
+            return fin(hr);
           }
           default:
-            rays.forEach((r) => out.push({ ...r }));
+            fin(hr);
         }
-        return out;
+      }
+      function trace() {
+        S.geo = geometry();
+        S.hitTypes = new Set();
+        S.lost = 0;
+        S.blocked = 0;
+        S.dead = [];
+        const rays = [];
+        const sig0 = Math.max(0.03, (S.beamW / NH) * 0.6);
+        const list = S.lightType === "mono" ? [[S.wl, 1]] : WHITE;
+        const mid = NH >> 1;
+        for (const [wl, fr] of list) {
+          const drawWl = S.lightType === "mono" || (wl - WL_MIN) % 20 === 0;
+          for (let k = 0; k < NH; k++) {
+            const h = (k / (NH - 1) - 0.5) * S.beamW, p = (P_MAX * fr) / NH;
+            rays.push({
+              x: 0, y: h, a: 0, wl, p, p0: p, sig: sig0, spr: 0, path: [[0, h, 0, 1]], from: 0,
+              draw: drawWl && (S.lightType === "mono" || k === 0 || k === mid || k === NH - 1),
+              mid: k === mid, order: 0,
+            });
+          }
+        }
+        let cur = rays;
+        for (let si = 0; si < 2; si++) {
+          const o = S.slots[si];
+          if (!o) continue;
+          const next = [];
+          for (const r of cur) interact(r, o, S.geo.slots[si], next);
+          cur = next;
+        }
+        S.rays = cur.filter((r) => r.p > 1e-9);
       }
 
-      function compute() {
-        let rays = makeBeam();
-        S.midRays = null;
-        let exitSlotIndex = -1;
+      // the light on a circle round the last element (at L_REF): sets auto-aim and the graph's full scale
+      function arcRef() {
+        const G = S.geo, R = L_REF, NB = 1440, bw = 360 / NB;
+        const A = new Float64Array(NB);
+        let cx = 0, cy = 0, sw = 0;
+        for (const r of S.rays) {
+          const ca = Math.cos(r.a * DEG), sa = Math.sin(r.a * DEG);
+          const ox = r.x - G.pivot.x, oy = r.y - G.pivot.y;
+          const b = ox * ca + oy * sa, c = ox * ox + oy * oy - R * R, disc = b * b - c;
+          if (disc < 0) continue;
+          const s = -b + Math.sqrt(disc);
+          if (s <= 0) continue;
+          const hx = ox + ca * s, hy = oy + sa * s, den = (ca * hx + sa * hy) / R;
+          if (den < 0.03) continue;
+          const phi = Math.atan2(hy, hx) / DEG;
+          cx += r.p * Math.cos(phi * DEG); cy += r.p * Math.sin(phi * DEG); sw += r.p;
+          const sgCm = Math.max(0.03, (r.spr > 0 ? Math.hypot(r.sig, s * Math.tan(r.spr)) : r.sig) / den);
+          const sgDeg = Math.max(bw * 0.8, sgCm / R / DEG), sgC = sgDeg * DEG * R;
+          const k = (r.p * 1000) / SLIT_H / (sgC * Math.sqrt(2 * Math.PI));
+          const span = Math.ceil((4 * sgDeg) / bw), c0 = Math.round((phi + 180) / bw);
+          const j0 = -Math.min(span, NB / 2), j1 = Math.min(span, NB / 2 - 1), dl = bw / sgDeg, cc = Math.exp(-dl * dl);
+          const u0 = ((c0 + j0) * bw - 180 - phi) / sgDeg;
+          let e = k * Math.exp(-0.5 * u0 * u0), q = Math.exp(-u0 * dl - 0.5 * dl * dl);
+          for (let j = j0; j <= j1; j++) {
+            A[(((c0 + j) % NB) + NB) % NB] += e;
+            e *= q; q *= cc;
+          }
+        }
+        let peak = 0;
+        for (let i = 0; i < NB; i++) if (A[i] > peak) peak = A[i];
+        if (sw <= 1e-9) return { peak, aim: null };
+        // aim at the brightest beam (light can split into separate beams: aiming between them hits nothing),
+        // then centre on that beam: the power-weighted middle of everything within 5 deg of it
+        let best = -1, bi = 0;
+        const W5 = Math.round(1.5 / bw);
+        for (let i = 0; i < NB; i++) {
+          let s = 0;
+          for (let j = -W5; j <= W5; j++) s += A[(i + j + NB) % NB];
+          if (s > best) { best = s; bi = i; }
+        }
+        let mx = 0, my = 0;
+        const W10 = Math.round(5 / bw);
+        for (let j = -W10; j <= W10; j++) {
+          const i = (bi + j + NB) % NB, ph = (i * bw - 180) * DEG;
+          mx += A[i] * Math.cos(ph); my += A[i] * Math.sin(ph);
+        }
+        return { peak, aim: Math.atan2(my, mx) / DEG };
+      }
 
-        if (S.slots[0]) {
-          const out0 = applyObject(rays, S.slots[0]);
-          if (S.slots[0].type === "mirror" || S.slots[0].type === "blocker") {
-            exitSlotIndex = 0;
-            rays = out0;
-          } else {
-            if (S.slots[1]) {
-              S.midRays = out0;
-              const dx = 18;
-              const maxH = S.slots[1].type === "lens" ? LENS_HMAX : 15;
-              const inSlot2 = out0.map((r) => ({
-                ...r,
-                h: clamp((r.h || 0) + dx * Math.tan(r.ang * DEG), -maxH, maxH),
-              }));
-              rays = applyObject(inSlot2, S.slots[1]);
-              exitSlotIndex = 1;
-            } else {
-              exitSlotIndex = 0;
-              rays = out0;
+      function detFrame() {
+        const G = S.geo, a = S.screenAngle * DEG, L = S.detDist;
+        return {
+          cx: G.pivot.x + L * Math.cos(a), cy: G.pivot.y + L * Math.sin(a),
+          nx: Math.cos(a), ny: Math.sin(a), tx: -Math.sin(a), ty: Math.cos(a),
+        };
+      }
+      function screenHits() {
+        const D = detFrame();
+        S.det = D;
+        const hits = [];
+        for (const r of S.rays) {
+          r.end = null;
+          const ca = Math.cos(r.a * DEG), sa = Math.sin(r.a * DEG), den = ca * D.nx + sa * D.ny;
+          if (den <= 0.02) continue; // travelling away from, or skimming along, the screen
+          const s = ((D.cx - r.x) * D.nx + (D.cy - r.y) * D.ny) / den;
+          if (s <= 0) continue;
+          const hx = r.x + ca * s, hy = r.y + sa * s, x = (hx - D.cx) * D.tx + (hy - D.cy) * D.ty;
+          if (Math.abs(x) <= SW) r.end = [hx, hy];
+          // footprint on the screen: wider when the light arrives at a slant (it spreads and dims)
+          const sg = Math.max(0.025, (r.spr > 0 ? Math.hypot(r.sig, s * Math.tan(r.spr)) : r.sig) / den);
+          if (Math.abs(x) - 4 * sg > SW) continue;
+          hits.push({ x, sg, p: r.p, wl: r.wl, col: colLin(r.wl) });
+        }
+        S.hits = hits;
+      }
+      // irradiance across part of the screen (uW/cm2), with its colour and mean wavelength
+      function profile(x0, x1, N, bright) {
+        const E = new Float64Array(N), R = new Float64Array(N), Gc = new Float64Array(N), B = new Float64Array(N);
+        const LW = new Float64Array(N), LW2 = new Float64Array(N);
+        const dx = (x1 - x0) / (N - 1);
+        if (bright > 0)
+          for (const h of S.hits) {
+            const sg = Math.max(h.sg, dx * 0.75);
+            const lo = Math.max(0, Math.ceil((Math.max(h.x - 4 * sg, -SW) - x0) / dx));
+            const hi = Math.min(N - 1, Math.floor((Math.min(h.x + 4 * sg, SW) - x0) / dx));
+            if (hi < lo) continue;
+            const k = (bright * h.p * 1000) / SLIT_H / (sg * Math.sqrt(2 * Math.PI)), c = h.col;
+            // the Gaussian by recurrence (no exp() per sample): e(i+1) = e(i) * q, q(i+1) = q(i) * cc
+            const u0 = (x0 + lo * dx - h.x) / sg, dl = dx / sg, cc = Math.exp(-dl * dl);
+            let e = k * Math.exp(-0.5 * u0 * u0), q = Math.exp(-u0 * dl - 0.5 * dl * dl);
+            const c0 = c[0], c1 = c[1], c2 = c[2], wl = h.wl, wl2 = wl * wl;
+            for (let i = lo; i <= hi; i++) {
+              E[i] += e; R[i] += e * c0; Gc[i] += e * c1; B[i] += e * c2;
+              LW[i] += e * wl; LW2[i] += e * wl2;
+              e *= q; q *= cc;
             }
           }
-        } else if (S.slots[1]) {
-          rays = applyObject(rays, S.slots[1]);
-          exitSlotIndex = 1;
-        } else {
-          exitSlotIndex = -1;
+        return { E, R, G: Gc, B, LW, LW2, x0, x1, N, dx };
+      }
+      function viewWindow() {
+        const Z = SW / S.zoom;
+        S.zoomC = clamp(S.zoomC, -SW + Z, SW - Z);
+        return [S.zoomC - Z, S.zoomC + Z];
+      }
+      function stats() {
+        const F = S.full;
+        let peak = 0, px = 0, tot = 0, on = false;
+        for (let i = 0; i < F.N; i++) {
+          if (F.E[i] > peak) { peak = F.E[i]; px = F.x0 + i * F.dx; }
+          tot += F.E[i];
+          if (F.E[i] >= S.thr) on = true;
         }
-
-        S.exitSlotIndex = exitSlotIndex;
-        S.out = rays;
-
-        if (S.autoAim) {
-          let sa = 0, sw = 0;
-          rays.forEach((r) => {
-            sa += r.ang * r.br;
-            sw += r.br;
+        tot = (tot * F.dx * SLIT_H) / 1000; // mW
+        // what sits at the centre of the screen
+        const i0 = Math.round((0 - F.x0) / F.dx), e0 = F.E[i0];
+        let centre = null;
+        if (e0 > 1e-9) {
+          const m = F.LW[i0] / e0, sd = Math.sqrt(Math.max(0, F.LW2[i0] / e0 - m * m));
+          centre = { e: e0, wl: m, sd };
+        }
+        let vpeak = 0;
+        for (let i = 0; i < S.view.N; i++) vpeak = Math.max(vpeak, S.view.E[i]);
+        S.stats = { peak, peakX: px, total: tot, detected: on, centre, vpeak };
+      }
+      function setAimUI() {
+        $("scAngle").value = S.screenAngle.toFixed(1);
+        $("scVal").textContent = S.screenAngle.toFixed(1) + "°";
+      }
+      // level 3: optics changed; 2: the screen moved; 1: brightness, threshold or zoom only
+      function compute(level) {
+        if (level >= 3) {
+          trace();
+          const ref = arcRef();
+          S.fs = niceUp(Math.max(ref.peak * 1.12, 1));
+          if (S.autoAim && ref.aim != null) {
+            S.screenAngle = Math.round(ref.aim * 10) / 10;
+            setAimUI();
+          }
+        }
+        if (level >= 3) {
+          // the colour of scattered white light along each stretch of the path (before and after a filter differ)
+          const M = [];
+          for (const r of S.rays) {
+            if (!r.mid) continue;
+            const c = colLin(r.wl);
+            r.path.forEach((pt, i) => {
+              if (!(pt[2] > 0)) return;
+              const m = M[i] || (M[i] = [0, 0, 0]), w = r.p0 * pt[3];
+              m[0] += c[0] * w; m[1] += c[1] * w; m[2] += c[2] * w;
+              m.q = (m.q || 0) + w;
+            });
+          }
+          let p0 = 0;
+          for (const r of S.rays) if (r.mid) p0 += r.p0;
+          S.coneQ = M.map((m) => (m && p0 > 0 ? m.q / p0 : 0));
+          S.coneCss = M.map((m) => {
+            if (!m) return "255,255,255";
+            const mx = Math.max(m[0], m[1], m[2], 1e-12);
+            return `${enc(m[0] / mx)},${enc(m[1] / mx)},${enc(m[2] / mx)}`;
           });
-          S.screenAngle = sw > 1e-6 ? clamp(sa / sw, -170, 170) : 0;
-          $("scAngle").value = Math.round(S.screenAngle);
-          $("scVal").textContent = Math.round(S.screenAngle) + "°";
         }
-
-        const NB = 240;
-        const bins = new Array(NB);
-        for (let i = 0; i < NB; i++) bins[i] = { r: 0, g: 0, b: 0, w: 0 };
-        let survived = 0, maxW = 0;
-        rays.forEach((rr) => {
-          if (rr.br <= 1e-5) return;
-          let dev = rr.ang - S.screenAngle;
-          while (dev > 180) dev -= 360;
-          while (dev < -180) dev += 360;
-          // Ray must be pointing towards the front of detector (cos(dev) > 0).
-          // Diametrically opposite rays (|dev| >= 90 deg) cannot hit the screen.
-          if (Math.cos(dev * DEG) <= 0) return;
-
-          const x = (rr.h || 0) + L * Math.tan(dev * DEG);
-          if (Math.abs(x) > SW) return;
-          const idx = clamp(Math.floor(((x + SW) / (2 * SW)) * NB), 0, NB - 1);
-          const c = wlRGB(rr.wl);
-          bins[idx].r += c[0] * rr.br;
-          bins[idx].g += c[1] * rr.br;
-          bins[idx].b += c[2] * rr.br;
-          bins[idx].w += rr.br;
-          survived += rr.br;
-          if (bins[idx].w > maxW) maxW = bins[idx].w;
-        });
-        S.bins = bins;
-        S.maxW = maxW;
-        S.survived = survived;
+        if (level >= 2) screenHits();
+        const b = S.intensity / 100;
+        S.full = profile(-SW, SW, NP, b);
+        const [v0, v1] = viewWindow();
+        S.view = S.zoom <= 1.0001 ? S.full : profile(v0, v1, NP, b);
+        stats();
         S.describe = describe();
+      }
+      function recompute(level) {
+        S.need = Math.max(S.need, level == null ? 3 : level);
       }
 
       function describe() {
-        if (S.survived < 0.01) {
-          const hasBlock = S.slots.some((o) => o && o.type === "blocker");
-          if (hasBlock)
-            return "Detector state: <b>Dark</b> — light beam completely obstructed by blocker.";
-          return "Detector state: <b>Dark</b> — beam missing detector array. Drag screen or turn auto-aim on.";
+        const st = S.stats;
+        if (S.intensity === 0) return "Detector: <b>Dark</b> — the source is switched off (brightness 0 %).";
+        if (!S.rays.length) {
+          if (S.blocked > 0) return "Detector: <b>Dark</b> — the blocker stops the whole beam.";
+          return "Detector: <b>Dark</b> — no light gets through the elements.";
         }
-
-        const types = S.slots.filter(Boolean).map((o) => o.type);
+        if (!st.detected) {
+          if (st.peak > 1e-4)
+            return `Detector: <b>Below threshold</b> — some light reaches the screen (peak ${fmtE(st.peak)}) but it is weaker than the detection threshold (${fmtE(S.thr)}).`;
+          return "Detector: <b>Dark</b> — the light misses the screen. Turn on auto-aim or move the screen onto the beam.";
+        }
+        const types = [...S.hitTypes];
         const single = S.lightType === "mono";
-
-        const hasGrating = types.includes("grating");
-        const hasPrism = types.includes("prism");
-        const hasFilter = types.includes("filter");
-        const hasDiffuser = types.includes("diffuser");
-        const hasLens = types.includes("lens");
+        const has = (t) => types.includes(t);
         const filterObj = S.slots.find((o) => o && o.type === "filter");
         const lensObj = S.slots.find((o) => o && o.type === "lens");
-
-        // 1. Diffuser combinations (Diffuser overrides focus into scattered field)
-        if (hasDiffuser) {
-          if (hasFilter && filterObj) {
-            return `Pattern: <b>Scattered ${filterObj.color} Diffuse Field</b> — filtered light randomized by frosted glass.`;
-          }
-          if (single) {
-            return `Pattern: <b>Scattered ${colorName(S.wl)} Diffuse Field</b> — laser beam randomized by frosted glass.`;
-          }
-          return "Pattern: <b>Scattered White Diffuse Field</b> — multi-wavelength light randomized by frosted glass.";
+        const fName = filterObj ? filterObj.color : "";
+        if (has("diffuser")) {
+          if (has("filter")) return `Pattern: <b>Scattered ${fName} Diffuse Field</b> — filtered light spread out by frosted glass.`;
+          if (single) return `Pattern: <b>Scattered ${colorName(S.wl)} Diffuse Field</b> — laser light spread out by frosted glass.`;
+          return "Pattern: <b>Scattered White Diffuse Field</b> — every colour spread out by frosted glass.";
         }
-
-        // 2. Lens + Grating combination
-        if (hasLens && hasGrating) {
-          if (hasFilter && filterObj) {
-            return `Pattern: <b>Focused Filtered ${filterObj.color} Orders</b> — converged diffracted harmonics in ${filterObj.color} passband.`;
-          }
-          if (single) {
-            return `Pattern: <b>Focused ${colorName(S.wl)} Order Harmonics</b> — converged discrete diffraction spots.`;
-          }
-          return "Pattern: <b>Focused Spectral Order Harmonics</b> — converging diffraction orders with sharp focal spots.";
+        if (has("lens") && has("grating")) {
+          if (has("filter")) return `Pattern: <b>Focused ${fName} Orders</b> — diffraction orders in the ${fName} band, brought to a focus.`;
+          if (single) return `Pattern: <b>Focused ${colorName(S.wl)} Orders</b> — sharp, separate diffraction spots.`;
+          return "Pattern: <b>Focused Spectral Orders</b> — a white centre with focused spectra on each side.";
         }
-
-        // 3. Lens + Prism combination
-        if (hasLens && hasPrism) {
-          if (hasFilter && filterObj) {
-            return `Pattern: <b>Focused Filtered ${filterObj.color} Spot</b> — converged refracted ${filterObj.color} beam.`;
-          }
-          if (single) {
-            return `Pattern: <b>Focused Refracted Spot (${colorName(S.wl)})</b> — converged beam bent by glass prism.`;
-          }
-          return "Pattern: <b>Focused Continuous Rainbow</b> — converging refractive rainbow spectrum.";
+        if (has("lens") && has("prism")) {
+          if (has("filter")) return `Pattern: <b>Focused ${fName} Spot</b> — the ${fName} part of the refracted beam, focused.`;
+          if (single) return `Pattern: <b>Focused Refracted Spot (${colorName(S.wl)})</b> — beam bent by the prism, then focused.`;
+          return "Pattern: <b>Focused Rainbow</b> — the prism's spectrum, sharpened by the lens.";
         }
-
-        // 4. Standalone Grating combinations
-        if (hasGrating) {
-          if (hasFilter && filterObj) {
-            return `Pattern: <b>Filtered ${filterObj.color} Diffraction Orders</b> — ${filterObj.color} passband transmitted through diffraction orders.`;
-          }
-          if (single) {
-            return `Pattern: <b>Monochromatic ${colorName(S.wl)} Diffraction Orders</b> — discrete harmonic order spots.`;
-          }
-          return "Pattern: <b>Dispersed Diffraction Spectrum</b> — central white spot with symmetric spectral orders.";
+        if (has("grating")) {
+          if (has("filter")) return `Pattern: <b>${fName} Diffraction Orders</b> — only the ${fName} band survives in each order.`;
+          if (single) return `Pattern: <b>${colorName(S.wl)} Diffraction Orders</b> — separate spots, one per order.`;
+          return "Pattern: <b>Diffraction Spectrum</b> — a white centre spot with a rainbow on each side (red furthest out).";
         }
-
-        // 5. Standalone Prism combinations
-        if (hasPrism) {
-          if (hasFilter && filterObj) {
-            return `Pattern: <b>Filtered ${filterObj.color} Refracted Spot</b> — ${filterObj.color} band isolated after Cauchy dispersion.`;
-          }
-          if (single) {
-            return `Pattern: <b>Refracted Spot (${colorName(S.wl)})</b> — single beam bent by glass prism.`;
-          }
-          return "Pattern: <b>Continuous Refractive Rainbow</b> — visible light split by Cauchy dispersion.";
+        if (has("prism")) {
+          if (has("filter")) return `Pattern: <b>${fName} Refracted Band</b> — the ${fName} part of the prism's spectrum.`;
+          if (single) return `Pattern: <b>Refracted Spot (${colorName(S.wl)})</b> — one colour is bent but cannot split.`;
+          return "Pattern: <b>Continuous Rainbow</b> — glass bends violet more than red, spreading white light out.";
         }
-
-        // 6. Lens combinations (Standalone Lens or Lens + Mirror / Lens + Filter)
-        if (hasLens && lensObj) {
+        if (has("lens") && lensObj) {
           const div = lensObj.diverging;
-          if (hasFilter && filterObj) {
-            return div
-              ? `Pattern: <b>Divergent ${filterObj.color} Field</b> — expanded filtered footprint.`
-              : `Pattern: <b>Focused ${filterObj.color} Spot</b> — converged filtered footprint.`;
-          }
-          return div
-            ? "Pattern: <b>Divergent Field</b> — expanded beam footprint."
-            : "Pattern: <b>Focused Focal Spot</b> — converged beam footprint.";
+          if (has("filter")) return div ? `Pattern: <b>Spread ${fName} Patch</b> — the filtered beam spread out.` : `Pattern: <b>Focused ${fName} Spot</b> — the filtered beam brought together.`;
+          return div ? "Pattern: <b>Spread Beam</b> — a diverging lens widens the beam." : "Pattern: <b>Focused Spot</b> — a converging lens brings the beam together.";
         }
-
-        // 7. Standalone Filter
-        if (hasFilter && filterObj) {
-          return `Pattern: <b>Filtered ${filterObj.color} Beam</b> — transmitted through ${filterObj.color} passband window.`;
-        }
-
-        return "Pattern: <b>Illuminated Beam Field</b> on detector screen.";
+        if (has("filter")) return `Pattern: <b>${fName} Beam</b> — only the ${fName} band passes the filter.`;
+        if (has("mirror")) return "Pattern: <b>Reflected Beam Spot</b> — the mirror turns the beam without changing its colours.";
+        return "Pattern: <b>Direct Beam Spot</b> on the detector screen.";
       }
 
+      /* =================================================================
+         DRAWING: THE BENCH
+         ================================================================= */
       const benchC = $("bench"), bx = benchC.getContext("2d");
       const screenC = $("screen"), sx = screenC.getContext("2d");
       let DPR = Math.max(1, window.devicePixelRatio || 1);
 
       function fit() {
         DPR = Math.max(1, window.devicePixelRatio || 1);
-        [
-          [benchC, bx],
-          [screenC, sx],
-        ].forEach(([c, ctx]) => {
+        [[benchC, bx], [screenC, sx]].forEach(([c, ctx]) => {
           const r = c.parentElement.getBoundingClientRect();
-          c.width = Math.max(1, r.width * DPR);
-          c.height = Math.max(1, r.height * DPR);
+          c.width = Math.max(1, Math.round(r.width * DPR));
+          c.height = Math.max(1, Math.round(r.height * DPR));
           ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
         });
-        draw();
+        S.bv = null;
+        S.screenDirty = true;
+      }
+
+      function benchTarget(W, H) {
+        const G = S.geo;
+        let x0 = -9, x1 = 4, y0 = -6, y1 = 6;
+        const inc = (x, y, m) => {
+          x0 = Math.min(x0, x - m); x1 = Math.max(x1, x + m);
+          y0 = Math.min(y0, y - m); y1 = Math.max(y1, y + m);
+        };
+        G.slots.forEach((s) => inc(s.x, s.y, 6));
+        inc(G.pivot.x, G.pivot.y, S.detDist + 3);
+        const s = Math.min((W - 40) / (x1 - x0), (H - 40) / (y1 - y0)) * S.bz;
+        return { cx: (x0 + x1) / 2 + S.bpx, cy: (y0 + y1) / 2 + S.bpy, s };
       }
 
       function drawBench() {
         const W = benchC.width / DPR, H = benchC.height / DPR;
+        if (!S.geo) return;
+        const T = benchTarget(W, H);
+        if (!S.bv) S.bv = { ...T };
+        const V = S.bv;
+        const k = 0.2;
+        V.cx += (T.cx - V.cx) * k; V.cy += (T.cy - V.cy) * k; V.s += (T.s - V.s) * k;
+        const X = (x) => W / 2 + (x - V.cx) * V.s, Y = (y) => H / 2 - (y - V.cy) * V.s;
+        S.toWorld = (px, py) => [(px - W / 2) / V.s + V.cx, -(py - H / 2) / V.s + V.cy];
+        S.toPx = (x, y) => [X(x), Y(y)];
         bx.clearRect(0, 0, W, H);
-        const cy = H / 2;
-        const srcX = W * 0.1;
-        const slotX = [W * 0.35, W * 0.53];
+        const G = S.geo, bright = S.intensity / 100;
 
-        let exitX = srcX;
-        if (S.exitSlotIndex === 0) exitX = slotX[0];
-        else if (S.exitSlotIndex === 1) exitX = slotX[1];
-
-        const exit = { x: exitX, y: cy };
-        S.exit = exit;
-        const R = Math.min(W - exitX - 70, H * 0.44);
-        S.benchR = R;
-
-        // Draw Optical Bench Grid Markers
-        bx.strokeStyle = "rgba(255, 255, 255, 0.04)";
-        bx.lineWidth = 1;
-        for (let x = 0; x < W; x += 40) {
+        // a faint 10 cm grid
+        const step = 10 * V.s;
+        if (step > 12) {
+          bx.strokeStyle = "rgba(255,255,255,0.035)";
+          bx.lineWidth = 1;
           bx.beginPath();
-          bx.moveTo(x, 0);
-          bx.lineTo(x, H);
+          for (let gx = X(Math.floor((V.cx - W / 2 / V.s) / 10) * 10); gx < W; gx += step) { bx.moveTo(gx, 0); bx.lineTo(gx, H); }
+          for (let gy = Y(Math.ceil((V.cy + H / 2 / V.s) / 10) * 10); gy < H; gy += step) { bx.moveTo(0, gy); bx.lineTo(W, gy); }
           bx.stroke();
         }
 
-        // Draw Light Emitter Housing
+        // the screen's track
+        bx.strokeStyle = "rgba(0, 242, 254, 0.22)";
+        bx.setLineDash([4, 6]);
+        bx.lineWidth = 1.2;
+        bx.beginPath();
+        bx.arc(X(G.pivot.x), Y(G.pivot.y), S.detDist * V.s, 0, Math.PI * 2);
+        bx.stroke();
+        bx.setLineDash([]);
+
+        // light
+        const far = (S.detDist + 160);
+        bx.globalCompositeOperation = "lighter";
+        bx.lineCap = "round";
+        const mono = S.lightType === "mono";
+        const base = mono ? 0.42 : 0.2;
+        const segEnd = (r) => (r.end ? r.end : [r.x + Math.cos(r.a * DEG) * far, r.y + Math.sin(r.a * DEG) * far]);
+        const drawRay = (r, pts) => {
+          let css = mono ? (() => { const c = wlRGB(r.wl); return `${c[0]},${c[1]},${c[2]}`; })() : beamCss(r.wl);
+          const vw = mono ? 1 : VW.get(r.wl) || 0;
+          for (let i = Math.max(0, r.from || 0); i + 1 < pts.length; i++) {
+            const a = pts[i], b = pts[i + 1], spr = a[2];
+            let q = a[3] * bright * vw;
+            if (spr > 0) {
+              if (!r.mid) continue;
+              // white scattered light: one cone in the mixed colour of everything scattered along this stretch
+              if (!mono) {
+                if (r.wl !== 560 || r.from) continue;
+                css = S.coneCss[i] || "255,255,255";
+                q = (S.coneQ[i] || 0) * bright * 3;
+              }
+              if (q < 0.004) continue;
+              // scattered light: a soft cone
+              const ang = Math.atan2(b[1] - a[1], b[0] - a[0]), len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+              const w = Math.tan(Math.min(1.2, 2 * spr)) * len;
+              const gr = bx.createLinearGradient(X(a[0]), Y(a[1]), X(b[0]), Y(b[1]));
+              gr.addColorStop(0, `rgba(${css},${clamp(q * base * 1.6, 0, 0.5)})`);
+              gr.addColorStop(1, `rgba(${css},0)`);
+              bx.fillStyle = gr;
+              bx.beginPath();
+              bx.moveTo(X(a[0]), Y(a[1]));
+              bx.lineTo(X(b[0] - Math.sin(ang) * w), Y(b[1] + Math.cos(ang) * w));
+              bx.lineTo(X(b[0] + Math.sin(ang) * w), Y(b[1] - Math.cos(ang) * w));
+              bx.closePath();
+              bx.fill();
+              continue;
+            }
+            if (q < 0.004) continue;
+            bx.strokeStyle = `rgba(${css},${clamp(q * base * 0.35, 0, 0.5)})`;
+            bx.lineWidth = 5;
+            bx.beginPath(); bx.moveTo(X(a[0]), Y(a[1])); bx.lineTo(X(b[0]), Y(b[1])); bx.stroke();
+            bx.strokeStyle = `rgba(${css},${clamp(q * base, 0, 1)})`;
+            bx.lineWidth = 1.4;
+            bx.beginPath(); bx.moveTo(X(a[0]), Y(a[1])); bx.lineTo(X(b[0]), Y(b[1])); bx.stroke();
+          }
+        };
+        for (const r of S.rays) {
+          if (!r.draw) continue;
+          const last = r.path[r.path.length - 1];
+          drawRay(r, r.path.concat([[...segEnd(r), last[2], last[3]]]));
+        }
+        for (const r of S.dead) drawRay(r, r.path);
+        // travelling sparks on the main rays
+        S.animTime += 1 / 60;
+        bx.fillStyle = "rgba(255,255,255,0.85)";
+        S.rays.forEach((r, idx) => {
+          if (!r.draw || !r.mid || idx % 4 || r.from) return;
+          if ((r.p / r.p0) * bright < 0.05) return;
+          const pts = r.path.concat([[...segEnd(r), r.spr, 0]]);
+          let tot = 0;
+          const ls = [];
+          for (let i = 0; i + 1 < pts.length; i++) { const l = Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]); ls.push(l); tot += l; }
+          let d = (S.animTime * 30 + idx * 1.7) % Math.min(tot, D1 + D2 + S.detDist + 10);
+          for (let i = 0; i < ls.length; i++) {
+            if (d <= ls[i]) {
+              const f = d / ls[i], px = pts[i][0] + (pts[i + 1][0] - pts[i][0]) * f, py = pts[i][1] + (pts[i + 1][1] - pts[i][1]) * f;
+              bx.beginPath(); bx.arc(X(px), Y(py), 1.4, 0, Math.PI * 2); bx.fill();
+              break;
+            }
+            d -= ls[i];
+          }
+        });
+        bx.globalCompositeOperation = "source-over";
+
+        // source
+        const srcCol = mono ? wlRGB(S.wl) : [255, 255, 255];
         bx.fillStyle = "#1e293b";
         bx.strokeStyle = "#00f2fe";
         bx.lineWidth = 2;
         bx.beginPath();
-        bx.roundRect(srcX - 35, cy - 20, 35, 40, 6);
-        bx.fill();
-        bx.stroke();
+        bx.roundRect(X(-9), Y(2.6), 9 * V.s, 5.2 * V.s, 5);
+        bx.fill(); bx.stroke();
+        bx.fillStyle = `rgba(${srcCol[0]},${srcCol[1]},${srcCol[2]},${0.25 + 0.75 * bright})`;
+        bx.fillRect(X(-0.6), Y(Math.max(S.beamW / 2, 0.3)), Math.max(3, 0.6 * V.s), Math.max(2, Math.max(S.beamW, 0.6) * V.s));
+        label(X(-4.5), Y(-2.6) + 14, mono ? `${S.wl} nm` : "WHITE");
 
-        // Emitter Aperture Glow
-        const srcCol = S.lightType === "mono" ? wlRGB(S.wl) : [255, 255, 255];
-        bx.fillStyle = `rgb(${srcCol[0]}, ${srcCol[1]}, ${srcCol[2]})`;
-        bx.beginPath();
-        bx.arc(srcX - 4, cy, 6, 0, Math.PI * 2);
-        bx.fill();
-
-        // 1) Incoming Beam Segment: Source -> Slot 1 (or Slot 2 Target)
-        const firstTargetX = S.slots[0] ? slotX[0] : exitX;
-        bx.shadowColor = `rgba(${srcCol[0]}, ${srcCol[1]}, ${srcCol[2]}, 0.8)`;
-        bx.shadowBlur = 12;
-        bx.strokeStyle = `rgba(${srcCol[0]}, ${srcCol[1]}, ${srcCol[2]}, 0.95)`;
-        bx.lineWidth = 2;
-        [-4, -2, 0, 2, 4].forEach((hVal) => {
-          const yPos = cy - hVal * 3.5;
-          bx.beginPath();
-          bx.moveTo(srcX, yPos);
-          bx.lineTo(firstTargetX, yPos);
-          bx.stroke();
-        });
-        bx.shadowBlur = 0;
-
-        // 2) Intermediate Beam Segment: Slot 1 -> Slot 2 (ONLY if Slot 0 passes light through)
-        if (S.slots[0] && S.slots[0].type !== "mirror" && S.slots[0].type !== "blocker" && S.slots[1]) {
-          bx.globalCompositeOperation = "screen";
-          const dx = slotX[1] - slotX[0];
-
-          if (S.slots[0].type === "diffuser") {
-            let sumR = 0, sumG = 0, sumB = 0, totalW = 0;
-            if (S.midRays) {
-              S.midRays.forEach((r) => {
-                if (r.br > 1e-4) {
-                  const c = wlRGB(r.wl);
-                  sumR += c[0] * r.br;
-                  sumG += c[1] * r.br;
-                  sumB += c[2] * r.br;
-                  totalW += r.br;
-                }
-              });
-            }
-            const avgR = totalW > 1e-6 ? Math.round(sumR / totalW) : srcCol[0];
-            const avgG = totalW > 1e-6 ? Math.round(sumG / totalW) : srcCol[1];
-            const avgB = totalW > 1e-6 ? Math.round(sumB / totalW) : srcCol[2];
-
-            const diffCone = bx.createLinearGradient(slotX[0], 0, slotX[1], 0);
-            diffCone.addColorStop(0, `rgba(${avgR}, ${avgG}, ${avgB}, 0.5)`);
-            diffCone.addColorStop(0.5, `rgba(${avgR}, ${avgG}, ${avgB}, 0.3)`);
-            diffCone.addColorStop(1, `rgba(${avgR}, ${avgG}, ${avgB}, 0.12)`);
-            bx.fillStyle = diffCone;
-            bx.beginPath();
-            bx.moveTo(slotX[0], cy - 14);
-            bx.lineTo(slotX[1], cy - 50);
-            bx.lineTo(slotX[1], cy + 50);
-            bx.lineTo(slotX[0], cy + 14);
-            bx.closePath();
-            bx.fill();
-          }
-
-          if (S.midRays && S.midRays.length > 0) {
-            S.midRays.forEach((r) => {
-              if (r.br <= 1e-4) return;
-              const a = r.ang * DEG;
-              const startY = cy - (r.h ? r.h * 3.5 : 0);
-              const targetY = startY - dx * Math.tan(a);
-              const c = wlRGB(r.wl);
-              bx.shadowColor = `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
-              bx.shadowBlur = 10;
-              bx.strokeStyle = `rgba(${c[0]}, ${c[1]}, ${c[2]}, ${clamp(r.br * 7.0, 0.35, 0.95)})`;
-              bx.lineWidth = S.slots[0].type === "diffuser" ? 2.5 : 2;
-              bx.beginPath();
-              bx.moveTo(slotX[0], startY);
-              bx.lineTo(slotX[1], clamp(targetY, cy - 90, cy + 90));
-              bx.stroke();
-            });
-          }
-          bx.globalCompositeOperation = "source-over";
-          bx.shadowBlur = 0;
-        }
-
-        // Exit Fan of Dispersed / Refracted Rays
-        bx.globalCompositeOperation = "screen";
-        const exitSlotObj = S.exitSlotIndex >= 0 ? S.slots[S.exitSlotIndex] : null;
-        if (exitSlotObj && exitSlotObj.type === "diffuser") {
-          let sumR = 0, sumG = 0, sumB = 0, totalW = 0;
-          S.out.forEach((r) => {
-            if (r.br > 1e-4) {
-              const c = wlRGB(r.wl);
-              sumR += c[0] * r.br;
-              sumG += c[1] * r.br;
-              sumB += c[2] * r.br;
-              totalW += r.br;
-            }
-          });
-          const avgR = totalW > 1e-6 ? Math.round(sumR / totalW) : srcCol[0];
-          const avgG = totalW > 1e-6 ? Math.round(sumG / totalW) : srcCol[1];
-          const avgB = totalW > 1e-6 ? Math.round(sumB / totalW) : srcCol[2];
-
-          const exitCone = bx.createLinearGradient(exit.x, 0, exit.x + R, 0);
-          exitCone.addColorStop(0, `rgba(${avgR}, ${avgG}, ${avgB}, 0.5)`);
-          exitCone.addColorStop(0.5, `rgba(${avgR}, ${avgG}, ${avgB}, 0.3)`);
-          exitCone.addColorStop(1, `rgba(${avgR}, ${avgG}, ${avgB}, 0.08)`);
-          bx.fillStyle = exitCone;
-          bx.beginPath();
-          bx.moveTo(exit.x, cy - 14);
-          bx.lineTo(exit.x + R, cy - R * Math.tan(25 * DEG));
-          bx.lineTo(exit.x + R, cy + R * Math.tan(25 * DEG));
-          bx.lineTo(exit.x, cy + 14);
-          bx.closePath();
-          bx.fill();
-        }
-
-        S.out.forEach((r) => {
-          if (r.br <= 1e-4) return;
-          const a = r.ang * DEG;
-          const startY = exit.y - (r.h ? r.h * 3.5 : 0);
-          const ex = exit.x + Math.cos(a) * R, ey = startY - Math.sin(a) * R;
-          const c = wlRGB(r.wl);
-          
-          bx.shadowColor = `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
-          bx.shadowBlur = 10;
-          bx.strokeStyle = `rgba(${c[0]}, ${c[1]}, ${c[2]}, ${clamp(r.br * 7.0, 0.35, 0.95)})`;
-          bx.lineWidth = exitSlotObj && exitSlotObj.type === "diffuser" ? 2.5 : 2;
-          bx.beginPath();
-          bx.moveTo(exit.x, startY);
-          bx.lineTo(ex, ey);
-          bx.stroke();
-        });
-        bx.globalCompositeOperation = "source-over";
-        bx.shadowBlur = 0;
-
-        // Animated Energy Beam Particles
-        S.animTime += 0.03;
-        const particleOffset = (S.animTime * 60) % R;
-        bx.fillStyle = "#ffffff";
-        S.out.forEach((r, idx) => {
-          if (r.br <= 0.05 || idx % 2 !== 0) return;
-          const a = r.ang * DEG;
-          const startY = exit.y - (r.h ? r.h * 3.5 : 0);
-          const px = exit.x + Math.cos(a) * particleOffset;
-          const py = startY - Math.sin(a) * particleOffset;
-          bx.beginPath();
-          bx.arc(px, py, 1.5, 0, Math.PI * 2);
-          bx.fill();
-        });
-
-        // Detector Orbital Arc Track
-        bx.strokeStyle = "rgba(0, 242, 254, 0.25)";
-        bx.setLineDash([4, 6]);
-        bx.lineWidth = 1.5;
-        bx.beginPath();
-        bx.arc(exit.x, exit.y, R, -170 * DEG, 170 * DEG);
-        bx.stroke();
-        bx.setLineDash([]);
-
-        // Detector Sensor Bar
-        const sa = S.screenAngle * DEG;
-        const scx = exit.x + Math.cos(sa) * R, scy = exit.y - Math.sin(sa) * R;
-        S.screenPx = { x: scx, y: scy };
-        const perp = sa + Math.PI / 2, half = 28;
-
-        bx.strokeStyle = "#00f2fe";
-        bx.lineWidth = 6;
-        bx.lineCap = "round";
-        bx.shadowColor = "#00f2fe";
-        bx.shadowBlur = 12;
-        bx.beginPath();
-        bx.moveTo(scx + Math.cos(perp) * half, scy - Math.sin(perp) * half);
-        bx.lineTo(scx - Math.cos(perp) * half, scy + Math.sin(perp) * half);
-        bx.stroke();
-        bx.shadowBlur = 0;
-
-        // Screen Target Pivot Marker
-        bx.fillStyle = "#ff6b35";
-        bx.beginPath();
-        bx.arc(scx, scy, 5, 0, Math.PI * 2);
-        bx.fill();
-
-        // Source & Slots
-        drawNode(srcX, cy, "⚡", S.lightType === "mono" ? `${S.wl}nm` : "White", "#00f2fe");
-        slotX.forEach((sxp, i) => {
+        // elements
+        G.slots.forEach((g, i) => {
           const o = S.slots[i];
-          if (o)
-            drawNode(sxp, cy, TRAY[o.type].ic, TRAY[o.type].name, "#00f2fe", true, o);
-          else drawGhost(sxp, cy, "Slot " + (i + 1));
+          if (o) drawElement(o, g, X, Y, V.s);
+          else {
+            const u = Math.max(14, (g.big ? APER2 : APER) * V.s);
+            bx.strokeStyle = "rgba(148,163,184,0.4)";
+            bx.setLineDash([4, 4]);
+            bx.lineWidth = 1.2;
+            bx.strokeRect(X(g.x) - u, Y(g.y) - u, 2 * u, 2 * u);
+            bx.setLineDash([]);
+          }
+          const u = Math.max(16, (o ? halfAp(o, g) : g.big ? APER2 : APER) * V.s);
+          // slot 1 is labelled below its element, slot 2 above, so the two never collide
+          label(X(g.x), Y(g.y) + (i ? -(u + 11) : u + 13), `SLOT ${i + 1}${o ? " · " + TRAY[o.type].name.toUpperCase() : ""}`, i === S.targetSlot ? "#00f2fe" : "#94a3b8");
         });
-      }
 
-      function drawNode(x, y, ic, label, col, box, obj) {
-        if (box) {
-          bx.fillStyle = "#1a2334";
+        // the screen: a bar 36 cm wide, the zoomed part brighter
+        const D = S.det;
+        if (D) {
+          const e1 = [D.cx + D.tx * SW, D.cy + D.ty * SW], e2 = [D.cx - D.tx * SW, D.cy - D.ty * SW];
           bx.strokeStyle = "#00f2fe";
-          bx.lineWidth = 1.5;
-          bx.shadowColor = "rgba(0, 242, 254, 0.3)";
-          bx.shadowBlur = 8;
-          bx.fillRect(x - 18, y - 18, 36, 36);
-          bx.strokeRect(x - 18, y - 18, 36, 36);
+          bx.lineWidth = 5;
+          bx.lineCap = "round";
+          bx.shadowColor = "#00f2fe";
+          bx.shadowBlur = 10;
+          bx.beginPath(); bx.moveTo(X(e1[0]), Y(e1[1])); bx.lineTo(X(e2[0]), Y(e2[1])); bx.stroke();
           bx.shadowBlur = 0;
-
-          // Draw Component Visual Graphics
-          if (obj && obj.type === "prism") {
-            bx.strokeStyle = "rgba(255, 255, 255, 0.7)";
-            bx.lineWidth = 1.5;
-            bx.beginPath();
-            bx.moveTo(x, y - 10);
-            bx.lineTo(x - 10, y + 10);
-            bx.lineTo(x + 10, y + 10);
-            bx.closePath();
-            bx.stroke();
-          } else if (obj && obj.type === "mirror") {
-            const mirrorAngRad = (90 - obj.angle) * DEG;
-            const dx = Math.cos(mirrorAngRad) * 14;
-            const dy = -Math.sin(mirrorAngRad) * 14;
-            
-            // Mirror reflective face
-            bx.strokeStyle = "#00f2fe";
+          if (S.zoom > 1.0001) {
+            const [v0, v1] = viewWindow();
+            bx.strokeStyle = "#ffffff";
             bx.lineWidth = 3;
             bx.beginPath();
-            bx.moveTo(x - dx, y - dy);
-            bx.lineTo(x + dx, y + dy);
-            bx.stroke();
-
-            // Mirror back hatching (opaque blocker side)
-            bx.strokeStyle = "rgba(255, 42, 133, 0.7)";
-            bx.lineWidth = 1.5;
-            const nx = -Math.sin(mirrorAngRad) * 4;
-            const ny = -Math.cos(mirrorAngRad) * 4;
-            bx.beginPath();
-            bx.moveTo(x - dx + nx, y - dy + ny);
-            bx.lineTo(x + dx + nx, y + dy + ny);
+            bx.moveTo(X(D.cx + D.tx * v0), Y(D.cy + D.ty * v0));
+            bx.lineTo(X(D.cx + D.tx * v1), Y(D.cy + D.ty * v1));
             bx.stroke();
           }
+          bx.fillStyle = "#ff6b35";
+          bx.beginPath(); bx.arc(X(D.cx), Y(D.cy), 5, 0, Math.PI * 2); bx.fill();
+          const lx = X(D.cx + D.nx * 5), ly = Y(D.cy + D.ny * 5);
+          label(lx, ly, "SCREEN", "#00f2fe");
+          S.screenPx = { x: X(D.cx), y: Y(D.cy), e1: [X(e1[0]), Y(e1[1])], e2: [X(e2[0]), Y(e2[1])] };
         }
-        bx.font = "16px sans-serif";
+        bx.lineCap = "butt";
+
+        // scale bar
+        const sb = niceStep(80 / V.s, 1);
+        bx.strokeStyle = "rgba(148,163,184,0.7)";
+        bx.lineWidth = 1.5;
+        bx.beginPath(); bx.moveTo(16, H - 16); bx.lineTo(16 + sb * V.s, H - 16); bx.stroke();
+        bx.font = '600 9px "Roboto Mono", monospace';
+        bx.fillStyle = "#94a3b8";
+        bx.textAlign = "left";
+        bx.fillText(`${sb} cm`, 16, H - 22);
+      }
+
+      function label(x, y, text, col) {
+        bx.font = '700 9px "Roboto Mono", monospace';
         bx.textAlign = "center";
         bx.textBaseline = "middle";
-        bx.fillStyle = col;
-        bx.fillText(ic, x, y);
-        bx.font = '700 9px "Roboto Mono", monospace';
-        bx.fillStyle = "#94a3b8";
-        bx.fillText(label.toUpperCase(), x, y + 26);
+        bx.fillStyle = col || "#94a3b8";
+        bx.fillText(text, x, y);
         bx.textBaseline = "alphabetic";
       }
 
-      function drawGhost(x, y, label) {
-        bx.strokeStyle = "rgba(148, 163, 184, 0.4)";
-        bx.setLineDash([4, 4]);
-        bx.lineWidth = 1.5;
-        bx.strokeRect(x - 18, y - 18, 36, 36);
-        bx.setLineDash([]);
-        bx.font = '700 9px "Roboto Mono", monospace';
-        bx.fillStyle = "#64748b";
-        bx.textAlign = "center";
-        bx.fillText(label.toUpperCase(), x, y + 26);
+      function drawElement(o, g, X, Y, s) {
+        const cxp = X(g.x), cyp = Y(g.y);
+        const fa = faceDir(o, g);
+        const A = Math.max(14, halfAp(o, g) * s);
+        const tx = Math.cos(fa), ty = -Math.sin(fa); // face direction in pixels
+        const nx = -ty, ny = tx;
+        bx.save();
+        bx.lineCap = "round";
+        if (o.type === "mirror") {
+          // silvered face toward the incoming light, hatched back
+          let bxn = nx, byn = ny;
+          const ax = Math.cos(g.axis * DEG), ay = -Math.sin(g.axis * DEG);
+          if (bxn * ax + byn * ay < 0) { bxn = -bxn; byn = -byn; } // back side points along the beam
+          bx.strokeStyle = "rgba(255,42,133,0.65)";
+          bx.lineWidth = 1.2;
+          for (let i = -4; i <= 4; i++) {
+            const px = cxp + tx * (i / 4) * A, py = cyp + ty * (i / 4) * A;
+            bx.beginPath(); bx.moveTo(px + bxn * 2, py + byn * 2); bx.lineTo(px + bxn * 7 - tx * 4, py + byn * 7 - ty * 4); bx.stroke();
+          }
+          bx.strokeStyle = "#e6f6ff";
+          bx.lineWidth = 3.5;
+          bx.shadowColor = "#00f2fe";
+          bx.shadowBlur = 8;
+          bx.beginPath(); bx.moveTo(cxp - tx * A, cyp - ty * A); bx.lineTo(cxp + tx * A, cyp + ty * A); bx.stroke();
+        } else if (o.type === "prism") {
+          // equilateral prism, apex on the side the light bends away from, turned by its tilt
+          const tilt = (o.angle - 49.4) * DEG;
+          const ax = Math.cos(g.axis * DEG), ay = -Math.sin(g.axis * DEG);
+          const up = [ay, -ax]; // pixel "up" relative to the beam (towards +90 deg)
+          const R = A * 1.25;
+          const pts = [0, 1, 2].map((i) => {
+            const t = Math.PI / 2 + (i * 2 * Math.PI) / 3 + tilt;
+            const u = Math.cos(t), v = Math.sin(t);
+            return [cxp + (ax * u + up[0] * v) * R, cyp + (ay * u + up[1] * v) * R];
+          });
+          const gr = bx.createLinearGradient(pts[0][0], pts[0][1], cxp, cyp + R);
+          gr.addColorStop(0, "rgba(160,220,255,0.30)");
+          gr.addColorStop(1, "rgba(120,180,255,0.10)");
+          bx.fillStyle = gr;
+          bx.strokeStyle = "rgba(220,240,255,0.85)";
+          bx.lineWidth = 1.5;
+          bx.beginPath();
+          bx.moveTo(pts[0][0], pts[0][1]); bx.lineTo(pts[1][0], pts[1][1]); bx.lineTo(pts[2][0], pts[2][1]);
+          bx.closePath(); bx.fill(); bx.stroke();
+        } else if (o.type === "grating") {
+          const ga = (g.axis + 90 + o.angle) * DEG, gx = Math.cos(ga), gy = -Math.sin(ga);
+          bx.strokeStyle = "#cbd5e1";
+          bx.lineWidth = 2.5;
+          bx.beginPath(); bx.moveTo(cxp - gx * A, cyp - gy * A); bx.lineTo(cxp + gx * A, cyp + gy * A); bx.stroke();
+          bx.lineWidth = 1;
+          bx.strokeStyle = "rgba(0,242,254,0.8)";
+          for (let i = -6; i <= 6; i++) {
+            const px = cxp + gx * (i / 6) * A, py = cyp + gy * (i / 6) * A;
+            bx.beginPath(); bx.moveTo(px - gy * 3, py + gx * 3); bx.lineTo(px + gy * 3, py - gx * 3); bx.stroke();
+          }
+        } else if (o.type === "lens") {
+          // a biconvex (converging) or biconcave (diverging) lens, sampled along its face
+          const conv = !o.diverging, bulge = Math.min(A * 0.32, 9), w0 = 1.5;
+          const thick = (u) => (conv ? w0 + bulge * (1 - u * u) : w0 + bulge * u * u);
+          bx.fillStyle = "rgba(150,210,255,0.22)";
+          bx.strokeStyle = "rgba(220,240,255,0.9)";
+          bx.lineWidth = 1.5;
+          bx.beginPath();
+          for (let k = 0; k <= 20; k++) {
+            const u = k / 10 - 1, w = thick(u);
+            const px = cxp + tx * u * A + nx * w, py = cyp + ty * u * A + ny * w;
+            k ? bx.lineTo(px, py) : bx.moveTo(px, py);
+          }
+          for (let k = 20; k >= 0; k--) {
+            const u = k / 10 - 1, w = thick(u);
+            bx.lineTo(cxp + tx * u * A - nx * w, cyp + ty * u * A - ny * w);
+          }
+          bx.closePath(); bx.fill(); bx.stroke();
+        } else {
+          // plates: filter, blocker, diffuser
+          let fill = "rgba(80,90,110,0.9)", edge = "#94a3b8";
+          if (o.type === "filter") {
+            const bd = FILTER_BANDS[o.color], c = wlRGB((bd[0] + bd[1]) / 2);
+            fill = `rgba(${c[0]},${c[1]},${c[2]},0.55)`; edge = `rgb(${c[0]},${c[1]},${c[2]})`;
+          } else if (o.type === "blocker") { fill = "#0b0d12"; edge = "#ff2a85"; }
+          else if (o.type === "diffuser") { fill = "rgba(230,236,245,0.55)"; edge = "#e2e8f0"; }
+          const th = 4;
+          bx.fillStyle = fill;
+          bx.strokeStyle = edge;
+          bx.lineWidth = 1.2;
+          bx.beginPath();
+          bx.moveTo(cxp - tx * A - nx * th, cyp - ty * A - ny * th);
+          bx.lineTo(cxp + tx * A - nx * th, cyp + ty * A - ny * th);
+          bx.lineTo(cxp + tx * A + nx * th, cyp + ty * A + ny * th);
+          bx.lineTo(cxp - tx * A + nx * th, cyp - ty * A + ny * th);
+          bx.closePath(); bx.fill(); bx.stroke();
+          if (o.type === "diffuser") {
+            bx.fillStyle = "rgba(255,255,255,0.8)";
+            for (let i = 0; i < 14; i++) {
+              const u = ((i * 37) % 29) / 14 - 1, v = ((i * 13) % 7) / 3.5 - 1;
+              bx.fillRect(cxp + tx * u * A * 0.9 + nx * v * th * 0.8, cyp + ty * u * A * 0.9 + ny * v * th * 0.8, 1.2, 1.2);
+            }
+          }
+        }
+        bx.restore();
       }
+
+      /* =================================================================
+         DRAWING: THE SCREEN (what lands on it, and the measured intensity)
+         ================================================================= */
+      const bandCv = document.createElement("canvas"), hueCv = document.createElement("canvas");
+      bandCv.width = hueCv.width = NP; bandCv.height = hueCv.height = 1;
+      const EXPO = 2.2;
 
       function drawScreen() {
         const W = screenC.width / DPR, H = screenC.height / DPR;
         sx.fillStyle = "#06080e";
         sx.fillRect(0, 0, W, H);
+        $("screenReadout").innerHTML = S.describe + readoutLine();
+        const rb = $("screenReadout").offsetHeight || 50;
+        const small = H < 330;
+        $("screenView").classList.toggle("short", small);
+        const padL = 62, padR = 18, top = small ? 40 : 48, bot = rb + (small ? 8 : 14) + 26;
+        const pw = W - padL - padR;
+        const bandH = clamp((H - top - bot) * 0.24, small ? 14 : 22, 60);
+        const bandY = top, gTop = bandY + bandH + 22, gBot = H - bot, gH = gBot - gTop;
+        if (pw < 60 || gH < 24 || !S.view) return;
+        const V = S.view, N = V.N, fs = S.fs;
+        const xOf = (i) => padL + (i / (N - 1)) * pw;
+        const yOf = (e) => {
+          if (!S.logScale) return gBot - clamp(e / fs, 0, 1.04) * gH;
+          if (e <= fs * 1e-4) return gBot;
+          return gBot - clamp((Math.log10(e / fs) + 4) / 4, 0, 1.04) * gH;
+        };
 
-        const pad = 24, pw = W - pad * 2, ph = H - pad * 2 - 20;
-        const py = pad;
-
-        // Detector Array Frame
-        sx.fillStyle = "#0d121d";
-        sx.fillRect(pad, py, pw, ph);
-        sx.strokeStyle = "rgba(255, 255, 255, 0.1)";
-        sx.lineWidth = 1;
-        sx.strokeRect(pad, py, pw, ph);
-
-        // Grid lines on detector
-        sx.strokeStyle = "rgba(255, 255, 255, 0.05)";
-        for (let i = 1; i < 6; i++) {
-          const gx = pad + (i / 6) * pw;
-          sx.beginPath();
-          sx.moveTo(gx, py);
-          sx.lineTo(gx, py + ph);
-          sx.stroke();
+        // colour strips: what the eye sees on the screen, and the pure hue at each point
+        const bi = bandCv.getContext("2d").createImageData(N, 1), hi = hueCv.getContext("2d").createImageData(N, 1);
+        for (let i = 0; i < N; i++) {
+          const e = V.E[i], j = i * 4;
+          let r = V.R[i] / fs, g = V.G[i] / fs, b = V.B[i] / fs;
+          const m = Math.max(r, g, b);
+          if (m > 1e-9) {
+            const t = (1 - Math.exp(-EXPO * m)) / m;
+            bi.data[j] = enc(r * t); bi.data[j + 1] = enc(g * t); bi.data[j + 2] = enc(b * t);
+            hi.data[j] = enc(r / m); hi.data[j + 1] = enc(g / m); hi.data[j + 2] = enc(b / m);
+          }
+          bi.data[j + 3] = 255;
+          hi.data[j + 3] = e > 1e-9 ? 255 : 0;
         }
+        bandCv.getContext("2d").putImageData(bi, 0, 0);
+        hueCv.getContext("2d").putImageData(hi, 0, 0);
 
-        const cy = py + ph * 0.38;
-        const overall = clamp(S.survived, 0, 1);
+        // the projected light, soft top and bottom edges like a real slit image
+        sx.imageSmoothingEnabled = true;
+        sx.drawImage(bandCv, 0, 0, N, 1, padL, bandY, pw, bandH);
+        const vg = sx.createLinearGradient(0, bandY, 0, bandY + bandH);
+        vg.addColorStop(0, "rgba(6,8,14,1)");
+        vg.addColorStop(0.3, "rgba(6,8,14,0)");
+        vg.addColorStop(0.7, "rgba(6,8,14,0)");
+        vg.addColorStop(1, "rgba(6,8,14,1)");
+        sx.fillStyle = vg;
+        sx.fillRect(padL, bandY, pw, bandH);
+        sx.strokeStyle = "rgba(255,255,255,0.16)";
+        sx.lineWidth = 1;
+        sx.strokeRect(padL + 0.5, bandY + 0.5, pw - 1, bandH - 1);
+        sx.font = '700 9px "Roboto Mono", monospace';
+        sx.fillStyle = "#64748b";
+        sx.textAlign = "right";
+        sx.fillText("SCREEN", padL - 8, bandY + bandH / 2 + 3);
 
-        if (S.maxW > 1e-6 && overall > 0.005) {
-          const exitObj = S.exitSlotIndex >= 0 ? S.slots[S.exitSlotIndex] : null;
-          const isDiffuser = exitObj && exitObj.type === "diffuser";
-          const NB = S.bins.length;
-          const stripY = py + 8;
-          const stripH = 16;
-          const graphY = py + ph - 10;
-          const graphH = ph * 0.40;
-
-          if (isDiffuser) {
-            // Compute average scattered light color across active bins
-            let sumR = 0, sumG = 0, sumB = 0, totalW = 0;
-            S.bins.forEach((bn) => {
-              if (bn.w > 1e-5) {
-                sumR += bn.r;
-                sumG += bn.g;
-                sumB += bn.b;
-                totalW += bn.w;
-              }
-            });
-            const avgR = totalW > 1e-6 ? Math.round(sumR / totalW) : 255;
-            const avgG = totalW > 1e-6 ? Math.round(sumG / totalW) : 255;
-            const avgB = totalW > 1e-6 ? Math.round(sumB / totalW) : 255;
-
-            // Auto-gain contrast boost for multi-diffuser / filtered diffuse fields
-            const visOverall = clamp(Math.sqrt(S.survived * 5.0), 0.35, 1.0);
-
-            // 1. Broad Diffuse Glow filling the detector frame
-            const diffG = sx.createLinearGradient(pad, 0, pad + pw, 0);
-            diffG.addColorStop(0, `rgba(${avgR}, ${avgG}, ${avgB}, 0.08)`);
-            diffG.addColorStop(0.2, `rgba(${avgR}, ${avgG}, ${avgB}, ${0.5 * visOverall})`);
-            diffG.addColorStop(0.5, `rgba(${avgR}, ${avgG}, ${avgB}, ${0.85 * visOverall})`);
-            diffG.addColorStop(0.8, `rgba(${avgR}, ${avgG}, ${avgB}, ${0.5 * visOverall})`);
-            diffG.addColorStop(1, `rgba(${avgR}, ${avgG}, ${avgB}, 0.08)`);
-            sx.fillStyle = diffG;
-            sx.fillRect(pad, py, pw, ph);
-
-            // 2. Full Top Projection Spectrum Bar
-            sx.fillStyle = diffG;
-            sx.fillRect(pad, stripY, pw, stripH);
-            sx.strokeStyle = "rgba(255, 255, 255, 0.3)";
-            sx.lineWidth = 1;
-            sx.strokeRect(pad, stripY, pw, stripH);
-
-            // 3. Smooth Diffuse Bell-Curve Intensity Profile
-            sx.strokeStyle = `rgba(${avgR}, ${avgG}, ${avgB}, 0.95)`;
-            sx.lineWidth = 3;
-            sx.beginPath();
-            S.bins.forEach((bn, i) => {
-              const cx = pad + (i / NB) * pw;
-              const normW = Math.sqrt(clamp(bn.w / S.maxW, 0, 1)) * 0.85;
-              const y = graphY - normW * graphH * visOverall;
-              if (i === 0) sx.moveTo(cx, y);
-              else sx.lineTo(cx, y);
-            });
-            sx.stroke();
-
-            const fillG = sx.createLinearGradient(pad, 0, pad + pw, 0);
-            fillG.addColorStop(0, `rgba(${avgR}, ${avgG}, ${avgB}, 0.1)`);
-            fillG.addColorStop(0.5, `rgba(${avgR}, ${avgG}, ${avgB}, 0.35)`);
-            fillG.addColorStop(1, `rgba(${avgR}, ${avgG}, ${avgB}, 0.1)`);
-            sx.fillStyle = fillG;
-            sx.lineTo(pad + pw, graphY);
-            sx.lineTo(pad, graphY);
-            sx.closePath();
-            sx.fill();
-          } else {
-            let maxColorW = 0;
-            S.bins.forEach((bn) => {
-              if (bn.w > 1e-5) {
-                const rr = bn.r / bn.w, gg = bn.g / bn.w, bb = bn.b / bn.w;
-                if (Math.max(rr, gg, bb) - Math.min(rr, gg, bb) > 15) {
-                  if (bn.w > maxColorW) maxColorW = bn.w;
-                }
-              }
-            });
-            if (maxColorW < 1e-6) maxColorW = S.maxW;
-
-            // Projection Rainbow Spectrum Bar across detector top
-            for (let i = 0; i < NB; i++) {
-              const bn = S.bins[i];
-              if (bn.w > 1e-5) {
-                const rr = Math.round(bn.r / bn.w);
-                const gg = Math.round(bn.g / bn.w);
-                const bb = Math.round(bn.b / bn.w);
-                const isColor = Math.max(rr, gg, bb) - Math.min(rr, gg, bb) > 15;
-                const rawW = isColor ? bn.w / maxColorW : bn.w / S.maxW;
-                const normW = Math.sqrt(clamp(rawW, 0, 1));
-                const alpha = clamp(normW, 0.45, 1.0);
-                sx.fillStyle = `rgba(${rr},${gg},${bb},${alpha})`;
-                const cx = pad + (i / NB) * pw;
-                sx.fillRect(cx, stripY, pw / NB + 1.2, stripH);
-              }
+        // wavelength marks where the light is a clean spectrum (calibrated from the trace itself)
+        sx.textAlign = "center";
+        let lastX = -1e9;
+        const ok = (i) => V.E[i] >= Math.max(S.thr, fs * 0.01) && Math.sqrt(Math.max(0, V.LW2[i] / V.E[i] - (V.LW[i] / V.E[i]) ** 2)) < 40;
+        for (let i = 0; i + 1 < N; i++) {
+          if (!ok(i) || !ok(i + 1)) continue;
+          const l0 = V.LW[i] / V.E[i], l1 = V.LW[i + 1] / V.E[i + 1];
+          for (let T = 400; T <= 700; T += 25) {
+            if ((l0 - T) * (l1 - T) > 0 || l0 === l1) continue;
+            const xp = xOf(i + (T - l0) / (l1 - l0));
+            const major = T % 50 === 0;
+            sx.strokeStyle = "rgba(255,255,255,0.55)";
+            sx.beginPath(); sx.moveTo(xp, bandY + bandH); sx.lineTo(xp, bandY + bandH + (major ? 6 : 3)); sx.stroke();
+            if (major && Math.abs(xp - lastX) > 30) {
+              sx.fillStyle = "#cbd5e1";
+              sx.fillText(T + "", xp, bandY + bandH + 15);
+              lastX = xp;
             }
-            sx.strokeStyle = "rgba(255, 255, 255, 0.25)";
-            sx.lineWidth = 1;
-            sx.strokeRect(pad, stripY, pw, stripH);
-
-            // Radial Spot Projection
-            sx.globalCompositeOperation = "screen";
-            S.bins.forEach((bn, i) => {
-              if (bn.w <= 1e-5) return;
-              const rr = bn.r / bn.w, gg = bn.g / bn.w, bb = bn.b / bn.w;
-              const isColor = Math.max(rr, gg, bb) - Math.min(rr, gg, bb) > 15;
-              const rawW = isColor ? bn.w / maxColorW : bn.w / S.maxW;
-              const normW = Math.sqrt(clamp(rawW, 0, 1));
-              const inten = clamp(normW, 0.3, 1.0) * overall;
-              const cx = pad + (i / NB) * pw;
-              const rad = Math.max(12, (pw / NB) * 4.2);
-
-              const g = sx.createRadialGradient(cx, cy, 0, cx, cy, rad);
-              g.addColorStop(0, `rgba(${rr | 0},${gg | 0},${bb | 0},${inten})`);
-              g.addColorStop(1, `rgba(${rr | 0},${gg | 0},${bb | 0},0)`);
-              sx.fillStyle = g;
-              sx.beginPath();
-              sx.arc(cx, cy, rad, 0, Math.PI * 2);
-              sx.fill();
-            });
-            sx.globalCompositeOperation = "source-over";
-
-            // Real-time Spectral Intensity Histogram Curve
-            sx.strokeStyle = "rgba(0, 242, 254, 0.85)";
-            sx.lineWidth = 2;
-            sx.beginPath();
-            S.bins.forEach((bn, i) => {
-              const cx = pad + (i / NB) * pw;
-              const isColor = bn.w > 1e-5 && Math.max(bn.r / bn.w, bn.g / bn.w, bn.b / bn.w) - Math.min(bn.r / bn.w, bn.g / bn.w, bn.b / bn.w) > 15;
-              const rawW = isColor ? (bn.w / maxColorW) : (bn.w / S.maxW);
-              const normW = Math.sqrt(clamp(rawW, 0, 1)) * 0.85;
-              const inten = clamp(normW, 0, 1) * overall;
-              const y = graphY - inten * graphH;
-              if (i === 0) sx.moveTo(cx, y);
-              else sx.lineTo(cx, y);
-            });
-            sx.stroke();
-
-            // Fill curve with spectral gradient
-            const fillG = sx.createLinearGradient(pad, 0, pad + pw, 0);
-            fillG.addColorStop(0, "rgba(107, 63, 160, 0.3)");
-            fillG.addColorStop(0.3, "rgba(42, 160, 216, 0.3)");
-            fillG.addColorStop(0.6, "rgba(200, 208, 42, 0.3)");
-            fillG.addColorStop(1, "rgba(216, 52, 42, 0.3)");
-            sx.fillStyle = fillG;
-            sx.lineTo(pad + pw, graphY);
-            sx.lineTo(pad, graphY);
-            sx.closePath();
           }
         }
 
-        // Detector Wavelength Axis Labels
+        // graph frame and scales
+        sx.strokeStyle = "rgba(255,255,255,0.1)";
+        sx.strokeRect(padL + 0.5, gTop + 0.5, pw - 1, gH - 1);
         sx.font = '600 9px "Roboto Mono", monospace';
-        sx.fillStyle = "#64748b";
+        sx.textAlign = "right";
+        const yDiv = fs >= 1000 ? 1000 : 1, yUnit = fs >= 1000 ? "mW/cm²" : "µW/cm²";
+        const yTicks = S.logScale ? [0, 1, 2, 3, 4].map((d) => fs / Math.pow(10, d)) : [0, 0.25, 0.5, 0.75, 1].map((f) => fs * f);
+        yTicks.forEach((e, n) => {
+          const y = S.logScale ? gBot - ((4 - n) / 4) * gH : yOf(e);
+          sx.strokeStyle = "rgba(255,255,255,0.05)";
+          sx.beginPath(); sx.moveTo(padL, y); sx.lineTo(padL + pw, y); sx.stroke();
+          if (S.logScale || n % 2 === 0) {
+            sx.fillStyle = "#64748b";
+            const v = e / yDiv;
+            sx.fillText(e === 0 ? "0" : v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v >= 1 ? v.toFixed(2) : v.toPrecision(2), padL - 6, y + 3);
+          }
+        });
+        sx.save();
+        sx.translate(12, (gTop + gBot) / 2);
+        sx.rotate(-Math.PI / 2);
         sx.textAlign = "center";
-        sx.fillText("-18 cm", pad + 15, py + ph - 4);
-        sx.fillText("0 cm (Center)", pad + pw / 2, py + ph - 4);
-        sx.fillText("+18 cm", pad + pw - 15, py + ph - 4);
+        sx.fillStyle = "#64748b";
+        sx.fillText("irradiance, " + yUnit, 0, 0);
+        sx.restore();
+        const span = V.x1 - V.x0, xs = niceStep(span, 6);
+        sx.textAlign = "center";
+        for (let xv = Math.ceil(V.x0 / xs) * xs; xv <= V.x1 + 1e-9; xv += xs) {
+          const xp = padL + ((xv - V.x0) / span) * pw;
+          sx.strokeStyle = "rgba(255,255,255,0.05)";
+          sx.beginPath(); sx.moveTo(xp, gTop); sx.lineTo(xp, gBot); sx.stroke();
+          sx.fillStyle = "#64748b";
+          const dec = xs < 0.1 ? 2 : xs < 1 ? 1 : 0;
+          sx.fillText((Math.abs(xv) < 1e-9 ? 0 : xv).toFixed(dec) + " cm", xp, gBot + 19);
+        }
 
-        $("screenReadout").innerHTML = S.describe;
+        // the intensity curve, filled with the colour that lands at each point
+        sx.save();
+        sx.beginPath();
+        sx.moveTo(padL, gBot);
+        for (let i = 0; i < N; i++) sx.lineTo(xOf(i), yOf(V.E[i]));
+        sx.lineTo(padL + pw, gBot);
+        sx.closePath();
+        sx.clip();
+        sx.globalAlpha = 0.85;
+        sx.drawImage(hueCv, 0, 0, N, 1, padL, gTop - 6, pw, gH + 6);
+        sx.globalAlpha = 1;
+        // what the detector does not count (below the threshold) is greyed out
+        sx.fillStyle = "rgba(48,56,70,0.88)";
+        let run = -1;
+        for (let i = 0; i <= N; i++) {
+          const below = i < N && V.E[i] < S.thr;
+          if (below && run < 0) run = i;
+          if (!below && run >= 0) { sx.fillRect(xOf(run) - 0.5, gTop - 6, xOf(i - 1) - xOf(run) + 1.5, gH + 6); run = -1; }
+        }
+        sx.restore();
+        sx.strokeStyle = "rgba(255,255,255,0.92)";
+        sx.lineWidth = 1.5;
+        sx.lineJoin = "round";
+        sx.beginPath();
+        for (let i = 0; i < N; i++) (i ? sx.lineTo(xOf(i), yOf(V.E[i])) : sx.moveTo(xOf(i), yOf(V.E[i])));
+        sx.stroke();
+
+        // the detection threshold and where the detector registers a signal
+        const ty = yOf(S.thr);
+        if (ty >= gTop - 1 && ty <= gBot) {
+          sx.strokeStyle = "#ff6b35";
+          sx.setLineDash([5, 4]);
+          sx.lineWidth = 1.2;
+          sx.beginPath(); sx.moveTo(padL, ty); sx.lineTo(padL + pw, ty); sx.stroke();
+          sx.setLineDash([]);
+          sx.fillStyle = "#ff6b35";
+          sx.textAlign = "right";
+          sx.fillText("threshold " + fmtE(S.thr), padL + pw - 4, ty - 4);
+        } else if (ty < gTop) {
+          sx.fillStyle = "#ff6b35";
+          sx.textAlign = "right";
+          sx.fillText("threshold " + fmtE(S.thr) + " (above scale)", padL + pw - 4, gTop + 11);
+        }
+        sx.fillStyle = "#00f2fe";
+        run = -1;
+        for (let i = 0; i <= N; i++) {
+          const on = i < N && V.E[i] >= S.thr;
+          if (on && run < 0) run = i;
+          if (!on && run >= 0) { sx.fillRect(xOf(run), gBot + 3, Math.max(2, xOf(i - 1) - xOf(run)), 4); run = -1; }
+        }
+        let over = false;
+        for (let i = 0; i < N; i++) if (V.E[i] > fs * 1.04) { over = true; break; }
+        if (over) {
+          sx.fillStyle = "#ff2a85";
+          sx.textAlign = "left";
+          sx.fillText("OVER RANGE (screen too close / too bright)", padL + 6, gTop + 11);
+        }
+        if (S.stats.vpeak < Math.min(S.thr, fs * 1e-3) * 0.1) {
+          sx.fillStyle = "#475569";
+          sx.textAlign = "center";
+          sx.font = '600 11px "Roboto Mono", monospace';
+          sx.fillText(S.intensity === 0 ? "Source off" : "No light on this part of the screen", padL + pw / 2, (gTop + gBot) / 2);
+        }
+
+        // the screen's centre
+        if (V.x0 <= 0 && V.x1 >= 0) {
+          const xc = padL + ((0 - V.x0) / span) * pw;
+          sx.strokeStyle = "rgba(255,255,255,0.3)";
+          sx.setLineDash([2, 4]);
+          sx.beginPath(); sx.moveTo(xc, bandY - 4); sx.lineTo(xc, gBot); sx.stroke();
+          sx.setLineDash([]);
+          sx.fillStyle = "#ff6b35";
+          sx.beginPath(); sx.moveTo(xc - 5, bandY - 9); sx.lineTo(xc + 5, bandY - 9); sx.lineTo(xc, bandY - 2); sx.closePath(); sx.fill();
+        }
+      }
+
+      function readoutLine() {
+        const st = S.stats;
+        if (!st) return "";
+        let c = "dark";
+        if (st.centre && st.centre.e >= S.thr) c = st.centre.sd < 45 ? `≈ ${st.centre.wl.toFixed(0)} nm (${colorName(st.centre.wl)})` : "mixed colours (white)";
+        else if (st.centre && st.centre.e > 1e-6) c = "below threshold";
+        return (
+          `<div class="ro2"><span>Peak <b>${fmtE(st.peak)}</b> at ${st.peakX.toFixed(1)} cm</span>` +
+          `<span>On screen <b>${fmtP(st.total)}</b> of ${fmtP((P_MAX * S.intensity) / 100)}</span>` +
+          `<span>Centre <b>${c}</b></span>` +
+          `<span class="${st.detected ? "sig-on" : "sig-off"}">${st.detected ? "● SIGNAL" : "○ NO SIGNAL"}</span></div>`
+        );
       }
 
       function draw() {
@@ -2395,86 +2771,71 @@
         drawScreen();
       }
 
+      /* =================================================================
+         PANEL
+         ================================================================= */
       function drawFilterBar(canvas, o) {
         const ctx = canvas.getContext("2d");
         const w = canvas.clientWidth || 240, h = 28;
         canvas.width = w * DPR;
         canvas.height = h * DPR;
         ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-        const band = FILTER_BANDS[o.color] || [400, 700];
         for (let px = 0; px < w; px++) {
-          const wl = 400 + (px / w) * 300;
-          const inBand = wl >= band[0] && wl <= band[1];
-          const c = wlRGB(wl);
-          if (inBand) {
-            ctx.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`;
-          } else {
-            const gy = Math.round(((c[0] + c[1] + c[2]) / 3) * 0.25) + 12;
-            ctx.fillStyle = `rgb(${gy},${gy},${gy})`;
-          }
+          const wl = WL_MIN + (px / w) * (WL_MAX - WL_MIN);
+          const t = filterT(o.color, wl) / TRANS.filter, c = wlRGB(wl);
+          const gy = Math.round(((c[0] + c[1] + c[2]) / 3) * 0.18) + 10;
+          ctx.fillStyle = `rgb(${Math.round(gy + (c[0] - gy) * t)},${Math.round(gy + (c[1] - gy) * t)},${Math.round(gy + (c[2] - gy) * t)})`;
           ctx.fillRect(px, 0, 1, h);
         }
-        const x0 = ((band[0] - 400) / 300) * w;
-        const x1 = ((clamp(band[1], 400, 700) - 400) / 300) * w;
+        // the transmission curve
         ctx.strokeStyle = "#ffffff";
-        ctx.lineWidth = 2;
-        ctx.strokeRect(
-          Math.max(1, x0),
-          1,
-          Math.min(w - 2, x1) - Math.max(1, x0),
-          h - 2,
-        );
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        for (let px = 0; px < w; px++) {
+          const wl = WL_MIN + (px / w) * (WL_MAX - WL_MIN), y = h - 3 - (filterT(o.color, wl) / TRANS.filter) * (h - 6);
+          px ? ctx.lineTo(px, y) : ctx.moveTo(px, y);
+        }
+        ctx.stroke();
         if (S.lightType === "mono") {
-          const mx = ((clamp(S.wl, 400, 700) - 400) / 300) * w;
+          const mx = ((clamp(S.wl, WL_MIN, WL_MAX) - WL_MIN) / (WL_MAX - WL_MIN)) * w;
           ctx.strokeStyle = "#00f2fe";
           ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.moveTo(mx, 0);
-          ctx.lineTo(mx, h);
-          ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(mx, 0); ctx.lineTo(mx, h); ctx.stroke();
         }
       }
 
       function snellText(o) {
-        const refWl = S.lightType === "mono" ? S.wl : 550;
-        const n = cauchy(refWl);
-        const A = PRISM_APEX; // 60 deg
-        const th1 = Math.round(o.angle);
+        const refW = refWl();
+        const n = cauchy(refW);
+        const A = PRISM_APEX;
+        const th1 = o.angle;
         const th1Rad = th1 * DEG;
         const s2 = Math.sin(th1Rad) / n;
-
-        if (Math.abs(s2) > 1) {
-          return `<div style="color:#ff2a85; font-weight:700;">⚠️ Total Internal Reflection — Light cannot enter prism face at ${th1}&deg;</div>`;
-        }
-
         const th2Rad = Math.asin(s2);
         const th2 = th2Rad / DEG;
-        const th3Rad = (A * DEG) - th2Rad;
+        const th3Rad = A * DEG - th2Rad;
         const th3 = th3Rad / DEG;
         const s4 = n * Math.sin(th3Rad);
-
         if (Math.abs(s4) > 1) {
-          return `<div style="color:#ff2a85; font-weight:700;">⚠️ Total Internal Reflection (TIR) at Exit Face!<br><small style="color:#94a3b8; font-weight:400;">Internal exit angle &theta;₃ (${th3.toFixed(1)}&deg;) exceeds critical angle (${(Math.asin(1/n)/DEG).toFixed(1)}&deg;). Light trapped inside glass prism.</small></div>`;
+          return `<div style="color:#ff2a85; font-weight:700;">⚠️ Total Internal Reflection at the exit face<br><small style="color:#94a3b8; font-weight:400;">Inside angle &theta;₃ (${th3.toFixed(1)}&deg;) is beyond the critical angle (${(Math.asin(1 / n) / DEG).toFixed(1)}&deg;): the light is trapped in the glass.</small></div>`;
         }
-
-        const th4Rad = Math.asin(s4);
-        const th4 = th4Rad / DEG;
+        const th4 = Math.asin(s4) / DEG;
         const dev = th1 + th4 - A;
-        const isMinDev = Math.abs(th1 - 48.6) < 2.5;
-
-        let html = `<div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-bottom:6px;">` +
+        const thMin = Math.asin(n * Math.sin((A / 2) * DEG)) / DEG, dMin = 2 * thMin - A;
+        const isMinDev = Math.abs(th1 - thMin) < 1.2;
+        return (
+          `<div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-bottom:6px;">` +
           `<div><span style="color:#64748b;">Incident &theta;₁:</span> <b>${th1.toFixed(1)}&deg;</b></div>` +
-          `<div><span style="color:#64748b;">Internal &theta;₂:</span> <b>${th2.toFixed(1)}&deg;</b></div>` +
-          `<div><span style="color:#64748b;">Internal &theta;₃:</span> <b>${th3.toFixed(1)}&deg;</b></div>` +
+          `<div><span style="color:#64748b;">Inside &theta;₂:</span> <b>${th2.toFixed(1)}&deg;</b></div>` +
+          `<div><span style="color:#64748b;">Inside &theta;₃:</span> <b>${th3.toFixed(1)}&deg;</b></div>` +
           `<div><span style="color:#64748b;">Exit &theta;₄:</span> <b>${th4.toFixed(1)}&deg;</b></div>` +
           `</div>` +
           `<div style="border-top:1px solid rgba(255,255,255,0.1); padding-top:6px; margin-top:4px;">` +
-          `Total Deviation (D) = &theta;₁ + &theta;₄ - Apex = <b style="color:#00f2fe;">${dev.toFixed(1)}&deg;</b>` +
-          (isMinDev ? ` <span style="background:rgba(0,242,254,0.2); color:#00f2fe; padding:2px 6px; border-radius:4px; font-size:9px; font-weight:700;">🎯 Minimum Deviation (D<sub>min</sub> ≈ 38.2&deg;)</span>` : "") +
+          `Deviation D = &theta;₁ + &theta;₄ − apex = <b style="color:#00f2fe;">${dev.toFixed(1)}&deg;</b>` +
+          (isMinDev ? ` <span style="background:rgba(0,242,254,0.2); color:#00f2fe; padding:2px 6px; border-radius:4px; font-size:9px; font-weight:700;">🎯 Minimum deviation (${dMin.toFixed(1)}&deg;)</span>` : "") +
           `</div>` +
-          `<small style="display:block; color:#94a3b8; font-weight:400; margin-top:4px;">Snell's Law: 1.00 &times; sin(${th1}&deg;) = ${n.toFixed(3)} &times; sin(${th2.toFixed(1)}&deg;). As you adjust tilt angle &theta;₁, watch how total deviation D reaches a minimum at ~48.6&deg; before increasing!</small>`;
-
-        return html;
+          `<small style="display:block; color:#94a3b8; font-weight:400; margin-top:4px;">Snell's law at ${refW} nm: 1.00 &times; sin ${th1.toFixed(1)}&deg; = ${n.toFixed(4)} &times; sin ${th2.toFixed(1)}&deg;. The deviation is smallest (${dMin.toFixed(1)}&deg;) at &theta;₁ &asymp; ${thMin.toFixed(1)}&deg;.</small>`
+        );
       }
 
       function setTargetSlot(slotIndex) {
@@ -2490,6 +2851,7 @@
         renderSlot(1);
       }
 
+      const ANGLE_RANGE = { mirror: [0, 90, "Mirror Tilt"], prism: [40, 75, "Incidence Angle"], grating: [0, 60, "Grating Tilt"] };
       function renderSlot(i) {
         const el = $("slot" + i);
         const o = S.slots[i];
@@ -2510,38 +2872,32 @@
           `<button class="subsel button ${isActive ? "on" : ""}" onclick="setTargetSlot(${i})" style="font-size:9px; padding:3px 7px; border-radius:4px;">${isActive ? "Selected" : "Target Slot"}</button>` +
           `<button class="rm" data-rm="${i}">Remove</button></div></div>`;
 
-        const angleShown = ["mirror", "prism", "grating", "lens"].includes(o.type);
-        if (angleShown) {
-          const min = o.type === "prism" ? 40 : 0, max = o.type === "prism" ? 75 : 90;
+        const rng = ANGLE_RANGE[o.type];
+        if (rng) {
+          const [min, max, name] = rng;
+          o.angle = clamp(o.angle, min, max);
           h +=
-            `<div class="ctl"><div class="ctl-top"><span class="ctl-name">Tilt Angle <span class="sym">(&theta;)</span></span>` +
-            `<span class="ctl-val" id="angv${i}">${Math.round(o.angle)}&deg;</span></div>` +
-            `<input type="range" id="ang${i}" min="${min}" max="${max}" value="${clamp(o.angle, min, max)}"></div>`;
-        } else {
-          h += `<div class="note">Angle tilt does not alter behavior for this passive element.</div>`;
+            `<div class="ctl"><div class="ctl-top"><span class="ctl-name">${name} <span class="sym">(&theta;)</span></span>` +
+            `<span class="ctl-val" id="angv${i}">${o.angle.toFixed(1)}&deg;</span></div>` +
+            `<input type="range" id="ang${i}" min="${min}" max="${max}" step="0.5" value="${o.angle}"></div>`;
+        } else if (o.type !== "lens") {
+          h += `<div class="note">This element sits square to the beam; turning it would not change what it does.</div>`;
         }
-
-        if (o.type === "prism") {
-          h += `<div class="snell" id="snell${i}">${snellText(o)}</div>`;
-        }
+        if (o.type === "prism") h += `<div class="snell" id="snell${i}">${snellText(o)}</div>`;
         if (o.type === "grating") {
           h += `<div class="ctl" style="margin-top:9px"><div class="ctl-name" style="margin-bottom:5px">Lines per mm</div><div class="subsel" id="lpm${i}">`;
-          [100, 300, 600].forEach((v) => {
-            h += `<button data-lpm="${v}" class="${o.lpm === v ? "on" : ""}">${v}</button>`;
-          });
+          [100, 300, 600].forEach((v) => (h += `<button data-lpm="${v}" class="${o.lpm === v ? "on" : ""}">${v}</button>`));
           h += `</div></div>`;
         }
         if (o.type === "filter") {
           h += `<div class="ctl" style="margin-top:9px"><div class="ctl-name" style="margin-bottom:5px">Passband Color</div><div class="subsel" id="fc${i}">`;
           FILTER_ORDER.forEach((c) => {
-            const bd = FILTER_BANDS[c];
-            const mid = (bd[0] + bd[1]) / 2;
-            const rc = wlRGB(mid);
+            const bd = FILTER_BANDS[c], rc = wlRGB((bd[0] + bd[1]) / 2);
             h += `<button data-fc="${c}" class="${o.color === c ? "on" : ""}"><span class="cswatch" style="background:rgb(${rc[0]},${rc[1]},${rc[2]})"></span>${c}</button>`;
           });
           h +=
             `</div></div><div class="tbar-wrap"><canvas id="fbar${i}"></canvas>` +
-            `<div class="tbar-cap">Bright band = transmitted wavelengths. Dark = absorbed.</div></div>`;
+            `<div class="tbar-cap">Bright = passed (white line: how much). Dark = absorbed.</div></div>`;
         }
         if (o.type === "lens") {
           h +=
@@ -2550,65 +2906,52 @@
             `<button data-div="1" class="${o.diverging ? "on" : ""}">Diverging</button></div></div>` +
             `<div class="ctl"><div class="ctl-top"><span class="ctl-name">Focal Length</span>` +
             `<span class="ctl-val" id="flv${i}">${o.focal} cm</span></div>` +
-            `<input type="range" id="fl${i}" min="10" max="100" value="${o.focal}"></div>`;
+            `<input type="range" id="fl${i}" min="10" max="100" value="${o.focal}"></div>` +
+            `<div class="note">The lens sits square to the beam. A wide beam (Beam Width) shows focusing best.</div>`;
         }
         el.innerHTML = h;
 
         const rm = el.querySelector("[data-rm]");
-        if (rm)
-          rm.onclick = () => {
-            S.slots[i] = null;
-            renderSlot(i);
-            recompute();
-          };
+        if (rm) rm.onclick = () => { S.slots[i] = null; renderSlot(i); recompute(3); };
         const ang = $("ang" + i);
         if (ang)
           ang.oninput = (e) => {
             o.angle = +e.target.value;
-            $("angv" + i).textContent = Math.round(o.angle) + "°";
+            $("angv" + i).textContent = o.angle.toFixed(1) + "°";
             if (o.type === "prism") $("snell" + i).innerHTML = snellText(o);
-            recompute();
+            recompute(3);
           };
         const lpm = $("lpm" + i);
         if (lpm)
-          lpm.querySelectorAll("button").forEach(
-            (b) =>
-              (b.onclick = () => {
-                o.lpm = +b.dataset.lpm;
-                lpm.querySelectorAll("button").forEach((x) => x.classList.remove("on"));
-                b.classList.add("on");
-                recompute();
-              }),
-          );
+          lpm.querySelectorAll("button").forEach((b) => (b.onclick = () => {
+            o.lpm = +b.dataset.lpm;
+            lpm.querySelectorAll("button").forEach((x) => x.classList.remove("on"));
+            b.classList.add("on");
+            recompute(3);
+          }));
         const fc = $("fc" + i);
         if (fc)
-          fc.querySelectorAll("button").forEach(
-            (b) =>
-              (b.onclick = () => {
-                o.color = b.dataset.fc;
-                fc.querySelectorAll("button").forEach((x) => x.classList.remove("on"));
-                b.classList.add("on");
-                drawFilterBar($("fbar" + i), o);
-                recompute();
-              }),
-          );
+          fc.querySelectorAll("button").forEach((b) => (b.onclick = () => {
+            o.color = b.dataset.fc;
+            fc.querySelectorAll("button").forEach((x) => x.classList.remove("on"));
+            b.classList.add("on");
+            drawFilterBar($("fbar" + i), o);
+            recompute(3);
+          }));
         const lt = $("lt" + i);
         if (lt)
-          lt.querySelectorAll("button").forEach(
-            (b) =>
-              (b.onclick = () => {
-                o.diverging = b.dataset.div === "1";
-                lt.querySelectorAll("button").forEach((x) => x.classList.remove("on"));
-                b.classList.add("on");
-                recompute();
-              }),
-          );
+          lt.querySelectorAll("button").forEach((b) => (b.onclick = () => {
+            o.diverging = b.dataset.div === "1";
+            lt.querySelectorAll("button").forEach((x) => x.classList.remove("on"));
+            b.classList.add("on");
+            recompute(3);
+          }));
         const fl = $("fl" + i);
         if (fl)
           fl.oninput = (e) => {
             o.focal = +e.target.value;
             $("flv" + i).textContent = o.focal + " cm";
-            recompute();
+            recompute(3);
           };
         const fbar = $("fbar" + i);
         if (fbar) requestAnimationFrame(() => drawFilterBar(fbar, o));
@@ -2617,14 +2960,8 @@
       function refreshLiveReadouts() {
         S.slots.forEach((o, i) => {
           if (!o) return;
-          if (o.type === "prism") {
-            const el = $("snell" + i);
-            if (el) el.innerHTML = snellText(o);
-          }
-          if (o.type === "filter") {
-            const fb = $("fbar" + i);
-            if (fb) drawFilterBar(fb, o);
-          }
+          if (o.type === "prism") { const el = $("snell" + i); if (el) el.innerHTML = snellText(o); }
+          if (o.type === "filter") { const fb = $("fbar" + i); if (fb) drawFilterBar(fb, o); }
         });
       }
 
@@ -2641,155 +2978,224 @@
             e.dataTransfer.setData("text/plain", key);
             e.dataTransfer.effectAllowed = "copy";
           });
-          b.addEventListener("click", () => {
-            placeInSlot(S.targetSlot, key);
-          });
+          b.addEventListener("click", () => placeInSlot(S.targetSlot, key));
           tr.appendChild(b);
         });
-
         const targetSeg = $("targetSlotSeg");
-        if (targetSeg) {
-          targetSeg.querySelectorAll("button").forEach((btn) => {
-            btn.onclick = () => {
-              setTargetSlot(+btn.dataset.slot);
-            };
-          });
-        }
+        if (targetSeg) targetSeg.querySelectorAll("button").forEach((btn) => (btn.onclick = () => setTargetSlot(+btn.dataset.slot)));
       }
 
       function placeInSlot(i, type) {
-        // "None" clears the slot completely instead of placing an object — the
-        // same tap-a-slot-then-tap-a-tile flow used to place or swap any item.
+        // "None" clears the slot; anything else is placed (or swapped) in it
         S.slots[i] = type === "none" ? null : defaultObj(type);
-        if (i === 0 && (type === "mirror" || type === "blocker")) {
-          S.autoAim = false;
-          $("autoAim").checked = false;
-          $("scAngle").disabled = false;
-          S.screenAngle = 0;
-          $("scAngle").value = 0;
-          $("scVal").textContent = "0°";
-        }
         renderSlot(i);
-        recompute();
+        recompute(3);
       }
 
       [0, 1].forEach((i) => {
         const el = $("slot" + i);
-        el.addEventListener("dragover", (e) => {
-          e.preventDefault();
-          el.classList.add("drop");
-        });
+        el.addEventListener("dragover", (e) => { e.preventDefault(); el.classList.add("drop"); });
         el.addEventListener("dragleave", () => el.classList.remove("drop"));
         el.addEventListener("drop", (e) => {
           e.preventDefault();
           el.classList.remove("drop");
           const type = e.dataTransfer.getData("text/plain");
-          if (TRAY[type]) {
-            setTargetSlot(i);
-            placeInSlot(i, type);
-          }
+          if (TRAY[type]) { setTargetSlot(i); placeInSlot(i, type); }
         });
       });
 
       $("intensity").oninput = (e) => {
         S.intensity = +e.target.value;
         $("intVal").textContent = S.intensity + "%";
-        recompute();
+        recompute(1);
       };
-      $("typeSeg").querySelectorAll("button").forEach(
-        (b) =>
-          (b.onclick = () => {
-            S.lightType = b.dataset.type;
-            $("typeSeg").querySelectorAll("button").forEach((x) => x.classList.remove("on"));
-            b.classList.add("on");
-            $("wlWrap").style.display = S.lightType === "mono" ? "block" : "none";
-            $("srcNote").innerHTML =
-              S.lightType === "mono"
-                ? "<b>Monochromatic beam:</b> Single pure wavelength. Continuous spectrum is disabled."
-                : "<b>White light beam:</b> Multi-wavelength emission. Disperses through prisms &amp; gratings.";
-            refreshLiveReadouts();
-            recompute();
-          }),
-      );
+      $("beamW").oninput = (e) => {
+        S.beamW = +e.target.value;
+        $("bwVal").textContent = S.beamW.toFixed(1) + " cm";
+        recompute(3);
+      };
+      $("typeSeg").querySelectorAll("button").forEach((b) => (b.onclick = () => {
+        S.lightType = b.dataset.type;
+        syncSourceUI();
+        refreshLiveReadouts();
+        recompute(3);
+      }));
       $("wl").oninput = (e) => {
         S.wl = +e.target.value;
         $("wlVal").textContent = S.wl + " nm";
         refreshLiveReadouts();
-        recompute();
+        recompute(3);
       };
+      function setAutoAim(on) {
+        S.autoAim = on;
+        $("autoAim").checked = on;
+      }
       $("autoAim").onchange = (e) => {
-        S.autoAim = e.target.checked;
-        $("scAngle").disabled = e.target.checked;
-        recompute();
+        setAutoAim(e.target.checked);
+        recompute(3);
       };
       $("scAngle").oninput = (e) => {
         S.screenAngle = +e.target.value;
-        $("scVal").textContent = S.screenAngle + "°";
-        if (S.autoAim) {
-          S.autoAim = false;
-          $("autoAim").checked = false;
-        }
-        recompute();
+        $("scVal").textContent = S.screenAngle.toFixed(1) + "°";
+        if (S.autoAim) setAutoAim(false);
+        recompute(2);
       };
-      $("scAngle").disabled = true;
+      $("detDist").oninput = (e) => {
+        S.detDist = +e.target.value;
+        $("distVal").textContent = S.detDist + " cm";
+        recompute(2);
+      };
+      function setThr(pos) {
+        S.thrPos = pos;
+        S.thr = thrOf(pos);
+        $("thr").value = pos;
+        $("thrVal").textContent = fmtE(S.thr);
+      }
+      $("thr").oninput = (e) => {
+        setThr(+e.target.value);
+        recompute(1);
+      };
+      function setZoom(z, c) {
+        S.zoom = clamp(z, 1, 40);
+        if (c != null) S.zoomC = c;
+        viewWindow();
+        $("zoom").value = zoomPos(S.zoom).toFixed(1);
+        const t = "×" + (S.zoom < 10 ? S.zoom.toFixed(1) : S.zoom.toFixed(0));
+        $("zoomVal").textContent = t;
+        $("zVal").textContent = t;
+        recompute(1);
+      }
+      $("zoom").oninput = (e) => setZoom(zoomOf(+e.target.value));
+      $("zIn").onclick = () => setZoom(S.zoom * 1.6);
+      $("zOut").onclick = () => setZoom(S.zoom / 1.6);
+      $("zFull").onclick = () => setZoom(1, 0);
+      $("zFit").onclick = () => {
+        // zoom onto the part of the screen where the detector registers light
+        const F = S.full;
+        let a = -1, b = -1;
+        for (let i = 0; i < F.N; i++) if (F.E[i] >= S.thr) { if (a < 0) a = i; b = i; }
+        if (a < 0) return setZoom(1, 0);
+        const x0 = F.x0 + a * F.dx, x1 = F.x0 + b * F.dx, half = Math.max(0.4, ((x1 - x0) / 2) * 1.3);
+        setZoom(SW / half, (x0 + x1) / 2);
+      };
+      $("scaleSeg").querySelectorAll("button").forEach((b) => (b.onclick = () => {
+        S.logScale = b.dataset.scale === "log";
+        $("scaleSeg").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
+        S.screenDirty = true;
+      }));
 
-      let dragScreen = false;
-      function benchAngleAt(clientX, clientY) {
-        const r = benchC.getBoundingClientRect();
-        const mx = clientX - r.left, my = clientY - r.top;
-        if (!S.exit) return null;
-        return Math.atan2(-(my - S.exit.y), mx - S.exit.x) / DEG;
+      // drag the screen round its arc on the bench; wheel zooms the bench, drag elsewhere pans it
+      let dragScreen = false, panBench = null;
+      function distToSeg(px, py, a, b) {
+        const vx = b[0] - a[0], vy = b[1] - a[1], t = clamp(((px - a[0]) * vx + (py - a[1]) * vy) / (vx * vx + vy * vy || 1), 0, 1);
+        return Math.hypot(px - a[0] - vx * t, py - a[1] - vy * t);
       }
       benchC.addEventListener("pointerdown", (e) => {
-        if (!S.screenPx) return;
-        const r = benchC.getBoundingClientRect();
-        const mx = e.clientX - r.left, my = e.clientY - r.top;
-        if (Math.hypot(mx - S.screenPx.x, my - S.screenPx.y) < 36) {
+        const r = benchC.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+        const P = S.screenPx;
+        if (P && (Math.hypot(mx - P.x, my - P.y) < 22 || distToSeg(mx, my, P.e1, P.e2) < 12)) {
           dragScreen = true;
-          benchC.setPointerCapture(e.pointerId);
-          S.autoAim = false;
-          $("autoAim").checked = false;
-          $("scAngle").disabled = false;
-        }
+          setAutoAim(false);
+        } else panBench = { x: mx, y: my, px: S.bpx, py: S.bpy };
+        benchC.setPointerCapture(e.pointerId);
       });
       benchC.addEventListener("pointermove", (e) => {
-        if (!dragScreen) return;
-        const a = benchAngleAt(e.clientX, e.clientY);
-        if (a == null) return;
-        S.screenAngle = clamp(a, -170, 170);
-        $("scAngle").value = Math.round(S.screenAngle);
-        $("scVal").textContent = Math.round(S.screenAngle) + "°";
-        recompute();
+        const r = benchC.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+        if (dragScreen && S.toWorld) {
+          const [wx, wy] = S.toWorld(mx, my), G = S.geo;
+          S.screenAngle = Math.round((Math.atan2(wy - G.pivot.y, wx - G.pivot.x) / DEG) * 10) / 10;
+          setAimUI();
+          recompute(2);
+        } else if (panBench && S.bv) {
+          S.bpx = panBench.px - (mx - panBench.x) / S.bv.s;
+          S.bpy = panBench.py + (my - panBench.y) / S.bv.s;
+        } else {
+          const P = S.screenPx;
+          benchC.style.cursor = P && (Math.hypot(mx - P.x, my - P.y) < 22 || distToSeg(mx, my, P.e1, P.e2) < 12) ? "grab" : "default";
+        }
       });
-      benchC.addEventListener("pointerup", () => {
-        dragScreen = false;
-      });
+      const endDrag = () => { dragScreen = false; panBench = null; };
+      benchC.addEventListener("pointerup", endDrag);
+      benchC.addEventListener("pointercancel", endDrag);
+      benchC.addEventListener("wheel", (e) => {
+        e.preventDefault();
+        const r = benchC.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+        if (!S.toWorld || !S.bv) return;
+        const [wx, wy] = S.toWorld(mx, my);
+        const nz = clamp(S.bz * Math.exp(-e.deltaY * 0.0015), 1, 12), f = S.bz / nz;
+        // keep the point under the pointer still
+        S.bpx += (wx - S.bv.cx) * (1 - f);
+        S.bpy += (wy - S.bv.cy) * (1 - f);
+        S.bz = nz;
+        if (nz === 1) { S.bpx = 0; S.bpy = 0; }
+      }, { passive: false });
+      benchC.addEventListener("dblclick", () => { S.bz = 1; S.bpx = 0; S.bpy = 0; });
       benchC.style.touchAction = "none";
+
+      // the screen view: wheel to zoom about the pointer, drag to pan, double-click for the full screen
+      let panScreen = null;
+      const screenGeom = () => {
+        const W = screenC.width / DPR;
+        return { padL: 62, pw: W - 62 - 18 };
+      };
+      screenC.addEventListener("wheel", (e) => {
+        e.preventDefault();
+        const r = screenC.getBoundingClientRect(), g = screenGeom();
+        const f = clamp((e.clientX - r.left - g.padL) / g.pw, 0, 1);
+        const [v0, v1] = viewWindow(), xAt = v0 + f * (v1 - v0);
+        const nz = clamp(S.zoom * Math.exp(-e.deltaY * 0.0015), 1, 40), Z = SW / nz;
+        setZoom(nz, xAt - (f * 2 - 1) * Z);
+      }, { passive: false });
+      screenC.addEventListener("pointerdown", (e) => {
+        panScreen = { x: e.clientX, c: S.zoomC };
+        screenC.setPointerCapture(e.pointerId);
+      });
+      screenC.addEventListener("pointermove", (e) => {
+        if (!panScreen) return;
+        const g = screenGeom(), span = (2 * SW) / S.zoom;
+        S.zoomC = panScreen.c - ((e.clientX - panScreen.x) / g.pw) * span;
+        viewWindow();
+        recompute(1);
+      });
+      screenC.addEventListener("pointerup", () => (panScreen = null));
+      screenC.addEventListener("pointercancel", () => (panScreen = null));
+      screenC.addEventListener("dblclick", () => setZoom(1, 0));
+      screenC.style.touchAction = "none";
 
       $("helpClose").onclick = () => $("scrim").classList.remove("show");
       $("scrim").addEventListener("click", (e) => {
         if (e.target === $("scrim")) $("scrim").classList.remove("show");
       });
 
-      function recompute() {
-        compute();
-        draw();
-      }
       window.addEventListener("resize", fit);
 
-      // Continuous animation loop for smooth beam particles
-      function animLoop() {
+      // one calculation per frame at most, however fast a slider moves
+      function frame() {
+        if (S.need) {
+          compute(S.need);
+          S.need = 0;
+          S.screenDirty = true;
+        }
         drawBench();
-        requestAnimationFrame(animLoop);
+        if (S.screenDirty) {
+          drawScreen();
+          S.screenDirty = false;
+        }
+        requestAnimationFrame(frame);
       }
 
       buildTray();
       renderSlot(0);
       renderSlot(1);
+      syncSourceUI();
+      setThr(S.thrPos);
+      $("bwVal").textContent = S.beamW.toFixed(1) + " cm";
+      $("scAngle").disabled = false;
       fit();
-      compute();
+      compute(3);
+      S.need = 0;
       draw();
-      requestAnimationFrame(animLoop);
+      requestAnimationFrame(frame);
 
       try {
         if (!localStorage.getItem("mms_seen")) {
