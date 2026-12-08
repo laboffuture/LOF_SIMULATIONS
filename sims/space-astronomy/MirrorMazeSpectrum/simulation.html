@@ -1338,8 +1338,9 @@
             </li>
             <li>
               Read the line under the detector view: it names the pattern and
-              gives the peak brightness, the power reaching the screen and the
-              colour at the screen's centre. Change <b>one</b> thing at a time
+              gives the peak brightness, the power reaching the screen, where
+              the screen is lit, the colours across it and the colour at its
+              centre. Change <b>one</b> thing at a time
               and compare.
             </li>
           </ol>
@@ -1910,13 +1911,13 @@
         if (f <= 1e-4) { out.push(r); return; }
         if (f < 0.9999) {
           // the part that misses carries on (drawn only from here, at its own strength)
-          const lp = r.path[r.path.length - 1], mp = r.path.slice(0, -1).concat([[lp[0], lp[1], lp[2], lp[3] * (1 - f)]]);
+          const lp = r.path[r.path.length - 1], mp = r.path.slice(0, -1).concat([[lp[0], lp[1], lp[2], lp[3] * (1 - f), lp[4]]]);
           out.push(Object.assign({}, r, { p: r.p * (1 - f), from: r.path.length - 1, path: mp }));
         }
         const hr = Object.assign({}, r, { p: r.p * f, x: px, y: py, path: r.path });
         // finish a ray leaving this element: its new segment starts here with its own spread and brightness
         const fin = (q, from) => {
-          q.path = r.path.concat([[px, py, q.spr, q.p / q.p0]]);
+          q.path = r.path.concat([[px, py, q.spr, q.p / q.p0, q.sig]]);
           if (from != null) q.from = from;
           out.push(q);
         };
@@ -2043,22 +2044,35 @@
         let peak = 0;
         for (let i = 0; i < NB; i++) if (A[i] > peak) peak = A[i];
         if (sw <= 1e-9) return { peak, aim: null };
-        // aim at the brightest beam (light can split into separate beams: aiming between them hits nothing),
-        // then centre on that beam: the power-weighted middle of everything within 5 deg of it
-        let best = -1, bi = 0;
-        const W5 = Math.round(1.5 / bw);
+        // aim so that the WHOLE screen catches as much light as it can: slide a window as wide as the screen
+        // (as seen from the last element, less a small margin) round the circle, take the best place, then
+        // centre on the light inside it. (Aiming between separate beams that cannot both fit would catch nothing,
+        // so the window, not the average direction, decides.)
+        const WS = Math.max(1, Math.round(Math.atan((SW * 0.88) / S.detDist) / DEG / bw));
+        let best = -1, bi = 0, run = 0;
+        for (let j = -WS; j <= WS; j++) run += A[(j + NB) % NB];
         for (let i = 0; i < NB; i++) {
-          let s = 0;
-          for (let j = -W5; j <= W5; j++) s += A[(i + j + NB) % NB];
-          if (s > best) { best = s; bi = i; }
+          if (run > best * (1 + 1e-9) + 1e-12) { best = run; bi = i; }
+          run += A[(i + WS + 1) % NB] - A[(i - WS + NB) % NB];
         }
         let mx = 0, my = 0;
-        const W10 = Math.round(5 / bw);
+        const W10 = WS;
         for (let j = -W10; j <= W10; j++) {
           const i = (bi + j + NB) % NB, ph = (i * bw - 180) * DEG;
           mx += A[i] * Math.cos(ph); my += A[i] * Math.sin(ph);
         }
-        return { peak, aim: Math.atan2(my, mx) / DEG };
+        let aim = Math.atan2(my, mx) / DEG;
+        // if a bright spot (e.g. a grating's white centre) sits close to that centre, put it on the screen's
+        // centre instead, as long as the screen still catches almost all of the same light
+        let pk = -1, pi = bi;
+        for (let j = -WS; j <= WS; j++) { const i = (bi + j + NB) % NB; if (A[i] > pk) { pk = A[i]; pi = i; } }
+        const pa = pi * bw - 180, dd = ((pa - aim + 540) % 360) - 180;
+        if (Math.abs(dd) <= (WS * bw) / 3) {
+          let cap = 0;
+          for (let j = -WS; j <= WS; j++) cap += A[(pi + j + NB) % NB];
+          if (cap >= 0.97 * best) aim = pa;
+        }
+        return { peak, aim };
       }
 
       function detFrame() {
@@ -2132,9 +2146,27 @@
           const m = F.LW[i0] / e0, sd = Math.sqrt(Math.max(0, F.LW2[i0] / e0 - m * m));
           centre = { e: e0, wl: m, sd };
         }
+        // the whole screen: where it is lit (above the threshold) and the colours that land there
+        let lit = null;
+        {
+          let lo = null, hi = 0, se = 0, sw = 0, wmin = Infinity, wmax = -Infinity, mixE = 0;
+          const strong = Math.max(S.thr, peak * 0.04);
+          for (let i = 0; i < F.N; i++) {
+            const e = F.E[i];
+            if (e < S.thr) continue;
+            const x = F.x0 + i * F.dx;
+            if (lo == null) lo = x;
+            hi = x;
+            se += e;
+            if (e < strong) continue;
+            const m = F.LW[i] / e, sd = Math.sqrt(Math.max(0, F.LW2[i] / e - m * m));
+            if (sd < 45) { wmin = Math.min(wmin, m); wmax = Math.max(wmax, m); sw += e; } else mixE += e;
+          }
+          if (lo != null) lit = { lo, hi, wmin, wmax, pure: sw > 0, mixed: mixE > 0.2 * (sw + mixE) };
+        }
         let vpeak = 0;
         for (let i = 0; i < S.view.N; i++) vpeak = Math.max(vpeak, S.view.E[i]);
-        S.stats = { peak, peakX: px, total: tot, detected: on, centre, vpeak };
+        S.stats = { peak, peakX: px, total: tot, detected: on, centre, vpeak, lit };
       }
       function setAimUI() {
         $("scAngle").value = S.screenAngle.toFixed(1);
@@ -2311,12 +2343,31 @@
         const mono = S.lightType === "mono";
         const base = mono ? 0.42 : 0.2;
         const segEnd = (r) => (r.end ? r.end : [r.x + Math.cos(r.a * DEG) * far, r.y + Math.sin(r.a * DEG) * far]);
-        const drawRay = (r, pts) => {
+        // the screen is a real object: whatever part of a beam lands on it stops there; what misses carries on
+        const D0 = S.det;
+        const clipScreen = (a) => {
+          if (!D0) return false;
+          if ((a[0] - D0.cx) * D0.nx + (a[1] - D0.cy) * D0.ny >= -0.01) return false;   // light from behind it
+          const e1 = [D0.cx + D0.tx * SW, D0.cy + D0.ty * SW], e2 = [D0.cx - D0.tx * SW, D0.cy - D0.ty * SW], K = 80;
+          bx.save();
+          bx.beginPath();
+          bx.rect(0, 0, W, H);
+          bx.moveTo(X(e1[0]), Y(e1[1]));
+          bx.lineTo(X(e1[0] + (e1[0] - a[0]) * K), Y(e1[1] + (e1[1] - a[1]) * K));
+          bx.lineTo(X(e2[0] + (e2[0] - a[0]) * K), Y(e2[1] + (e2[1] - a[1]) * K));
+          bx.lineTo(X(e2[0]), Y(e2[1]));
+          bx.closePath();
+          bx.clip("evenodd");
+          return true;
+        };
+        const drawRay = (r, pts, free) => {
           let css = mono ? (() => { const c = wlRGB(r.wl); return `${c[0]},${c[1]},${c[2]}`; })() : beamCss(r.wl);
           const vw = mono ? 1 : VW.get(r.wl) || 0;
           for (let i = Math.max(0, r.from || 0); i + 1 < pts.length; i++) {
             const a = pts[i], b = pts[i + 1], spr = a[2];
             let q = a[3] * bright * vw;
+            const clipped = free && i + 2 === pts.length && clipScreen(a);
+            try {
             if (spr > 0) {
               if (!r.mid) continue;
               // white scattered light: one cone in the mixed colour of everything scattered along this stretch
@@ -2326,19 +2377,24 @@
                 q = (S.coneQ[i] || 0) * bright * 3;
               }
               if (q < 0.004) continue;
-              // scattered light: a soft cone
+              // scattered light: a soft cone that starts across the whole lit patch (a[4]) and widens
+              // (two layers: the bright core out to 1.5 sigma, a faint skirt out to 3 sigma)
               const ang = Math.atan2(b[1] - a[1], b[0] - a[0]), len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-              const w = Math.tan(Math.min(1.2, 2 * spr)) * len;
-              const gr = bx.createLinearGradient(X(a[0]), Y(a[1]), X(b[0]), Y(b[1]));
-              gr.addColorStop(0, `rgba(${css},${clamp(q * base * 1.6, 0, 0.5)})`);
-              gr.addColorStop(1, `rgba(${css},0)`);
-              bx.fillStyle = gr;
-              bx.beginPath();
-              bx.moveTo(X(a[0]), Y(a[1]));
-              bx.lineTo(X(b[0] - Math.sin(ang) * w), Y(b[1] + Math.cos(ang) * w));
-              bx.lineTo(X(b[0] + Math.sin(ang) * w), Y(b[1] - Math.cos(ang) * w));
-              bx.closePath();
-              bx.fill();
+              const nx = -Math.sin(ang), ny = Math.cos(ang), s0 = a[4] || 0, s1 = Math.hypot(s0, len * Math.tan(Math.min(1.2, spr)));
+              for (const [m, al] of [[3, 0.55], [1.5, 1.05]]) {
+                const w0 = m * s0, w1 = m * s1;
+                const gr = bx.createLinearGradient(X(a[0]), Y(a[1]), X(b[0]), Y(b[1]));
+                gr.addColorStop(0, `rgba(${css},${clamp(q * base * al, 0, 0.4)})`);
+                gr.addColorStop(1, `rgba(${css},0)`);
+                bx.fillStyle = gr;
+                bx.beginPath();
+                bx.moveTo(X(a[0] + nx * w0), Y(a[1] + ny * w0));
+                bx.lineTo(X(b[0] + nx * w1), Y(b[1] + ny * w1));
+                bx.lineTo(X(b[0] - nx * w1), Y(b[1] - ny * w1));
+                bx.lineTo(X(a[0] - nx * w0), Y(a[1] - ny * w0));
+                bx.closePath();
+                bx.fill();
+              }
               continue;
             }
             if (q < 0.004) continue;
@@ -2348,12 +2404,13 @@
             bx.strokeStyle = `rgba(${css},${clamp(q * base, 0, 1)})`;
             bx.lineWidth = 1.4;
             bx.beginPath(); bx.moveTo(X(a[0]), Y(a[1])); bx.lineTo(X(b[0]), Y(b[1])); bx.stroke();
+            } finally { if (clipped) bx.restore(); }
           }
         };
         for (const r of S.rays) {
           if (!r.draw) continue;
           const last = r.path[r.path.length - 1];
-          drawRay(r, r.path.concat([[...segEnd(r), last[2], last[3]]]));
+          drawRay(r, r.path.concat([[...segEnd(r), last[2], last[3]]]), true);
         }
         for (const r of S.dead) drawRay(r, r.path);
         // travelling sparks on the main rays
@@ -2418,6 +2475,30 @@
           bx.shadowBlur = 10;
           bx.beginPath(); bx.moveTo(X(e1[0]), Y(e1[1])); bx.lineTo(X(e2[0]), Y(e2[1])); bx.stroke();
           bx.shadowBlur = 0;
+          // where light lands, the screen lights up in its colour, all along its width
+          const F = S.full, st = S.stats;
+          if (F && st && st.peak > 1e-9 && bright > 0) {
+            const NB = 72, per = F.N / NB, ref = Math.max(st.peak, S.thr);
+            for (let j = 0; j < NB; j++) {
+              const i0 = Math.floor(j * per), i1 = Math.floor((j + 1) * per);
+              let e = 0, cr = 0, cg = 0, cb = 0;
+              for (let i = i0; i < i1; i++) { e += F.E[i]; cr += F.R[i]; cg += F.G[i]; cb += F.B[i]; }
+              const em = e / Math.max(1, i1 - i0);
+              if (em < S.thr * 0.5) continue;
+              const mx = Math.max(cr, cg, cb, 1e-12), css = `${enc(cr / mx)},${enc(cg / mx)},${enc(cb / mx)}`;
+              const al = clamp(0.3 + 0.7 * Math.sqrt(em / ref), 0, 1);
+              const xa = F.x0 + i0 * F.dx, xb = F.x0 + i1 * F.dx;
+              const pa = [D.cx + D.tx * xa, D.cy + D.ty * xa], pb = [D.cx + D.tx * xb, D.cy + D.ty * xb];
+              bx.strokeStyle = `rgba(${css},${(al * 0.3).toFixed(3)})`;
+              bx.lineWidth = 13;
+              bx.lineCap = "butt";
+              bx.beginPath(); bx.moveTo(X(pa[0]), Y(pa[1])); bx.lineTo(X(pb[0]), Y(pb[1])); bx.stroke();
+              bx.strokeStyle = `rgba(${css},${al.toFixed(3)})`;
+              bx.lineWidth = 5;
+              bx.beginPath(); bx.moveTo(X(pa[0]), Y(pa[1])); bx.lineTo(X(pb[0]), Y(pb[1])); bx.stroke();
+            }
+            bx.lineCap = "round";
+          }
           if (S.zoom > 1.0001) {
             const [v0, v1] = viewWindow();
             bx.strokeStyle = "#ffffff";
@@ -2752,6 +2833,23 @@
         }
       }
 
+      // where on the 36 cm screen the light is above the threshold
+      function litTxt(st) {
+        const L = st.lit;
+        if (!L) return "nowhere";
+        if (L.lo <= -SW + 0.2 && L.hi >= SW - 0.2) return "the whole screen";
+        const f = (v) => (v > 0.05 ? "+" : "") + v.toFixed(1);
+        return f(L.lo) + " to " + f(L.hi) + " cm";
+      }
+      // the colours across the lit part of the screen
+      function colTxt(st) {
+        const L = st.lit;
+        if (!L) return "none";
+        if (!L.pure) return "white (all colours mixed)";
+        let t = L.wmax - L.wmin < 25 ? `≈ ${((L.wmin + L.wmax) / 2).toFixed(0)} nm (${colorName((L.wmin + L.wmax) / 2)})` : `${L.wmin.toFixed(0)}–${L.wmax.toFixed(0)} nm (${colorName(L.wmin)} → ${colorName(L.wmax)})`;
+        if (L.mixed) t += " + white";
+        return t;
+      }
       function readoutLine() {
         const st = S.stats;
         if (!st) return "";
@@ -2761,6 +2859,8 @@
         return (
           `<div class="ro2"><span>Peak <b>${fmtE(st.peak)}</b> at ${st.peakX.toFixed(1)} cm</span>` +
           `<span>On screen <b>${fmtP(st.total)}</b> of ${fmtP((P_MAX * S.intensity) / 100)}</span>` +
+          `<span>Lit <b>${litTxt(st)}</b></span>` +
+          `<span>Colours <b>${colTxt(st)}</b></span>` +
           `<span>Centre <b>${c}</b></span>` +
           `<span class="${st.detected ? "sig-on" : "sig-off"}">${st.detected ? "● SIGNAL" : "○ NO SIGNAL"}</span></div>`
         );
