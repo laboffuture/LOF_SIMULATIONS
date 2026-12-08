@@ -1184,7 +1184,7 @@
             <span class="dial-sub" id="dialSub">log scale · 160 – 60,000 km</span>
           </div>
           <div id="dialWrap">
-            <input type="range" id="altDial" min="0" max="1000" step="1" value="0" aria-label="Altitude" disabled />
+            <input type="range" id="altDial" min="0" max="1000" step="1" value="0" aria-label="Altitude" />
             <div class="ticks" id="dialTicks"></div>
             <div class="types" id="dialTypes"></div>
           </div>
@@ -1276,11 +1276,12 @@
       <div class="ovl" id="ovlFall">
         <div class="ovl-h">Why doesn't it fall?</div>
         <div class="ovl-body">
+          <p id="fallNow" style="color: var(--text-primary, #e8eef8)"></p>
           <p>Gravity pulls a satellite toward Earth's centre all the time. It <b>is</b> falling.</p>
           <p>Moving in a circle needs a centre-seeking force. For a satellite, gravity is that force. If the satellite moves sideways fast enough, the ground curves away beneath it as fast as it falls, so it keeps falling around the Earth instead of into it.</p>
           <div class="formula">F = GMm / r²  =  m v² / r<br /><span class="d">→</span> v = √(GM / r)    T = 2π√(a³ / GM)</div>
           <p style="margin-top: 10px">Gravity depends only on distance, so the altitude fixes the speed and the period.</p>
-          <button class="ovl-btn" id="fallOk">Got it · unlock the altitude dial</button>
+          <button class="ovl-btn" id="fallOk">Got it</button>
         </div>
       </div>
       <div class="ovl" id="ovlInsight">
@@ -1352,7 +1353,7 @@
           selected: null,
           showRot: true,
           showGround: false,
-          unlocked: false,
+          unlocked: true,
           seenForGround: new Set(),
           shown: new Set(),
           trails: { you: [], iss: [], gps: [], geo: [] },
@@ -1454,13 +1455,18 @@
         }
         $("insOk").onclick = showNext;
 
-        // "Why doesn't it fall?" comes first; the dial is locked until it's dismissed
-        $("scrim").classList.add("show");
-        $("ovlFall").classList.add("show");
+        // "Why doesn't it fall?" waits until you have moved your satellite: the first time you let go of the
+        // altitude dial it explains what you just saw, with your own satellite's speed and period in it
+        function showFall() {
+          if (S.shown.has("fall") || $("ovlInsight").classList.contains("show")) return;   // (another card is open: next time)
+          S.shown.add("fall");
+          const y = youNow();
+          $("fallNow").innerHTML = `You just put your satellite at <b>${fmtKm(alt())} km</b>: it now moves at <b>${y.v.toFixed(2)} km/s</b> and goes round once every <b>${fmtDur(y.T)}</b>.`;
+          $("scrim").classList.add("show");
+          $("ovlFall").classList.add("show");
+        }
         $("fallOk").onclick = () => {
           $("ovlFall").classList.remove("show");
-          S.unlocked = true;
-          $("altDial").disabled = false;
           showNext();
         };
 
@@ -1522,9 +1528,8 @@
         dial.addEventListener("pointerdown", () => {
           if (S.unlocked && S.selected) fireInsight("altitude");
         });
+        dial.addEventListener("change", showFall);
         dial.addEventListener("input", () => {
-          // the main lesson: shown on the first drag of every session, reference selected or not
-          fireInsight("altitude");
           const h = dialToAlt(+dial.value);
           S.radius = RE;
           S.a = RE + h;
