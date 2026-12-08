@@ -914,6 +914,14 @@
         width: 40px;
         height: 40px;
       }
+      .scrap-icon.todo { border-style: dashed; opacity: 0.86; }
+      .scrap-icon.todo .scrap-icon-name { color: var(--dim); letter-spacing: 0.15em; }
+      .scrap-icon.hunting { border: 1px solid var(--glow-gold); opacity: 1; box-shadow: 0 0 12px rgba(255, 212, 92, 0.4); }
+      .scrap-icon-txt { display: flex; flex-direction: column; gap: 3px; }
+      .scrap-icon-tier { font-family: var(--body); font-size: 11px; font-weight: 600; color: var(--dim); }
+      .scrap-icon-tier.t1 { color: #6fd6a0; }
+      .scrap-icon-tier.t2 { color: #ffd45c; }
+      .scrap-icon-tier.t3 { color: #ff8a7a; }
       .scrap-icon-name {
         font-family: var(--head);
         font-size: 11px;
@@ -1767,7 +1775,7 @@
               lines of the sky.
             </li>
             <li>
-              From <b>Round 5</b> the sky no longer moves to the target for
+              On <b>Medium</b> and <b>Hard</b> cards the sky no longer moves to the target for
               you. Use the clue on the card, such as
               <b>Look near RA 7h 00m, Dec +25°</b>, with the readout and the
               grid. <b>Take me there</b> is there if you get stuck.
@@ -1775,12 +1783,13 @@
             <li>
               When the shape is complete, its name appears and the
               constellation twirls. A card follows with a sky fact and a table
-              of its stars; tap a row to ring that star in gold. Later rounds add
-              one quick question. Press <b>Next Target</b> to hunt the next one.
+              of its stars; tap a row to ring that star in gold. Hard cards add
+              one quick question. Press <b>Next Card</b> to hunt the next card still to find, or tap any card in the strip.
             </li>
             <li>
-              Each find is saved in the <b>Star-Map Scrapbook</b> at the bottom
-              (18 to collect) and is kept on this device. Tap one, or step
+              All <b>18 constellation cards</b> are in the strip at the bottom from the start, shuffled into
+              a new order each time you open or reset the sim. Hunt them in <b>any order</b>: tap a card to make it
+              your target. Each find turns its card into a scrapbook entry, kept on this device. Tap one, or step
               through them with the <b>&#8249; &#8250;</b> buttons, to see its
               card. Tap a star's row and the sky turns to that star.
             </li>
@@ -1797,8 +1806,8 @@
               once.
             </li>
             <li>
-              Later rounds show fainter stars, so the shapes get harder to
-              spot.
+              Medium and Hard cards show fainter stars, so their shapes are harder to
+              spot. The colour under each card's name tells you which it is.
             </li>
           </ol>
         </div>
@@ -1883,7 +1892,7 @@
         <div id="cornerControl">
           <button type="button" class="corner-btn" id="hintBtn">Hint</button>
           <button type="button" class="corner-btn" id="gridBtn" aria-pressed="false">Grid</button>
-          <button type="button" class="corner-btn" id="resetBtn" title="Clear the scrapbook and start again from Round 1">&#8634; Reset</button>
+          <button type="button" class="corner-btn" id="resetBtn" title="Clear your found cards and shuffle the deck">&#8634; Reset</button>
           <div class="grid-prompt" id="gridPrompt" hidden>Try the <b>Grid</b>: it draws the address lines of the sky.</div>
         </div>
 
@@ -1948,7 +1957,7 @@
       <div id="bottomStrip">
         <div class="scrapbook-header">
           <div class="scrapbook-lead">
-            <span class="scrapbook-title">Star-Map Scrapbook</span>
+            <span class="scrapbook-title">Constellation Cards · tap any card to hunt it</span>
             <div class="scrapbook-nav">
               <button type="button" class="corner-btn nav-btn" id="recallPrevBtn" title="Previous found constellation" aria-label="Previous found constellation" disabled>&#8249;</button>
               <button type="button" class="corner-btn nav-btn" id="recallNextBtn" title="Next found constellation" aria-label="Next found constellation" disabled>&#8250;</button>
@@ -1970,7 +1979,7 @@
             <span class="switch-text">All<br />shapes</span>
           </label>
           <span class="scrapbook-empty" id="emptyScrapbookMsg">
-            Found constellations will appear here. Pan the sky and connect stars to add them to your scrapbook!
+            Your constellation cards are being dealt…
           </span>
         </div>
       </div>
@@ -2000,7 +2009,7 @@
             <div class="check-opts" id="checkOptions"></div>
             <div class="check-feedback" id="checkFeedback" aria-live="polite"></div>
           </div>
-          <button type="button" class="ovl-btn" id="nextTargetBtn">Next Target &rarr;</button>
+          <button type="button" class="ovl-btn" id="nextTargetBtn">Next Card &rarr;</button>
         </div>
       </div>
     </div>
@@ -3444,7 +3453,8 @@
           hideStarInfo();
           markStarOnLegend(null);
 
-          targetTierLabel.textContent = `Round ${state.currentTargetIndex + 1} • Tier ${target.tier}`;
+          const pos = state.deckOrder ? state.deckOrder.indexOf(target.id) + 1 : state.currentTargetIndex + 1;
+          targetTierLabel.textContent = `Card ${pos} of ${CONSTELLATIONS.length} • ${{ 1: "Easy", 2: "Medium", 3: "Hard" }[target.tier]}`;
           updateTargetCardName();
           drawShapePreview(targetPreviewCtx, targetPreviewCanvas.width, targetPreviewCanvas.height, target);
 
@@ -4406,56 +4416,102 @@
           activeQuestion = null;
           pulse = null;
           state.shapeReveal = null;
-          if (state.currentTargetIndex < CONSTELLATIONS.length - 1) {
-            setTargetIndex(state.currentTargetIndex + 1, true);
-          } else {
-            setTargetIndex(0, true);
-          }
+          const id = nextUnfoundId();
+          if (id) huntCard(id);
         });
 
         /* ================= STAR-MAP SCRAPBOOK ================= */
         const scrapbookTicks = {};
         const scrapbookItems = {};
 
-        function addConstellationToScrapbook(constell) {
-          if (emptyScrapbookMsg) {
-            emptyScrapbookMsg.style.display = "none";
-          }
-
-          collectedCount.textContent = state.completedConstellations.length;
-
-          const item = document.createElement("div");
-          item.className = "scrap-icon";
-          item.title = `Revisit ${constell.name}` + (state.hintedIds.includes(constell.id) ? " (found with a hint)" : "");
-
-          const thumb = document.createElement("div");
-          thumb.className = "scrap-icon-thumb";
-          const thumbCanvas = document.createElement("canvas");
-          thumbCanvas.width = 80;
-          thumbCanvas.height = 80;
-          drawShapePreview(thumbCanvas.getContext("2d"), 80, 80, constell);
-          thumb.appendChild(thumbCanvas);
-
-          const nameSpan = document.createElement("span");
-          nameSpan.className = "scrap-icon-name";
-          nameSpan.textContent = constell.name;
-
-          // Small tick once the Tier 3 check question has been answered.
-          const tick = document.createElement("span");
-          tick.className = "scrap-tick";
-          tick.hidden = true;
-          scrapbookTicks[constell.id] = tick;
-          scrapbookItems[constell.id] = item;
-
-          item.appendChild(thumb);
-          item.appendChild(nameSpan);
-          item.appendChild(tick);
-
-          item.addEventListener("click", () => {
-            openRecallModal(constell);
+        // The deck: all 18 constellation cards are laid out from the start, in a new random order every
+        // time the page loads (or is reset). Tap any card to hunt that constellation, in any order you like;
+        // once found, the card turns into its scrapbook entry (tap it to see its sky fact and star table).
+        const TIER_WORD = { 1: "Easy", 2: "Medium", 3: "Hard" };
+        function shuffled(a) {
+          const b = a.slice();
+          for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; }
+          return b;
+        }
+        state.deckOrder = shuffled(CONSTELLATIONS.map((c) => c.id));
+        const deckNames = {};
+        function buildDeck() {
+          if (emptyScrapbookMsg) emptyScrapbookMsg.style.display = "none";
+          state.deckOrder.forEach((id, k) => {
+            const constell = CONSTELLATIONS.find((c) => c.id === id);
+            const item = document.createElement("div");
+            item.className = "scrap-icon todo";
+            item.title = `Card ${k + 1}: hunt this constellation (${TIER_WORD[constell.tier]}, Tier ${constell.tier})`;
+            const thumb = document.createElement("div");
+            thumb.className = "scrap-icon-thumb";
+            const thumbCanvas = document.createElement("canvas");
+            thumbCanvas.width = 80;
+            thumbCanvas.height = 80;
+            drawShapePreview(thumbCanvas.getContext("2d"), 80, 80, constell);
+            thumb.appendChild(thumbCanvas);
+            const txt = document.createElement("span");
+            txt.className = "scrap-icon-txt";
+            const nameSpan = document.createElement("span");
+            nameSpan.className = "scrap-icon-name";
+            nameSpan.textContent = "? ? ?";
+            const tierSpan = document.createElement("span");
+            tierSpan.className = "scrap-icon-tier t" + constell.tier;
+            tierSpan.textContent = TIER_WORD[constell.tier];
+            txt.appendChild(nameSpan);
+            txt.appendChild(tierSpan);
+            const tick = document.createElement("span");
+            tick.className = "scrap-tick";
+            tick.hidden = true;
+            scrapbookTicks[id] = tick;
+            scrapbookItems[id] = item;
+            deckNames[id] = nameSpan;
+            item.appendChild(thumb);
+            item.appendChild(txt);
+            item.appendChild(tick);
+            item.addEventListener("click", () => {
+              if (state.completedConstellations.includes(id)) openRecallModal(constell);
+              else huntCard(id);
+            });
+            scrapbookTrack.appendChild(item);
           });
+          markHunting();
+        }
+        // Start hunting a card: whatever was open (the discovery card, a scrapbook card) is put away.
+        function huntCard(id) {
+          completionOverlay.classList.remove("show");
+          skyBar.classList.remove("coach");
+          completionOverlay.style.paddingBottom = "";
+          stopRevealAnimation();
+          activeQuestion = null;
+          pulse = null;
+          state.shapeReveal = null;
+          closeRecallCard();
+          setTargetIndex(CONSTELLATIONS.findIndex((c) => c.id === id), true);
+          markHunting();
+        }
+        function markHunting() {
+          const cur = getCurrentTarget().id;
+          Object.keys(scrapbookItems).forEach((id) => scrapbookItems[id].classList.toggle("hunting", id === cur && !state.completedConstellations.includes(id)));
+          const item = scrapbookItems[cur];
+          if (item && item.scrollIntoView) item.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
+        }
+        // The next card still to find, going on round the deck from the current one.
+        function nextUnfoundId() {
+          const order = state.deckOrder, at = order.indexOf(getCurrentTarget().id);
+          for (let k = 1; k <= order.length; k++) {
+            const id = order[(at + k) % order.length];
+            if (!state.completedConstellations.includes(id)) return id;
+          }
+          return null;
+        }
 
-          scrapbookTrack.appendChild(item);
+        function addConstellationToScrapbook(constell) {
+          collectedCount.textContent = state.completedConstellations.length;
+          const item = scrapbookItems[constell.id];
+          if (!item) return;
+          item.classList.remove("todo", "hunting");
+          item.title = `Revisit ${constell.name}` + (state.hintedIds.includes(constell.id) ? " (found with a hint)" : "");
+          deckNames[constell.id].textContent = constell.name;
           recallPrevBtn.disabled = false;
           recallNextBtn.disabled = false;
           updateScrapbookTick(constell.id);
@@ -4941,13 +4997,15 @@
 
           // Rebuild the scrapbook from saved progress and carry on at the first unfound constellation.
           const saved = state.completedConstellations.slice();
+          const first = state.deckOrder.find((id) => !saved.includes(id)) || state.deckOrder[0];
+          setTargetIndex(CONSTELLATIONS.findIndex((c) => c.id === first), true);
+          buildDeck();
           state.completedConstellations = [];
           saved.forEach((id) => {
             state.completedConstellations.push(id);
             addConstellationToScrapbook(CONSTELLATIONS.find((c) => c.id === id));
           });
-          const next = CONSTELLATIONS.findIndex((c) => !saved.includes(c.id));
-          setTargetIndex(next === -1 ? 0 : next, true);
+          markHunting();
           updateShapeToggles();
 
           // One-time nudge to try the grid, which starts switched off in Tier 1.
