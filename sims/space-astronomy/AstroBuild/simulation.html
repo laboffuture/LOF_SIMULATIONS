@@ -965,8 +965,11 @@
             <li>
               As an astronaut, press <b>F</b> (or <b>USE</b>) near equipment to
               run on the treadmill, eat, sleep, use the radio, water plants and
-              more, to open or close a hatch, or to say hi to the crew. Press
-              <b>G</b> to let go of a pen and watch it float.
+              more: each job has steps to follow and ends with a real result. Press <b>F</b>
+              to open or close a hatch, or to say hi to the crew. Press
+              <b>G</b> to let go of a pen and watch it float, or <b>B</b> to squeeze a
+              ball of water out of your bottle (press <b>B</b> again up close to drink it).
+              Kibo is walk-only: you put your feet down in the foot loops as you go in.
             </li>
             <li>
               The <b>Station Map</b> (top right) shows where you are, which
@@ -1084,6 +1087,7 @@
           <div class="padcol">
             <button type="button" class="pk use" id="useBtn" disabled>F<small>USE</small></button>
             <button type="button" class="pk" id="penBtn">G<small>PEN</small></button>
+            <button type="button" class="pk" id="waterBtn" title="Squeeze a ball of water out of your bottle">B<small>WATER</small></button>
           </div>
         </div>
         <div id="hintbar">Drag a part from the tray onto a <b>glowing dot</b>. Drag on empty space to turn the view.</div>
@@ -2403,6 +2407,7 @@
           for (const [a, b] of parts) if (b - a > 0.3) runs.push([a, b, side]);
         }
         for (const [x0, x1, side] of runs) railRun(ctx, x0, x1, side);
+        ctx.props.railRuns = runs;   // (the hands of a floating astronaut hold on to these)
       }
       function railRun(ctx, x0, x1, side) {
         for (const y of [ctx.dY + 0.36, ctx.dY + 1.55]) {
@@ -4789,6 +4794,7 @@
         a.root.position.copy(sv.pos); a.root.rotation.y = sv.rot;
         for (const k of POSE_KEYS) { a.cur[k] = sv.cur[k]; if (a.vel) a.vel[k] = sv.vel[k]; }
         applyPose(a, name, t);
+        if (a === player) ikApply(a);
         if (sv.had) { a.caps.set(a.capsSave); a.cbox.set(a.cboxSave); } else figCaps(a);
       }
       // the same, with a body shifted by v (the limbs as they are): for trying a slide past someone
@@ -5369,6 +5375,7 @@
         if (MOVE_KEYS.has(k)) { KEYS.add(k); e.preventDefault(); }
         else if (k === "KeyF" && !e.repeat) { e.preventDefault(); useAction(); }
         else if (k === "KeyG" && !e.repeat) { e.preventDefault(); penAction(); }
+        else if (k === "KeyB" && !e.repeat) { e.preventDefault(); waterAction(); }
         else if (k === "KeyI" && !e.repeat && S.eva) { e.preventDefault(); if ($("factCard").classList.contains("show")) hideFact(); else showFact("quest", { title: "Spacewalks", body: EVA_FACT, buttons: [] }); }
         else if (k === "KeyV" && !e.repeat) { e.preventDefault(); setCam(CAM.mode === "eyes" ? "behind" : "eyes"); }
         else if (k === "KeyI" && !e.repeat && PL.mod) {
@@ -5391,6 +5398,7 @@
       });
       $("useBtn").addEventListener("click", () => useAction());
       $("penBtn").addEventListener("click", () => penAction());
+      $("waterBtn").addEventListener("click", () => waterAction());
       const _f = new THREE.Vector3(), _r = new THREE.Vector3(), _acc = new THREE.Vector3(), _np = new THREE.Vector3(), _t3 = new THREE.Vector3();
       const UP = V3(0, 1, 0);
       const PROBES = [V3(1, 0, 0), V3(-1, 0, 0), V3(0, 1, 0), V3(0, -1, 0), V3(0, 0, 1), V3(0, 0, -1), V3(0.7, -0.7, 0), V3(-0.7, -0.7, 0), V3(0, -0.7, 0.7), V3(0, -0.7, -0.7)];
@@ -5701,6 +5709,126 @@
         return hit;
       }
       const _plNp = V3(), _plDv = V3();
+      /* ---- hands that really hold and touch things ----
+         Whatever a job (or a handrail beside you) needs a hand on asks for it each frame with grip(); the arm
+         then reaches there with a two-bone bend (shoulder and elbow), easing in from its pose and back out
+         when nothing asks any more. So a held thing is always in the hands, never floating beside them. */
+      const IK = { lean: 0, leanV: null, want: [false, false], w: [0, 0], pt: [V3(), V3()], cur: [V3(), V3()], pole: [V3(), V3()], hasPole: [false, false], wrist: [0, 0], live: [false, false] };
+      const _ikM = new THREE.Matrix4(), _ikB = new THREE.Matrix4(), _ikQ = new THREE.Quaternion(), _ikT = V3(), _ikD = V3(), _ikP = V3(), _ikU = V3(), _ikF = V3(), _ikZ = V3(), _ikY = V3(), _ikX = V3(), _ikG = V3(), _ikQ2 = new THREE.Quaternion();
+      function grip(i, w, pole, wrist) {
+        IK.want[i] = true; IK.pt[i].copy(w);
+        IK.hasPole[i] = !!pole; if (pole) IK.pole[i].copy(pole);
+        IK.wrist[i] = wrist || 0;
+      }
+      // both hands on something, one on each side of a point (half: how far each hand is from it, across the chest)
+      function gripBoth(w, half, wrist) {
+        player.chest.getWorldQuaternion(_ikQ2); _ikG.set(1, 0, 0).applyQuaternion(_ikQ2);
+        const h = half == null ? 0.055 : half;
+        grip(0, _ikT.copy(w).addScaledVector(_ikG, h), null, wrist);
+        grip(1, _ikT.copy(w).addScaledVector(_ikG, -h), null, wrist);
+      }
+      // a hand on the near side of something (r: how far in from its middle, toward your chest)
+      function gripNear(i, obj, r, wrist) {
+        obj.getWorldPosition(_ikT); player.chest.getWorldPosition(_ikG);
+        _ikG.sub(_ikT); const l = _ikG.length(); if (l > 1e-4) _ikT.addScaledVector(_ikG, (r || 0) / l);
+        grip(i, _ikT, null, wrist);
+      }
+      function gripAt(i, obj, x, y, z, wrist) { obj.updateWorldMatrix(true, false); grip(i, obj.localToWorld(_ikT.set(x, y, z)), null, wrist); }
+      function solveArm(a, i, T, k, poleW, wrist) {
+        const A = a.arms[i], ch = A.sh.parent;
+        ch.updateWorldMatrix(true, false);
+        _ikM.copy(ch.matrixWorld).invert();
+        const t = _ikT.copy(T).applyMatrix4(_ikM), S = A.sh.position;
+        const L1 = A.el.position.length(), L2 = A.wr.position.length() + 0.085;
+        const d = _ikD.subVectors(t, S);
+        let D = d.length();
+        if (D < 1e-4) return;
+        d.divideScalar(D);
+        D = clamp(D, Math.abs(L1 - L2) + 0.02, L1 + L2 - 0.004);
+        // the elbow points out and down, as when you hold something in front of you
+        const p = _ikP;
+        if (poleW) p.copy(poleW).transformDirection(_ikM); else p.set(A.sx * 0.6, -1, -0.3);
+        p.addScaledVector(d, -p.dot(d));
+        if (p.lengthSq() < 1e-6) p.set(0, 0, -1).addScaledVector(d, -d.z);
+        p.normalize();
+        const ca = clamp((L1 * L1 + D * D - L2 * L2) / (2 * L1 * D), -1, 1), sa = Math.sqrt(1 - ca * ca);
+        const u = _ikU.copy(d).multiplyScalar(ca).addScaledVector(p, sa);               // the upper arm
+        const f = _ikF.copy(d).multiplyScalar(D).addScaledVector(u, -L1).normalize();   // the forearm
+        const z = _ikZ.copy(f).addScaledVector(u, -f.dot(u));
+        if (z.lengthSq() < 1e-8) z.copy(p);
+        z.normalize();
+        const y = _ikY.copy(u).negate(), x = _ikX.crossVectors(y, z);
+        _ikB.makeBasis(x, y, z); _ikQ.setFromRotationMatrix(_ikB);
+        const bend = Math.acos(clamp(u.dot(f), -1, 1));
+        A.sh.quaternion.slerp(_ikQ, k);
+        A.el.rotation.set(A.el.rotation.x + (-bend - A.el.rotation.x) * k, 0, 0);
+        A.wr.rotation.set(A.wr.rotation.x + ((wrist || 0) - A.wr.rotation.x) * k, 0, 0);
+      }
+      function ikTick(dt) {
+        const any = IK.want[0] || IK.want[1];
+        if (any && IK.leanV != null) IK.lean = clamp(IK.lean + clamp(IK.leanV, -0.12, 0.12) * dt * 7, 0, 0.62);
+        else IK.lean = Math.max(0, IK.lean - IK.lean * Math.min(1, dt * 3) - dt * 0.02);
+        for (let i = 0; i < 2; i++) {
+          const tw = IK.want[i] ? 1 : 0;
+          // (the target glides, so a hand never jumps from one thing to the next)
+          if (IK.want[i]) { if (IK.w[i] <= 0) IK.cur[i].copy(IK.pt[i]); else IK.cur[i].lerp(IK.pt[i], Math.min(1, dt * 14)); }
+          IK.w[i] += (tw - IK.w[i]) * Math.min(1, dt * (tw ? 7 : 4.5));
+          if (IK.w[i] < 0.003 && !tw) IK.w[i] = 0;
+        }
+      }
+      const _ikS = V3(), _ikV = V3();
+      function ikApply(a) {
+        // lean in toward a far target: floating, the whole body tips; feet on the floor, you bend at the waist and they stay put
+        if (IK.lean > 0.002) {
+          if (S.moveMode === "walk" && !S.eva) a.chest.rotation.x += IK.lean * 1.15; else a.body.rotation.x += IK.lean;
+          a.body.updateWorldMatrix(true, true);
+        }
+        // (how far short of each target the arms are, so the lean can grow or ease off next frame)
+        let ex = -1;
+        a.chest.getWorldQuaternion(_ikQ2); _ikV.set(0, 0, 1).applyQuaternion(_ikQ2);
+        for (let i = 0; i < 2; i++) {
+          if (IK.w[i] < 0.3) continue;
+          a.arms[i].sh.getWorldPosition(_ikS);
+          const d = _ikS.distanceTo(IK.cur[i]) - 0.43;
+          if (_ikG.subVectors(IK.cur[i], _ikS).dot(_ikV) > 0) ex = Math.max(ex, d);
+        }
+        IK.leanV = ex;
+        for (let i = 0; i < 2; i++) if (IK.w[i] > 0) solveArm(a, i, IK.cur[i], ease(Math.min(1, IK.w[i])), IK.hasPole[i] ? IK.pole[i] : null, IK.wrist[i]);
+      }
+      function ikEnd() { IK.want[0] = IK.want[1] = false; }
+      // the handrails along every walkway, in each module's own frame
+      const RAILS = [];
+      for (const k of ALL_KEYS) {
+        const P = PIECES[k];
+        if (!P || !P.props || !P.props.railRuns) continue;
+        for (const [x0, x1, s] of P.props.railRuns) for (const y of [P.dY + 0.36, P.dY + 1.55]) RAILS.push({ m: k, x0: x0 + 0.05, x1: x1 - 0.05, y, z: s * (AISLE - 0.085) });
+      }
+      const _rl = V3(), _rS = V3();
+      // the closest point on a handrail to a point (world), if it is within reach
+      function nearRail(from, maxD, out) {
+        let best = maxD, hit = false;
+        for (const R of RAILS) {
+          if (!S.placed.has(R.m)) continue;
+          const g = PIECES[R.m].group;
+          g.worldToLocal(_rl.copy(from));
+          if (Math.abs(_rl.z - R.z) > maxD || Math.abs(_rl.y - R.y) > maxD) continue;
+          const x = clamp(_rl.x, R.x0, R.x1), d = Math.hypot(_rl.x - x, _rl.y - R.y, _rl.z - R.z);
+          if (d < best) { best = d; hit = true; g.localToWorld(out.set(x, R.y, R.z)); }
+        }
+        return hit ? best : -1;
+      }
+      // floating still beside a wall, one hand holds the handrail (as astronauts do, so they don't drift off)
+      const _rH = [V3(), V3()];
+      function railHold() {
+        let bi = -1, bd = 1e9;
+        for (let i = 0; i < 2; i++) {
+          player.arms[i].sh.getWorldPosition(_rS);
+          const d = nearRail(_rS, i === PL.railHand ? 0.47 : 0.42, _rH[i]);
+          if (d >= 0 && d + (i === PL.railHand ? -0.05 : 0) < bd) { bd = d; bi = i; }
+        }
+        PL.railHand = bi;
+        if (bi >= 0) grip(bi, _rH[bi], null, 0.25);
+      }
       function updatePlayer(dt) {
         PL.t += dt;
         // (you cannot push into a crew member either: see the check after the move)
@@ -5722,6 +5850,7 @@
           }
         }
         let pose = "float";
+        kiboCheck();
         if (PL.act) pose = updateActivity(dt);
         else if (PL.ret) {
           const T = PL.ret;
@@ -5730,6 +5859,7 @@
           alongPath(T.path, ease(k) * T.plen, PL.pos);
           if (k >= 1) { PL.ret = null; if (S.moveMode === "walk") PL.feet = floorAt(PL.mod, PL.pos); }
         } else if (PL.transit) pose = updateTransit(dt);
+        else if (PL.kland) pose = kiboLand(dt);
         else {
           const fwd = (KEYS.has("KeyW") ? 1 : 0) - (KEYS.has("KeyS") ? 1 : 0);
           const str = (KEYS.has("KeyD") ? 1 : 0) - (KEYS.has("KeyA") ? 1 : 0);
@@ -5949,7 +6079,10 @@
         // squeezing past someone: elbows in, so your own arms don't push into them
         if (player.roomT > 0) player.roomT -= dt;
         if (free && (PL.stuckT > 0.2 || PL.yieldT > 0 || PL.bumpT > 0)) player.roomT = 1;
+        if (!PL.act && !PL.transit && !walk && (pose === "float" || pose === "lookabout") && PL.vel.length() < 0.2) railHold(); else PL.railHand = -1;
+        handsExtra(dt);
         animateAstronaut(player, pose, PL.t, dt, PL.speed || 0);
+        ikTick(dt); ikApply(player); ikEnd();
         figCaps(player);
         if (free) {
           const pen1 = figPenAll(player);
@@ -6238,10 +6371,10 @@
       const L = (k) => COMP[k].L;
       const ACT_DEFS = [
         { id: "treadmill", m: "zvezda", at: [-3.0, deckY(2.1) + 0.5, 0], r: 1.5, label: "Run on the treadmill",
-          pose: "run", spot: [-3.0, standY("zvezda", 0.24), 0], face: [-1, 0, 0],
+          pose: "run", spot: [-3.0, standY("zvezda", 0.24), 0], face: [-1, 0, 0], task: "treadmill",
           fact: ["Treadmill", "Bungee cords clip your harness to the treadmill. Without them you would bounce off with every step. Astronauts exercise about 2 hours a day so their bones and muscles stay strong."] },
         { id: "bike", m: "zvezda", at: [-0.4, deckY(2.1) + 0.9, 0], r: 1.4, label: "Ride the exercise bike",
-          pose: "bike", spot: [-0.1, deckY(2.1) + 1.04, 0], face: [-1, 0, 0],
+          pose: "bike", spot: [-0.1, deckY(2.1) + 1.04, 0], face: [-1, 0, 0], task: "bike",
           fact: ["Exercise bike", "There's no seat to sit on: you clip your shoes to the pedals and push against a strap, so your legs work while the rest of you floats."] },
         { id: "window", m: "zvezda", at: [1.6, deckY(2.1) + 0.25, 0], r: 1.5, label: "Photograph Earth (camera game)",
           pose: "look", spot: [1.25, deckY(2.1) + 1.25, 0], spotWalk: [0.98, standY("zvezda"), 0], face: [1, 0, 0], task: "photo",
@@ -6250,13 +6383,13 @@
           pose: "hold", spot: [-1.02, standY("unity"), 0], face: [1, 0, 0], task: "drink",
           fact: ["Drinks", "Drinks come as powder in pouches. Water is added through the straw, and you sip it so it can't float away."] },
         { id: "meal", m: "unity", at: [0, deckY(2.25) + 0.85, 0], r: 1.6, label: "Eat a meal at the galley table",
-          pose: "eat", spot: null, face: null,
+          pose: "hold", spot: null, face: null, task: "meal",
           fact: ["Galley", "Food comes in pouches and cans, held to the table with velcro. Tortillas replace bread, because bread crumbs float into the equipment and into people's eyes."] },
         { id: "sleepA", m: "harmony", at: [2.25, deckY(2.2) + 1.1, -(AISLE - 0.1)], r: 1.3, label: "Sleep in a crew cabin",
-          pose: "sleep", spot: cabinSpot("harmony", 1), face: [0, 0, 1],
+          pose: "sleep", spot: cabinSpot("harmony", 1), face: [0, 0, 1], task: "sleep",
           fact: ["Crew cabin", "Each astronaut has a cabin the size of a phone box, with a sleeping bag tied to the wall. With no 'down', you can sleep standing up, sideways or upside down."] },
         { id: "sleepB", m: "harmony", at: [-2.25, deckY(2.2) + 1.1, AISLE - 0.1], r: 1.3, label: "Sleep in a crew cabin",
-          pose: "sleep", spot: cabinSpot("harmony", 2), face: [0, 0, -1], factOf: "sleepA" },
+          pose: "sleep", spot: cabinSpot("harmony", 2), face: [0, 0, -1], factOf: "sleepA", task: "sleep" },
         { id: "glovebox", m: "destiny", at: [0.95, deckY(2.15) + 1.25, 0.8], r: 1.4, label: "Flame experiment in the glovebox",
           pose: "glove", spot: [0.95, standY("destiny"), 0.16], face: [0, 0, 1], task: "glovebox",
           fact: ["Science glovebox", "Experiments are sealed inside the box and handled through the glove ports, so no loose liquid, flame or powder can escape into the cabin air."] },
@@ -6264,7 +6397,7 @@
           pose: "talk", spot: [RADIO_X + 0.4, standY("columbus"), 0.22], face: [0, 0, 1], task: "radio",
           fact: ["Ham radio", "Schools book a 10-minute radio call as the station passes overhead. That's as long as it stays above their horizon."] },
         { id: "plants", m: "kibo", at: [PLANT_X, deckY(2.2) + 1.1, -(AISLE - 0.15)], r: 1.4, label: "Grow plants (water + time-lapse)",
-          pose: "reach", spot: [PLANT_X + 0.35, standY("kibo"), -0.26], face: [0, 0, -1], task: "plants",
+          pose: "reach", spot: [PLANT_X + 0.3, standY("kibo"), -0.42], face: [0, 0, -1], task: "plants",
           fact: ["Plant chamber", "Roots grow away from the grow light and shoots grow toward it: with no 'down' to sense, light is the only guide. Water is fed slowly into the soil pillows, because a floating blob would drift off."] },
         { id: "airlock", m: "kibo", at: [L("kibo") / 2 - 0.4, HATCH_Y + 0.25, 0], r: 1.7, label: "Send an experiment outside (airlock)",
           pose: "hold", spot: [L("kibo") / 2 - 1.25, standY("kibo"), 0], face: [1, 0, 0], task: "airlock",
@@ -6402,6 +6535,7 @@
         return out.copy(pts[pts.length - 1]);
       }
       function startActivity(a) {
+        if (a.factOf && !a.fact) a.fact = ACTS.find((x) => x.id === a.factOf).fact;
         const back = PL.pos.clone(), backYaw = PL.yaw;
         let spot = (S.moveMode === "walk" && a.spotWalk) || a.spot, face = a.face, path = null;
         if (a.id === "meal") {
@@ -6522,8 +6656,9 @@
         if (S.egress) return;
         if (S.eva) { setHint("No pens outside! Anything let go of out here floats off and becomes space junk, so every tool is tethered.", true); return; }
         if (!S.exploring || PL.transit) return;
+        if (pen.catchT != null) return;
         if (pen.g.visible && pen.g.position.distanceTo(PL.pos) < 1.3) {
-          pen.g.visible = false;
+          pen.catchT = 0; pen.vel.set(0, 0, 0); pen.spin.set(0, 0, 0);
           setHint("Caught it! On the station, loose things are tethered or velcroed down so they don't drift away.");
           return;
         }
@@ -6536,8 +6671,179 @@
         noteAct("pen");
         setHint("You let go of the pen and it just floats there, drifting with the tiny push your fingers gave it. Press <b>G</b> near it to catch it.");
       }
+      /* ---- a water bottle (B): squeeze out a ball of water and watch it float; drink it, or wipe it up ---- */
+      const WB = (() => {
+        const bottle = new THREE.Group();
+        const shell = new THREE.Mesh(cylAt(0.032, 0.032, 0.15, 16, 0, 0, 0), new THREE.MeshStandardMaterial({ color: 0xd6f0ff, roughness: 0.08, transparent: true, opacity: 0.45, depthWrite: false }));
+        shell.renderOrder = 2; bottle.add(shell);
+        const wat = jm(cylAt(0.028, 0.028, 0.11, 14, 0, 0, 0), 0x6fc3ff, { rough: 0.15 }); wat.geometry.translate(0, 0.055, 0); wat.position.y = -0.07; bottle.add(wat);
+        bottle.add(jm(cylAt(0.02, 0.027, 0.03, 14, 0, 0.09, 0), 0x2f3542));
+        bottle.add(jm(cylAt(0.007, 0.007, 0.025, 8, 0, 0.115, 0), 0xf2c14e));
+        bottle.visible = false; station.add(bottle);
+        const ball = new THREE.Mesh(new THREE.SphereGeometry(0.04, 24, 16), new THREE.MeshStandardMaterial({ color: 0xd8f0ff, roughness: 0.03, metalness: 0.1, transparent: true, opacity: 0.58, depthWrite: false }));
+        ball.renderOrder = 3; ball.visible = false; station.add(ball);
+        return { bottle, wat, ball, vel: V3(), t: 0, phase: null, ax: null, full: 1 };
+      })();
+      const _wbA = V3(), _wbB = V3(), _wbQ = new THREE.Quaternion(), _wbQ2 = new THREE.Quaternion();
+      function mouthSt(out) { player.head.updateWorldMatrix(true, false); return station.worldToLocal(player.head.localToWorld(out.set(0, 0.075, 0.11))); }
+      function waterAction() {
+        if (S.egress) return;
+        if (S.eva) { setHint("No loose water out here: inside the helmet there's a drink bag with a straw, so you can sip without your hands.", true); return; }
+        if (!S.exploring || PL.transit) return;
+        if (PL.act) { setHint("Finish (or stop) what you are doing first.", true); return; }
+        const W = WB;
+        if (W.phase === "squeeze" || W.phase === "slurp" || W.phase === "wipe") return;
+        if (W.phase === "float" || W.phase === "stuck") {
+          const d = W.ball.position.distanceTo(mouthSt(_wbA));
+          if (W.phase === "float" && d < 0.8) { W.phase = "slurp"; W.t = 0; W.from = W.ball.position.clone(); setHint("Slurp! You drink it straight out of the air. Astronauts really do this."); return; }
+          if (W.phase === "stuck" && d < 1.2) { W.phase = "wipe"; W.t = 0; setHint("You dab it up with a towel. Every stray drop gets wiped up on the station, so none can get into the electronics."); return; }
+          setHint("Your ball of water is " + (W.phase === "stuck" ? "stuck to a surface" : "still floating") + " over there. Go up close to it and press <b>B</b> to " + (W.phase === "stuck" ? "wipe it up." : "drink it."), true);
+          return;
+        }
+        W.phase = "squeeze"; W.t = 0; W.released = false; W.bottle.visible = true; W.ball.visible = false; W.ax = null;
+        W.ball.scale.setScalar(0.01);
+        noteAct("water");
+        setHint("You squeeze the bottle gently and water comes out of the spout as a wobbling ball. With nothing pulling it down, the water's own surface pulls it into a sphere.");
+      }
+      // runs before your pose is drawn, so the hand that holds the bottle (or catches the pen) is really on it
+      function updateWater(dt) {
+        const W = WB;
+        if (!W.phase) return;
+        W.t += dt;
+        const B = W.ball, wob = (s) => { const w = Math.sin(W.t * 8.3) * 0.13, w2 = Math.sin(W.t * 5.9 + 1.3) * 0.09; B.scale.set(s * (1 + w), s * (1 - w + w2), s * (1 - w2)); };
+        if (W.phase === "squeeze") {
+          // the bottle in your right hand, up in front of your chest, spout up
+          handPos(0, _wbA); player.chest.getWorldQuaternion(_wbQ);
+          _wbA.add(_wbB.set(-0.02, 0.1, 0.04).applyQuaternion(_wbQ));
+          grip(0, _wbA, null, 0.1);
+          station.worldToLocal(W.bottle.position.copy(_wbA));
+          station.getWorldQuaternion(_wbQ2).invert(); W.bottle.quaternion.copy(_wbQ2).multiply(_wbQ);
+          const sq = W.t > 0.25 && W.t < 1.3 ? Math.max(0, Math.sin((W.t - 0.25) * 9)) : 0;
+          W.bottle.scale.set(1 - 0.1 * sq, 1, 1 - 0.1 * sq);
+          W.full = Math.max(0.6, W.full - dt * 0.05); W.wat.scale.y = W.full;
+          W.bottle.updateWorldMatrix(true, false);
+          station.worldToLocal(W.bottle.localToWorld(_wbB.set(0, 0.13, 0)));
+          if (W.t > 0.3 && !W.released) {
+            const g = clamp((W.t - 0.3) / 1.0, 0, 1);
+            B.visible = true; B.position.copy(_wbB).add(_wbA.set(0, 0.0, 0).copy(V3(0, 1, 0).applyQuaternion(W.bottle.quaternion)).multiplyScalar(0.012 + 0.035 * g));
+            wob(Math.max(0.05, g));
+            if (W.t >= 1.3) {
+              // let go: it drifts off with the tiny push of the squeeze (and whatever drift you had)
+              W.released = true;
+              W.vel.set(Math.sin(PL.yaw), 0, Math.cos(PL.yaw)).multiplyScalar(0.045).add(_wbA.set(0, 0.012, 0)).add(PL.vel);
+            }
+          }
+          if (W.released) { B.position.addScaledVector(W.vel, dt); wob(1); }
+          if (W.t > 1.9) { W.bottle.visible = false; W.phase = "float"; W.t = 0; setHint("It just floats there, wobbling, drifting with the tiny push it got. Go close and press <b>B</b> to drink it, before it reaches a wall."); }
+          return;
+        }
+        if (W.phase === "float") {
+          // drifts on (only a breath of air slows it); a wall or rack it touches, it sticks to
+          W.vel.multiplyScalar(1 - dt * 0.03);
+          for (const ax of ["x", "y", "z"]) {
+            _np.copy(B.position); _np[ax] += W.vel[ax] * dt;
+            if (airAt(_np, 0.035)) B.position.copy(_np);
+            else { W.phase = "stuck"; W.ax = ax; W.t = 0; setHint("Splat! It touched a surface and clung there: water sticks to things in space instead of running off. Press <b>B</b> near it to wipe it up.", true); break; }
+          }
+          wob(1);
+          if (W.t > 120) { W.phase = null; B.visible = false; }
+          return;
+        }
+        if (W.phase === "stuck") {
+          // flattened against the surface it touched, still trembling
+          const f = Math.min(1, W.t * 4), s = 1 + 0.03 * Math.sin(W.t * 10);
+          B.scale.set(W.ax === "x" ? 1 - 0.6 * f : (1 + 0.5 * f) * s, W.ax === "y" ? 1 - 0.6 * f : (1 + 0.5 * f) * s, W.ax === "z" ? 1 - 0.6 * f : (1 + 0.5 * f) * s);
+          return;
+        }
+        if (W.phase === "slurp") {
+          const k = Math.min(1, W.t / 0.7);
+          B.position.lerpVectors(W.from, mouthSt(_wbA), ease(k)); wob(Math.max(0.01, 1 - ease(clamp((k - 0.5) / 0.5, 0, 1))));
+          if (k >= 1) { W.phase = null; B.visible = false; }
+          return;
+        }
+        if (W.phase === "wipe") {
+          // a hand goes to it with a towel, and it is gone
+          station.localToWorld(_wbA.copy(B.position)); grip(0, _wbA, null, 0.3);
+          if (W.t > 0.45) B.scale.multiplyScalar(Math.max(0, 1 - dt * 9));
+          if (W.t > 0.9) { W.phase = null; B.visible = false; }
+        }
+      }
+      function waterHide() { WB.phase = null; WB.bottle.visible = WB.ball.visible = false; }
+      // Kibo is a feet-down lab: here you always walk, feet tucked under the floor's foot loops, so both hands are free
+      // for the experiments. On the way in you take hold of a handrail, swing your feet down and hook them in.
+      function setMoveMode(v) {
+        S.moveMode = v;
+        document.querySelectorAll("#moveSeg button").forEach((x) => x.classList.toggle("on", x.dataset.v === v));
+        PL.vertWarn = false;
+        updateMoveCap();
+      }
+      const _kbA = V3();
+      function kiboCheck() {
+        if (!S.exploring || S.eva || S.egress || PL.kland) return;
+        const inK = PL.mod === "kibo" && !PL.transit;
+        if (inK && S.moveMode === "float" && !PL.act && !PL.ret) {
+          const p = V3(PL.pos.x, 0, PL.pos.z);
+          if (!walkFits(p, "kibo")) return;   // (still in the hatchway: wait until there is floor under you)
+          // pull over toward the nearer wall's handrail, as far as you can, then go down to the floor
+          const L = toMod("kibo", PL.pos, V3());
+          let side = null;
+          for (const zs of L.z >= 0 ? [1, -1] : [-1, 1]) {
+            for (const zz of [0.72, 0.62, 0.5, 0.38]) {
+              const q = toWorld("kibo", L.x, 0, zs * zz);
+              if (walkFits(q, "kibo")) { side = q; break; }
+            }
+            if (side) break;
+          }
+          PL.kland = { t: 0, from: PL.pos.clone(), to: side ? V3(side.x, PL.pos.y, side.z) : PL.pos.clone(), feet: floorAt("kibo", side || p), hand: -1, rail: V3() };
+          PL.kibFloat = true;
+          PL.vel.set(0, 0, 0); PL.horiz = false; PL.settle = 0;
+          setMoveMode("walk");
+          KEYS.clear();
+          setHint("<b>Kibo is walk-only.</b> You grab a handrail, swing your feet down to the floor and tuck them under the foot loops. With your feet held, both hands are free for the experiments. (You float again when you leave Kibo.)");
+          return;
+        }
+        if (PL.kibFloat && !PL.transit && PL.mod && PL.mod !== "kibo" && !PL.act) {
+          PL.kibFloat = false;
+          if (S.moveMode === "walk") { PL.vel.set(PL.vel.x * 0.5, 0.32, PL.vel.z * 0.5); PL.horiz = false; PL.settle = 0; setMoveMode("float"); setHint("Out of Kibo: you slip your feet out of the loops and float again."); }
+        }
+      }
+      function kiboLand(dt) {
+        const K = PL.kland;
+        K.t += dt; KEYS.clear(); PL.vel.set(0, 0, 0);
+        const t = K.t, hipY = K.feet + HIP;
+        // 0-0.9 s: pull across to the handrail; 0.6-1.9 s: down to the floor; 1.9-2.6 s: feet into the loops
+        const a = ease(clamp(t / 0.9, 0, 1)), b = ease(clamp((t - 0.6) / 1.3, 0, 1));
+        PL.pos.x = K.from.x + (K.to.x - K.from.x) * a; PL.pos.z = K.from.z + (K.to.z - K.from.z) * a;
+        PL.pos.y = K.from.y + (hipY - K.from.y) * b;
+        PL.feet = K.feet;
+        if (t < 2.2) {
+          // the hand nearer the wall holds the upper handrail
+          let bi = -1, bd = 9;
+          for (let i = 0; i < 2; i++) { player.arms[i].sh.getWorldPosition(_rS); const d = nearRail(_rS, 1.4, _rH[i]); if (d >= 0 && d < bd) { bd = d; bi = i; } }
+          if (K.hand < 0) K.hand = bi;
+          if (K.hand >= 0) { player.arms[K.hand].sh.getWorldPosition(_rS); if (nearRail(_rS, 1.4, _kbA) >= 0) K.rail.copy(_kbA); grip(K.hand, K.rail, null, 0.25); }
+        }
+        if (t >= 2.6) { PL.kland = null; PL.pos.y = hipY; }
+        return t < 0.6 ? "glide" : t < 1.9 ? "sink" : "stand";
+      }
+      function handsExtra(dt) {
+        updateWater(dt);
+        // zipped into the sleeping bag: free arms float up out of its top, in front of you (the relaxed way a body rests without gravity)
+        if (PL.act && PL.act.task && PL.act.task.def === TASK_DEFS.sleep && SLEEP.g.visible && SLEEP.shell.scale.y > 0.5) {
+          player.body.updateWorldMatrix(true, false);
+          for (let i = 0; i < 2; i++) if (!IK.want[i]) grip(i, player.body.localToWorld(_slA.set(i ? -0.17 : 0.17, 0.5 + 0.02 * Math.sin(PL.t * 0.9 + i), 0.36)), null, -0.3);
+        }
+        // catching the pen: your hand goes to it and closes round it
+        if (pen.catchT != null) {
+          pen.catchT += dt;
+          station.localToWorld(_wbA.copy(pen.g.position)); grip(0, _wbA, null, 0.2);
+          palmPos(0, _wbB); station.worldToLocal(_wbB);
+          if (pen.catchT > 0.25) pen.g.position.lerp(_wbB, Math.min(1, dt * 10));
+          if (pen.catchT > 0.55) { pen.g.visible = false; pen.catchT = null; }
+        }
+      }
       function updatePen(dt) {
-        if (!pen.g.visible) return;
+        if (!pen.g.visible || pen.catchT != null) return;
         pen.t += dt;
         for (const ax of ["x", "y", "z"]) {
           _np.copy(pen.g.position); _np[ax] += pen.vel[ax] * dt;
@@ -6578,6 +6884,8 @@
           #taskCard .tc button.bad { border-color:#ff6b6b; color:#ffc0c0; }
           #taskCard canvas { display:block; width:100%; height:150px; margin-top:8px; border-radius:8px; background:#060a14; }
           #taskCard .tx { font-size:11px; color:var(--text-secondary); margin-top:6px; }
+          #taskCard .tr { font-size:12px; line-height:1.45; color:#e8fff3; background:rgba(52,211,153,.1); border:1px solid rgba(52,211,153,.45); border-radius:8px; padding:7px 9px; margin:2px 0 6px; }
+          #taskCard .tr span { display:block; font:800 10px var(--mono); letter-spacing:.08em; text-transform:uppercase; color:#34d399; margin-bottom:2px; }
           #cutTag { position:absolute; top:58px; left:50%; transform:translateX(-50%); z-index:6; display:none; font:700 11px var(--mono); letter-spacing:.08em;
             color:#bfe9ff; background:rgba(7,11,22,.85); border:1px solid rgba(125,211,252,.5); border-radius:8px; padding:6px 12px; }
           #cutTag.show { display:block; }
@@ -6593,8 +6901,13 @@
       const TASK_DEFS = {};
       const _hpA = V3(), _hpB = V3();
       // where a hand is (the middle of the palm, a little toward the fingers), in the world
-      function handPos(i, out) { const w = player.arms[i].wr; w.updateWorldMatrix(true, false); return w.localToWorld(out.set(0, -0.085, 0.03)); }
-      function handsMid(out) { handPos(0, out); handPos(1, _hpB); return out.add(_hpB).multiplyScalar(0.5); }
+      // where a held thing is kept: out in front of the chest at an easy reach (never inside the body); the hands
+      // then reach for it (grip), so it really is in your hands
+      const HOLD = { y: 0.21, z: 0.36, side: 0.09 };
+      function handPos(i, out) { player.chest.updateWorldMatrix(true, false); return player.chest.localToWorld(out.set(i ? -HOLD.side : HOLD.side, HOLD.y, HOLD.z)); }
+      function handsMid(out) { player.chest.updateWorldMatrix(true, false); return player.chest.localToWorld(out.set(0, HOLD.y, HOLD.z)); }
+      // where a hand really is (the middle of the palm)
+      function palmPos(i, out) { const w = player.arms[i].wr; w.updateWorldMatrix(true, false); return w.localToWorld(out.set(0, -0.085, 0.03)); }
       function curTask() { return PL.act && PL.act.task; }
       function taskStep(T) { return T.def.steps[Math.min(T.i, T.def.steps.length - 1)]; }
       function renderTask() {
@@ -6605,10 +6918,13 @@
         let h = '<div class="th"><b>' + D.title + '</b><span>' + COMP[m].name + '</span></div><ol>';
         D.steps.forEach((x, i) => { h += '<li class="' + (i < T.i || T.phase === "done" ? "done" : i === T.i ? "now" : "") + '">' + x.label + "</li>"; });
         h += "</ol>";
-        if (T.phase === "done") h += '<div class="tn"><b>Done!</b> ' + D.done + '</div><div class="ta">Move to carry on, or press <kbd>F</kbd> to finish.</div>';
+        if (T.phase === "done") {
+          const res = typeof D.result === "function" ? D.result(T) : D.result;
+          h += '<div class="tn"><b>Done!</b> ' + D.done + "</div>" + (res ? '<div class="tr"><span>Result</span>' + res + "</div>" : "") + '<div class="ta">Move to carry on, or press <kbd>F</kbd> to finish.</div>';
+        }
         else {
           h += '<div class="tn">' + (T.note || s0.help || "") + "</div>";
-          if (s0.game) h += '<canvas id="taskCv" width="600" height="300"></canvas>';
+          if ((s0.game && !s0.game.noCanvas) || s0.chart) h += '<canvas id="taskCv" width="600" height="300"></canvas>';
           h += '<div class="tb"><i id="taskBar"></i></div>';
           if (T.phase === "wait" && s0.choices) h += '<div class="tc">' + s0.choices.map((c, i) => '<button type="button" data-i="' + i + '"' + (T.bad && T.bad.has(i) ? ' class="bad"' : "") + ">" + (i + 1) + ". " + c.label + "</button>").join("") + "</div>";
           else if (T.phase === "wait") h += '<div class="ta"><kbd>F</kbd>' + (s0.cta || s0.label) + "</div>";
@@ -6619,7 +6935,7 @@
         taskCard.innerHTML = h;
         taskCard.querySelectorAll(".tc button").forEach((b) => b.addEventListener("click", () => taskChoose(+b.dataset.i)));
         taskCard.classList.add("show");
-        T.cv = s0.game ? $("taskCv") : null;
+        T.cv = (s0.game && !s0.game.noCanvas) || s0.chart ? $("taskCv") : null;
       }
       function taskBegin(A) {
         const def = TASK_DEFS[A.a.task];
@@ -6697,7 +7013,7 @@
         } else if (T.phase === "done") {
           T.t += dt;
           if (T.def.after) T.def.after(T, dt);
-          if (T.t > 8) endActivity();
+          if (T.t > 16) endActivity();
         }
         if (T.def.always) T.def.always(T, dt);
         const idle = S.moveMode === "walk" ? "stand" : "float";
@@ -6804,40 +7120,41 @@
         },
         always(T) {
           if (T.d.stow) expBox.position.copy(T.d.stowAt);
-          else if (T.d.held) { handsMid(_hpA); expBox.position.copy(toKibo(_hpA, _kl)); expBox.position.y -= 0.02; expBox.rotation.set(0, 0, 0); }
+          else if (T.d.held) { handsMid(_hpA); gripBoth(_hpA, 0.115); expBox.position.copy(toKibo(_hpA, _kl)); expBox.rotation.set(0, 0, 0); }
           else if (T.d.onTable) expBox.position.set(KARM.AL.table.position.x + 0.02, KARM.AL.table.position.y + 0.115, 0);
           else if (T.d.inArm) { expBox.position.copy(KARM.cur).add(_kl.set(0, -0.105, 0)); }
         },
         steps: [
           { label: "Open the inner hatch", pose: "press", dur: 1.4, cta: "Open the inner hatch",
             help: "The airlock's inner door slides up. Behind it is a chamber just big enough for one tray of experiments.",
-            run(T, k) { const AL = KARM.AL; AL.door.position.y = AL.doorClosedY + (AL.doorOpenY - AL.doorClosedY) * ease(k); } },
+            run(T, k) { const AL = KARM.AL; AL.door.position.y = AL.doorClosedY + (AL.doorOpenY - AL.doorClosedY) * ease(k); if (k < 0.8) gripAt(0, AL.door, -0.05, -0.18, 0); } },
           { label: "Slide the table out", pose: "press", dur: 1.6,
             help: "A slide table runs on rails from the chamber into the cabin, so you can load it.",
-            run(T, k) { const AL = KARM.AL; AL.table.position.x = AL.xw + 0.04 + (AL.xin - 0.22 - (AL.xw + 0.04)) * ease(k); } },
+            run(T, k) { const AL = KARM.AL; AL.table.position.x = AL.xw + 0.04 + (AL.xin - 0.22 - (AL.xw + 0.04)) * ease(k); gripAt(0, AL.table, -0.28, 0.03, 0); } },
           { label: "Take the experiment off the rack", pose: "hold", dur: 1.6, cta: "Take the experiment off the rack",
             help: "It is stuck to the rack with velcro, like almost everything loose on the station.",
             start(T) { T.d.from = expBox.position.clone(); T.d.stow = false; },
-            run(T, k) { handsMid(_hpA); toKibo(_hpA, _kl); _kl.y -= 0.02; expBox.position.lerpVectors(T.d.from, _kl, ease(k)); },
+            run(T, k) { handsMid(_hpA); toKibo(_hpA, _kl); expBox.position.lerpVectors(T.d.from, _kl, ease(k)); gripObj(expBox, null, 0.115); },
             end(T) { T.d.held = true; } },
           { label: "Clamp it to the table", pose: "reach", dur: 1.5, cta: "Clamp it to the table",
             help: "It is clamped down, so nothing can drift off once it is outside.",
             start(T) { T.d.from = expBox.position.clone(); T.d.held = false; },
-            run(T, k) { const AL = KARM.AL; _kl.set(AL.table.position.x + 0.02, AL.table.position.y + 0.115, 0); const e = ease(k); expBox.position.lerpVectors(T.d.from, _kl, e); expBox.position.y += Math.sin(Math.PI * e) * 0.04; },
+            run(T, k) { const AL = KARM.AL; _kl.set(AL.table.position.x + 0.02, AL.table.position.y + 0.115, 0); const e = ease(k); expBox.position.lerpVectors(T.d.from, _kl, e); expBox.position.y += Math.sin(Math.PI * e) * 0.04; if (k < 0.9) gripObj(expBox, null, 0.115); },
             end(T) { T.d.onTable = true; } },
           { label: "Slide it in and shut the hatch", pose: "press", dur: 3.0, cta: "Slide it in and shut the hatch",
             help: "The table carries it back into the chamber, then the inner door slides down and seals.",
-            run(T, k) { const AL = KARM.AL; AL.table.position.x = AL.xin - 0.22 + (AL.xw + 0.04 - (AL.xin - 0.22)) * ease(clamp(k / 0.55, 0, 1)); AL.door.position.y = AL.doorOpenY + (AL.doorClosedY - AL.doorOpenY) * ease(clamp((k - 0.6) / 0.4, 0, 1)); } },
+            run(T, k) { const AL = KARM.AL; AL.table.position.x = AL.xin - 0.22 + (AL.xw + 0.04 - (AL.xin - 0.22)) * ease(clamp(k / 0.55, 0, 1)); AL.door.position.y = AL.doorOpenY + (AL.doorClosedY - AL.doorOpenY) * ease(clamp((k - 0.6) / 0.4, 0, 1)); if (k < 0.45) gripAt(0, AL.table, -0.28, 0.03, 0); else if (k > 0.58) gripAt(0, AL.door, -0.05, -0.18, 0); } },
           { label: "Pump the air out", pose: "press", dur: 3.4, cta: "Pump the air out",
             help: "A pump draws the chamber's air back into Kibo, so none is wasted. The outer door can only open once the chamber is empty.",
             doing: "Pumping…",
-            run(T, k) { T.d.kPa = 101 * (1 - ease(k)); const bar = $("taskBar"); const AL = KARM.AL; AL.led.material.color.setHex(k < 1 ? 0xffb547 : 0x3ddc84); T.note = "Chamber pressure: <b>" + T.d.kPa.toFixed(0) + " kPa</b> (the cabin is 101 kPa; space is 0)."; const n = taskCard.querySelector(".tn"); if (n) n.innerHTML = T.note; },
+            run(T, k) { T.d.kPa = 101 * (1 - ease(k)); const bar = $("taskBar"); const AL = KARM.AL; { const pn = AL.panel; grip(0, modPt("kibo", pn.x - 0.03, pn.y + 0.08 + 0.02 * Math.sin(T.t * 3), pn.z + 0.03 * Math.sin(T.t * 1.7)), null, 0.2); } AL.led.material.color.setHex(k < 1 ? 0xffb547 : 0x3ddc84); T.note = "Chamber pressure: <b>" + T.d.kPa.toFixed(0) + " kPa</b> (the cabin is 101 kPa; space is 0)."; const n = taskCard.querySelector(".tn"); if (n) n.innerHTML = T.note; },
             end(T) { KARM.AL.led.material.color.setHex(0x3ddc84); T.note = null; } },
           { label: "Send it out with the robot arm", pose: "press", dur: 13.5, cta: "Open the outer door",
             help: "Watch from outside: the outer door opens, the table slides out and Kibo's small robot arm carries the experiment to a free spot on the porch.",
             doing: "Watching from outside…",
             start(T) {
               const Lk = COMP.kibo.L;
+              T.d.out = true;
               startCut("kibo", [Lk / 2 + 2.3, 2.9, 2.6], [Lk / 2 + 1.0, -0.25, -0.1], "OUTSIDE · KIBO'S AIRLOCK AND PORCH");
               T.d.slot = PORCH_SLOTS[porchPut.length % PORCH_SLOTS.length].clone();
               KARM.grip(false);
@@ -6875,6 +7192,7 @@
             } },
         ],
         done: "Your experiment now sits out on Kibo's porch, in the vacuum, cold and full sunlight of space. Months later the arm brings it back in the same way, and scientists see how it changed.",
+        result: () => "Experiment case <b>#" + porchPut.length + "</b> is out on the porch (Kibo's Exposed Facility). Out there it swings between about <b>−120 °C</b> in Earth's shadow and <b>+120 °C</b> in sunlight, in vacuum and raw sunlight, as real samples on the porch do.",
         cleanup(T, finished) {
           const AL = KARM.AL;
           if (!finished) {
@@ -6892,14 +7210,27 @@
       function jm(geo, col, o) { const me = new THREE.Mesh(geo, std(col, o)); me.castShadow = true; me.receiveShadow = true; return me; }
       function glow(geo, col, op) { return new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: col, transparent: op != null, opacity: op == null ? 1 : op, depthWrite: op == null })); }
       // keep something in the hands (or one hand), turned the way the chest faces
-      function holdIn(m, obj, hand, off) {
+      function holdIn(m, obj, hand, off, half) {
         if (hand == null) handsMid(_w1); else handPos(hand, _w1);
         player.chest.getWorldQuaternion(_q1);
         if (off) _w1.add(_w2.copy(off).applyQuaternion(_q1));
+        if (hand == null) gripBoth(_w1, half); else grip(hand, _w1, null, 0.1);
         toMod(m, _w1, obj.position);
         PIECES[m].group.getWorldQuaternion(_q2).invert();
         obj.quaternion.copy(_q2).multiply(_q1);
       }
+      // held up in front of the face (a camera to the eye, a mic to the mouth): fwd/up in the head's frame
+      function holdAtFace(m, obj, hand, fwd, up, half) {
+        player.head.updateWorldMatrix(true, false);
+        player.head.localToWorld(_w1.set(0, 0.12 + (up || 0), 0.1 + (fwd || 0.18)));
+        player.head.getWorldQuaternion(_q1);
+        if (hand == null) gripBoth(_w1, half); else grip(hand, _w1, null, 0.1);
+        toMod(m, _w1, obj.position);
+        PIECES[m].group.getWorldQuaternion(_q2).invert();
+        obj.quaternion.copy(_q2).multiply(_q1);
+      }
+      // a hand on a thing while it moves (being carried to or from somewhere): world point of the thing
+      function gripObj(obj, hand, half) { obj.getWorldPosition(_w1); if (hand == null) gripBoth(_w1, half); else grip(hand, _w1, null, 0.1); }
       // where the hands are now, in a module's frame
       function handsLocal(m, out, hand) { if (hand == null) handsMid(_w1); else handPos(hand, _w1); return toMod(m, _w1, out); }
       // the mouth (just in front of the face), in a module's frame
@@ -6910,6 +7241,14 @@
       }
       // a smooth carry from one place to another with a small lift in the middle (all through open air)
       function carry(obj, from, to, k, lift) { const e = ease(clamp(k, 0, 1)); obj.position.lerpVectors(from, to, e); obj.position.y += Math.sin(Math.PI * e) * (lift || 0); }
+      const _gpA = V3(), _gpB = V3(), _gpS = V3();
+      function gripPair(pa, pb, wrist) {
+        player.arms[0].sh.getWorldPosition(_gpS);
+        const swap = _gpS.distanceToSquared(pa) > _gpS.distanceToSquared(pb);
+        grip(0, swap ? pb : pa, null, wrist); grip(1, swap ? pa : pb, null, wrist);
+      }
+      // a point in a module's frame, in the world
+      function modPt(m, x, y, z, out) { return PIECES[m].group.localToWorld((out || _gpA).set(x, y, z)); }
       function taskNote(html) { const T = curTask(); if (T) T.note = html; const n = taskCard.querySelector(".tn"); if (n) n.innerHTML = html; }
       function taskPress() { const T = curTask(); if (T && T.phase === "run") { const s0 = taskStep(T); if (s0.game && s0.game.press) s0.game.press(T); } }
       function cvCtx(T) { return T.cv ? T.cv.getContext("2d") : null; }
@@ -6958,14 +7297,15 @@
       TASK_DEFS.photo = {
         title: "Photograph Earth", camSide: 0.35, camPitch: 0.6,
         setup(T) { T.d.held = false; },
-        always(T) { if (T.d.held) holdIn("zvezda", PHOTO, null, _w3.set(0, 0.02, 0.05)); },
+        always(T) { if (T.d.held) { if (T.d.eye) holdAtFace("zvezda", PHOTO, null, 0.14, -0.03, 0.08); else holdIn("zvezda", PHOTO, null, null, 0.08); } },
         steps: [
           { label: "Get the camera", pose: "hold", dur: 1.3, cta: "Take the camera off the wall",
             help: "The crew's camera is stuck to the wall with velcro, next to the laptop.",
             start(T) { T.d.from = PHOTO.position.clone(); },
-            run(T, k) { handsLocal("zvezda", _w2); carry(PHOTO, T.d.from, _w2, k, 0.05); },
+            run(T, k) { handsLocal("zvezda", _w2); carry(PHOTO, T.d.from, _w2, k, 0.05); if (k < 0.5) gripObj(PHOTO, 0); else gripObj(PHOTO, null, 0.08); },
             end(T) { T.d.held = true; } },
           { label: "Take three photos", pose: "photodown", cta: "Look through the camera",
+            start(T) { T.d.eye = true; }, end(T) { T.d.eye = false; },
             help: "Earth slides past at 7 km every second. Press <b>Space</b> or <b>F</b> when the target is inside the frame.",
             game: {
               keys: "Press <kbd>Space</kbd> or <kbd>F</kbd> to take a photo.",
@@ -6997,9 +7337,10 @@
           { label: "Put the camera back", pose: "hold", dur: 1.3, cta: "Stick the camera back on the wall",
             help: "Everything gets put back on its velcro, or it floats away.",
             start(T) { T.d.held = false; T.d.from = PHOTO.position.clone(); T.d.q = PHOTO.quaternion.clone(); },
-            run(T, k) { carry(PHOTO, T.d.from, PHOTO.userData.home, k, 0.05); PHOTO.quaternion.copy(T.d.q).slerp(_q1.setFromEuler(new THREE.Euler(0, Math.PI, 0)), ease(k)); } },
+            run(T, k) { carry(PHOTO, T.d.from, PHOTO.userData.home, k, 0.05); PHOTO.quaternion.copy(T.d.q).slerp(_q1.setFromEuler(new THREE.Euler(0, Math.PI, 0)), ease(k)); if (k < 0.9) gripObj(PHOTO, 0); } },
         ],
         done: "Astronauts take thousands of photos of Earth. Scientists use them to follow storms, melting glaciers, volcanoes and growing cities.",
+        result: "<b>3 photos</b> sent to the ground: a hurricane, a volcano and a coral reef. They join NASA's public archive of astronaut photos of Earth, which holds well over a million pictures taken since the 1960s.",
         cleanup(T) { T.d.held = false; PHOTO.position.copy(PHOTO.userData.home); PHOTO.rotation.set(0, Math.PI, 0); },
       };
 
@@ -7016,6 +7357,12 @@
         lidP.add(jm(rboxAt(0.46, 0.03, 0.3, 0, 0.0, -0.15, 0.012), 0xe9e3d4, { rough: 0.9 }));
         const inside = jm(boxAt(0.4, 0.005, 0.24, 0, 0.13, 0), 0x6b6458); bag.add(inside);
         bag.visible = false; grp.add(bag);
+        // a handheld barcode scanner
+        const scan = new THREE.Group();
+        scan.add(jm(rboxAt(0.04, 0.11, 0.035, 0, -0.045, 0, 0.01), 0x2b303b, { rough: 0.6 }));
+        scan.add(jm(rboxAt(0.06, 0.045, 0.1, 0, 0.02, 0.025, 0.012), 0xf2c14e, { rough: 0.5 }));
+        const sWin = glow(new THREE.PlaneGeometry(0.04, 0.014), 0xff2a2a, 0.9); sWin.position.set(0, 0.02, 0.0765); scan.add(sWin);
+        scan.visible = false; grp.add(scan);
         const tote = (col, txt) => {
           const t = new THREE.Group();
           t.add(jm(rboxAt(0.34, 0.26, 0.24, 0, 0, 0, 0.04), col, { rough: 0.85 }));
@@ -7034,7 +7381,7 @@
           else { g.add(jm(rboxAt(0.14, 0.1, 0.12, 0, 0, 0, 0.015), 0x9aa3b2, { metal: 0.3 })); g.add(jm(boxAt(0.145, 0.03, 0.125, 0, 0.0, 0), 0xf2c14e)); }
           g.visible = false; grp.add(g); return g;
         };
-        return { bag, lidP, beam, totes, items: [item(0), item(1), item(2)] };
+        return { bag, lidP, beam, scan, totes, items: [item(0), item(1), item(2)] };
       })();
       const CARGO_ITEMS = [
         { what: "A pack of food pouches for the week.", ans: 0 },
@@ -7051,7 +7398,7 @@
         help: "<b>" + CARGO_ITEMS[n].what + "</b> Where does it go?",
         choices: CARGO_CH.map((c, i) => ({ label: c.label, ok: i === CARGO_ITEMS[n].ans, why: i === CARGO_ITEMS[n].ans ? "Right!" : c.why + " Try again." })),
         start(T) { T.d.flyN = -1; T.d.from = CARGO.items[n].position.clone(); T.d.to = CARGO.totes[CARGO_ITEMS[n].ans].position.clone().add(V3(0, 0.05, 0)); },
-        run(T, k) { carry(CARGO.items[n], T.d.from, T.d.to, k, 0.12); CARGO.items[n].scale.setScalar(1 - 0.25 * ease(k)); },
+        run(T, k) { carry(CARGO.items[n], T.d.from, T.d.to, k, 0.12); CARGO.items[n].scale.setScalar(1 - 0.25 * ease(k)); if (k < 0.7) gripObj(CARGO.items[n], 0); },
         end(T) { T.d.flyN = n + 1 < 3 ? n + 1 : -1; T.d.flyT = 0; },
       });
       TASK_DEFS.cargo = {
@@ -7077,26 +7424,30 @@
             T.d.flyT = Math.min(1, T.d.flyT + dt / 0.9);
             handsLocal("zarya", _w2); _w2.y += 0.02;
             carry(it, T.d.flyFrom, _w2, T.d.flyT, 0.08);
+            // (you reach into the bag and lift it out)
+            gripObj(it, null, 0.07);
             if (T.d.flyT >= 1) { T.d.flyN = -1 - (T.d.flyN + 1); }
-          } else if (T.d.flyN < -1) { const it = C.items[-T.d.flyN - 2]; handsLocal("zarya", it.position); it.position.y += 0.02; }
+          } else if (T.d.flyN < -1) { const it = C.items[-T.d.flyN - 2]; handsLocal("zarya", it.position); it.position.y += 0.02; gripObj(it, null, 0.07); }
         },
         steps: [
           { label: "Pull a bag out of the stack", pose: "reach", dur: 1.4, cta: "Pull the bag out",
             help: "Supply ships bring everything in soft white bags. They are strapped to the wall in stacks.",
-            run(T, k) { carry(CARGO.bag, CARGO.bag.userData.rest, CARGO.bag.userData.out, k, 0); } },
+            run(T, k) { carry(CARGO.bag, CARGO.bag.userData.rest, CARGO.bag.userData.out, k, 0); gripNear(0, CARGO.bag, 0.17, 0.2); gripNear(1, CARGO.bag, 0.17, 0.2); } },
           { label: "Scan its barcode", pose: "press", dur: 1.4, cta: "Scan the barcode",
             help: "Every bag has a barcode. Scanning it tells the computer exactly where each thing in it should go.",
-            run(T, k) { CARGO.beam.visible = Math.sin(T.t * 30) > -0.3; CARGO.beam.position.y = 0.02 + 0.025 * Math.sin(T.t * 7); },
-            end(T) { CARGO.beam.visible = false; setHint("Bag CTB-1043: food, clothes and a science experiment. Each has its own home."); } },
+            start(T) { CARGO.scan.visible = true; },
+            run(T, k) { CARGO.beam.visible = k > 0.25 && Math.sin(T.t * 30) > -0.3; CARGO.beam.position.y = 0.02 + 0.025 * Math.sin(T.t * 7); holdIn("zarya", CARGO.scan, 1, _w3.set(0.02, 0.05, 0.02)); gripNear(0, CARGO.bag, 0.17, 0.2); },
+            end(T) { CARGO.beam.visible = false; CARGO.scan.visible = false; setHint("Bag CTB-1043: food, clothes and a science experiment. Each has its own home."); } },
           { label: "Unzip it", pose: "reach", dur: 1.1, cta: "Unzip the bag",
-            run(T, k) { CARGO.lidP.rotation.x = 1.95 * ease(k); },
+            run(T, k) { CARGO.lidP.rotation.x = 1.95 * ease(k); gripAt(0, CARGO.lidP, 0.08, 0.03, -0.29); gripNear(1, CARGO.bag, 0.17, 0.2); },
             end(T) { T.d.flyN = 0; T.d.flyT = 0; } },
           sortStep(0), sortStep(1), sortStep(2),
         ],
         done: "Bag unpacked and everything is in the right place. A cargo ship brings thousands of items, and the crew logs every one, or it can be lost for years.",
+        result: "Bag <b>CTB-1043</b> logged empty: <b>3 items</b> stowed (food to the galley, clothes to the cabins, the experiment to the lab). Each barcode scan updates the station's inventory, so anyone can find any item later.",
         cleanup(T) {
           const C = CARGO;
-          C.bag.visible = false; C.totes.forEach((t) => (t.visible = false)); C.items.forEach((it) => (it.visible = false)); C.beam.visible = false; T.d.flyN = -1;
+          C.bag.visible = false; C.totes.forEach((t) => (t.visible = false)); C.items.forEach((it) => (it.visible = false)); C.beam.visible = false; C.scan.visible = false; T.d.flyN = -1;
         },
       };
 
@@ -7135,13 +7486,13 @@
       TASK_DEFS.drink = {
         title: "Make a drink", camSide: -0.85, camPitch: 0.32,
         setup(T) { T.d.held = false; DRINK.pouch.visible = false; DRINK.ball.visible = false; DRINK.pouch.scale.set(1, 1, 0.35); },
-        always(T) { if (T.d.held) holdIn("unity", DRINK.pouch, null, _w3.set(0, 0.04, 0.02)); },
+        always(T) { if (T.d.held) holdIn("unity", DRINK.pouch, null, null, 0.055); },
         steps: [
           { label: "Pick a drink", pose: "reach", dur: 1.1,
             help: "Drinks come dry in flat pouches. Which one?",
             choices: DRINKS.map((d) => ({ label: d.label, ok: true, why: d.why })),
             start(T) { const d = DRINKS[T.pick]; DRINK.bodyM.color.setHex(d.col); DRINK.ball.material.color.setHex(d.col === 0xbfe6ff ? 0xbfe6ff : d.col).lerp(new THREE.Color(0xffffff), 0.25); DRINK.pouch.visible = true; DRINK.pouch.position.copy(DRINK.box.position).add(V3(0, 0.09, 0)); DRINK.pouch.rotation.set(0, 0, 0); T.d.from = DRINK.pouch.position.clone(); },
-            run(T, k) { handsLocal("unity", _w2); _w2.y += 0.04; carry(DRINK.pouch, T.d.from, _w2, k, 0.06); },
+            run(T, k) { handsLocal("unity", _w2); carry(DRINK.pouch, T.d.from, _w2, k, 0.06); gripObj(DRINK.pouch, 0); },
             end(T) { T.d.held = true; } },
           { label: "Fill it at the water dispenser", pose: "reach", dur: 3.0, cta: "Plug it into the dispenser",
             help: "The straw clicks onto the dispenser's needle and water is pushed in, so none can escape.",
@@ -7155,7 +7506,10 @@
                 const f = (k - 0.3) / 0.55; P.scale.set(1, 1, 0.35 + 0.85 * ease(f));
                 DRINK.led.material.color.setHex(Math.sin(T.t * 14) > 0 ? 0x7dd3fc : 0x1d4ed8);
                 DRINK.stream.visible = true; DRINK.stream.position.set(N.x - 0.005, N.y - 0.03, N.z); DRINK.stream.scale.set(1, 0.03, 1);
-              } else { DRINK.stream.visible = false; DRINK.led.material.color.setHex(0x3b82f6); handsLocal("unity", _w3); _w3.y += 0.04; carry(P, at, _w3, (k - 0.85) / 0.15, 0.02); }
+              } else { DRINK.stream.visible = false; DRINK.led.material.color.setHex(0x3b82f6); handsLocal("unity", _w3); carry(P, at, _w3, (k - 0.85) / 0.15, 0.02); }
+              // one hand holds the pouch on the needle, the other presses the dispenser's button
+              gripObj(P, 0);
+              if (k > 0.25 && k < 0.88) gripAt(1, DRINK.disp, -0.075, 0.17, 0.0);
             },
             end(T) { T.d.held = true; DRINK.stream.visible = false; } },
           { label: "Squeeze out a water ball", pose: "hold", dur: 2.4, cta: "Squeeze the pouch",
@@ -7177,6 +7531,7 @@
             end(T) { DRINK.ball.visible = false; say(PL, "Mmm! A drink you have to catch."); } },
         ],
         done: "Every drop of water is precious up here: the station recycles most of it from the air (and from urine) and cleans it to be purer than tap water.",
+        result: "<b>200 ml</b> made and drunk, with no drops lost. The station's water system now recovers about <b>98%</b> of the water the crew use, from sweat and breath in the air and from urine.",
         cleanup(T) { T.d.held = false; DRINK.pouch.visible = false; DRINK.ball.visible = false; DRINK.stream.visible = false; DRINK.led.material.color.setHex(0x3b82f6); },
       };
 
@@ -7218,11 +7573,17 @@
       TASK_DEFS.glovebox = {
         title: "Flame in the glovebox", camSide: 0.95, camPitch: 0.28,
         setup(T) { GLOVE.flame.visible = false; GLOVE.drop.scale.setScalar(1); GLOVE.wireM.color.setHex(0x6b6b6b); T.d.gk = 0; },
-        always(T) { setGloves(T.d.gk, PL.t); },
+        always(T) {
+          setGloves(T.d.gk, PL.t);
+          if (T.d.inG) {
+            const [a, b] = GLOVE.gloves.map((g) => { g.userData.hand.updateWorldMatrix(true, false); return g.userData.hand.getWorldPosition(V3()); });
+            gripPair(a, b, 0.1);
+          }
+        },
         steps: [
           { label: "Put your hands in the gloves", pose: "glove", dur: 1.4, cta: "Put your hands in",
             help: "The box is sealed. You work inside it through the gloves, so a flame or a spill can never get into the cabin air.",
-            run(T, k) { T.d.gk = ease(k); }, end(T) { T.d.gk = 1; } },
+            start(T) { T.d.inG = true; }, run(T, k) { T.d.gk = ease(k); }, end(T) { T.d.gk = 1; } },
           { label: "Predict the flame's shape", pose: "glove", waitPose: "glove", dur: 0.6,
             help: "On Earth a candle flame is a tall teardrop. What shape will this flame be up here?",
             choices: [
@@ -7237,20 +7598,27 @@
               GLOVE.wireM.color.setHex(k < 0.5 ? (Math.sin(T.t * 20) > 0 ? 0xff6a2b : 0xffa040) : 0x6b6b6b);
               const f = clamp((k - 0.4) / 0.6, 0, 1); GLOVE.flame.visible = f > 0; GLOVE.flame.scale.setScalar(0.001 + 0.05 * ease(f));
             } },
-          { label: "Watch it burn", pose: "glove", waitPose: "glove", dur: 6, cta: "Watch closely",
-            help: "Look: a round, dim blue ball with no tip. Without gravity, hot gas doesn't rise, so fresh oxygen only drifts in slowly.",
+          { label: "Watch it burn", pose: "glove", waitPose: "glove", dur: 7, cta: "Watch closely", chart: true,
+            help: "Look: a round, dim blue ball with no tip. Without gravity, hot gas doesn't rise, so fresh oxygen only drifts in slowly. A camera in the box measures the drop as it burns.",
             doing: "Burning…",
+            start(T) { T.d.pts = []; },
             run(T, k) {
-              const r = 0.05 * (1 + 0.06 * Math.sin(T.t * 13)) * (k < 0.8 ? 1 + 0.25 * k : Math.max(0, (1 - k) / 0.2) * 1.2);
+              // the drop's diameter squared falls in a straight line with time (the d-squared law), then the flame goes out
+              const kb = 0.82, d2 = Math.max(0, 1 - k / kb), dd = Math.sqrt(d2);
+              const r = 0.05 * (1 + 0.06 * Math.sin(T.t * 13)) * (k < kb ? 0.85 + 0.4 * dd : 0);
               GLOVE.flame.visible = r > 0.002; GLOVE.flame.scale.setScalar(Math.max(0.001, r));
-              GLOVE.drop.scale.setScalar(Math.max(0.15, 1 - 0.85 * k));
-              if (k > 0.82) taskNote("The fuel is used up and the flame goes out. Scientists study flames like this to make fire safer on Earth and in space.");
+              GLOVE.drop.scale.setScalar(Math.max(0.06, dd));
+              const ts = k * 7;
+              if (!T.d.pts.length || ts - T.d.pts[T.d.pts.length - 1][0] > 0.12) T.d.pts.push([ts, d2 * 4.0]);
+              plotChart(T, { pts: T.d.pts, xmax: 7, ymax: 4.2, xl: "time (s)", yl: "diameter² (mm²)", col: "#7dd3fc", title: "Drop size, squared", line: k > 0.3 ? [[0, 4.0], [kb * 7, 0]] : null });
+              if (k > 0.84) taskNote("The fuel is used up and the flame goes out. The points fall on a <b>straight line</b>: the drop's diameter squared shrinks at a steady rate, just as theory predicts for a burning drop.");
             },
             end(T) { GLOVE.flame.visible = false; } },
           { label: "Take your hands out", pose: "glove", dur: 1.2, cta: "Take your hands out",
-            run(T, k) { T.d.gk = 1 - ease(k); }, end(T) { T.d.gk = 0; } },
+            run(T, k) { T.d.gk = 1 - ease(k); if (k > 0.85) T.d.inG = false; }, end(T) { T.d.gk = 0; T.d.inG = false; } },
         ],
         done: "Flames in space are round and blue, and some can keep burning so cool that you can't see them. This helps engineers design better fire safety for spacecraft.",
+        result: "The drop burned for about <b>6 seconds</b> and shrank steadily: its diameter squared fell in a straight line with time, the <b>'d-squared law'</b> that combustion scientists predict for a burning drop. The flame stayed a round blue ball around it. On the real station, the FLEX experiments found some drops kept burning after the flame went out, as invisible <b>'cool flames'</b>.",
         cleanup(T) { GLOVE.flame.visible = false; GLOVE.drop.scale.setScalar(1); GLOVE.wireM.color.setHex(0x6b6b6b); T.d.gk = 0; setGloves(0, 0); },
       };
 
@@ -7293,6 +7661,11 @@
       TASK_DEFS.dock = {
         title: "Dock a cargo ship", camSide: 0.85, camPitch: 0.3,
         setup(T) { SHIP.g.visible = false; },
+        always(T) {
+          if (S.cut) return;
+          const dY = PIECES.harmony.dY, ky = dY + 1.175;
+          gripPair(modPt("harmony", 1.3, ky + 0.012 * Math.max(0, Math.sin(PL.t * 11)), -0.75, _gpA), modPt("harmony", 1.14, ky + 0.012 * Math.max(0, Math.sin(PL.t * 9.3 + 1.6)), -0.75, _gpB), 0.3);
+        },
         steps: [
           { label: "Wake up the docking screen", pose: "type", dur: 1.4, cta: "Open the docking screen",
             help: "A cargo ship is on its way up, full of supplies. You watch its approach on a camera fixed to Harmony's front port." },
@@ -7337,6 +7710,7 @@
             end(T) { endCut(); SHIP.ringL.visible = false; } },
         ],
         done: "Docked! Some cargo ships fly in by themselves while the crew watch, ready to stop them; others are grabbed by the big robot arm. Either way, the crew are the last check.",
+        result: "<b>Soft capture</b>, then <b>hard capture</b>: hooks pull the ship tight and the seals close. After a leak check the hatch opens, and over the next weeks the crew unload about <b>3 tonnes</b> of food, water, clothes and experiments.",
         cleanup(T) { SHIP.g.visible = false; },
       };
 
@@ -7362,12 +7736,12 @@
       TASK_DEFS.radio = {
         title: "Ham radio call", camSide: 0.85, camPitch: 0.3,
         setup(T) { T.d.held = false; },
-        always(T) { if (T.d.held) holdIn("columbus", RADIO.mic, 0, _w3.set(0, -0.01, 0.0)); },
+        always(T) { if (T.d.held) holdAtFace("columbus", RADIO.mic, 0, 0.06, -0.16); },
         steps: [
           { label: "Switch on and take the mic", pose: "press", dur: 1.8, cta: "Switch the radio on",
             help: "The radio is an ordinary amateur (ham) radio, the kind people use at home.",
             start(T) { T.d.from = RADIO.mic.position.clone(); },
-            run(T, k) { RADIO.scr.visible = k < 0.5 && Math.sin(T.t * 25) > 0; if (k > 0.45) { handsLocal("columbus", _w2, 0); carry(RADIO.mic, T.d.from, _w2, (k - 0.45) / 0.55, 0.04); } },
+            run(T, k) { RADIO.scr.visible = k < 0.5 && Math.sin(T.t * 25) > 0; if (k < 0.5) gripAt(1, RADIO.scr, 0.12, -0.06, 0.03, 0.2); if (k > 0.45) { handsLocal("columbus", _w2, 0); carry(RADIO.mic, T.d.from, _w2, (k - 0.45) / 0.55, 0.04); } gripObj(RADIO.mic, 0); },
             end(T) { RADIO.scr.visible = false; T.d.held = true; } },
           { label: "Call when the school is in range", pose: "talk", cta: "Watch the map",
             help: "The school can only hear you while the station is above their horizon: about 10 minutes per pass. Press <b>Space</b> or <b>F</b> when the station is inside their circle.",
@@ -7409,6 +7783,7 @@
           radioQ(0), radioQ(1), radioQ(2),
         ],
         done: "Over and out! Through the ARISS programme, schools around the world talk to astronauts by ham radio. The whole call fits into one 10-minute pass.",
+        result: "Contact made and <b>3 questions</b> answered in one pass of about 10 minutes, before the station dropped below the school's horizon. ARISS has linked well over a thousand schools to the station this way.",
         cleanup(T) {
           T.d.held = false; RADIO.scr.visible = false;
           RADIO.mic.position.copy(RADIO.mic.userData.home); RADIO.mic.rotation.set(0, 0, 0);
@@ -7423,9 +7798,17 @@
         glass.position.set(0, 0, 0); door.add(glass);
         door.add(jm(rboxAt(0.03, 0.18, 0.04, 0.42, 0, 0.02, 0.01), 0x2f3542));
         for (const dy of [-0.42, 0.42]) grp.add(jm(boxAt(1.95, 0.02, 0.03, door.position.x - 0.475, door.position.y + dy, door.position.z + 0.025), 0x8f98a3, { metal: 0.5 }));
+        // a water syringe (its needle is +y): water is pushed into each plant's root pillow, never poured
         const can = new THREE.Group();
-        can.add(jm(cylAt(0.03, 0.03, 0.14, 12, 0, 0, 0), 0x7dd3fc, { rough: 0.2 }));
-        can.add(jm(cylAt(0.006, 0.006, 0.12, 6, 0, 0.04, 0.06, Math.PI / 2.6), 0xd8dde3));
+        const barrel = new THREE.Mesh(cylAt(0.017, 0.017, 0.13, 14, 0, 0, 0), new THREE.MeshStandardMaterial({ color: 0xdff3ff, roughness: 0.08, metalness: 0.05, transparent: true, opacity: 0.5, depthWrite: false }));
+        barrel.renderOrder = 2; can.add(barrel);
+        const water = jm(cylAt(0.014, 0.014, 0.1, 12, 0, 0, 0), 0x5fb4ff, { rough: 0.15 }); water.geometry.translate(0, 0.05, 0); water.position.y = -0.05; can.add(water);
+        can.add(jm(cylAt(0.006, 0.009, 0.02, 8, 0, 0.075, 0), 0xd8dde3));
+        can.add(jm(cylAt(0.0025, 0.0025, 0.05, 6, 0, 0.11, 0), 0xc9ced6, { metal: 0.7, rough: 0.3 }));
+        can.add(jm(cylAt(0.026, 0.026, 0.006, 14, 0, -0.066, 0), 0xf4f4f2));
+        const plunger = new THREE.Group(); can.add(plunger);
+        plunger.add(jm(cylAt(0.004, 0.004, 0.08, 6, 0, -0.1, 0), 0xf4f4f2), jm(cylAt(0.016, 0.016, 0.006, 12, 0, -0.14, 0), 0xf4f4f2));
+        can.userData = { water, plunger };
         can.visible = false; grp.add(can);
         const drops = [];
         for (let i = 0; i < 7; i++) { const d = new THREE.Mesh(new THREE.SphereGeometry(0.012, 8, 6), new THREE.MeshStandardMaterial({ color: 0x9fd8ff, roughness: 0.05, transparent: true, opacity: 0.75 })); d.visible = false; grp.add(d); drops.push(d); }
@@ -7439,22 +7822,35 @@
           T.d.held = false;
           if (PLANT.plants.userData.grow > 2.2) { PLANT.plants.userData.grow = 1; PLANT.plants.children.forEach((p) => p.scale.setScalar(1)); setHint("The last crop was harvested (and some was eaten!). These are new seedlings."); }
         },
-        always(T) { if (T.d.held) holdIn("kibo", PLANT.can, 1, _w3.set(0, 0.03, 0.03)); },
         steps: [
           { label: "Open the plant chamber", pose: "reach", dur: 1.4, cta: "Slide the glass open",
             help: "The plants grow in a sealed chamber with its own light, air and water.",
-            run(T, k) { PLANT.door.position.x = PLANT.home.x - 0.95 * ease(k); } },
-          { label: "Water the roots", pose: "reach", dur: 3.2, cta: "Water them",
-            help: "Water can't be poured: a blob would just float off. It is pushed slowly into the soil pillows, and the soil soaks it up.",
-            start(T) { T.d.held = true; PLANT.can.visible = true; },
+            run(T, k) { PLANT.door.position.x = PLANT.home.x - 0.95 * ease(k); gripAt(1, PLANT.door, 0.42, 0, 0.04, 0.2); } },
+          { label: "Water the roots", pose: "reach", dur: 5.6, cta: "Pick up the water syringe",
+            help: "Water can't be poured: a blob would just float off. A syringe pushes it slowly into each plant's root pillow, and the soil soaks it up.",
+            doing: "Watering…",
+            start(T) { PLANT.can.visible = true; T.d.sy = null; },
             run(T, k) {
-              PLANT.plants.children.forEach((p, i) => {
-                const d = PLANT.drops[i], t0 = i / 9, f = clamp((k - t0) / 0.3, 0, 1);
-                d.visible = f > 0 && f < 1;
-                if (d.visible) { PLANT.can.updateWorldMatrix(true, false); const tip = toMod("kibo", PLANT.can.localToWorld(_w2.set(0, 0.08, 0.1)), V3()); carry(d, tip, _w1.set(p.position.x, p.position.y + 0.02, p.position.z), f, 0.03); }
-              });
+              const C = PLANT.can, ps = PLANT.plants.children, n = ps.length, f = k * n, i = Math.min(n - 1, Math.floor(f)), u = f - i;
+              // the needle goes to the root pillow at the base of each plant, in turn (as far as your arm reaches)
+              const base = ps[i].getWorldPosition(_w1).add(_w2.set(0, 0.035, 0));
+              player.arms[1].sh.getWorldPosition(_w3);
+              const tip = _w2.copy(base).sub(_w3); const L = tip.length(); tip.multiplyScalar(Math.min(1, 0.46 / L)).add(_w3);
+              const want = toMod("kibo", tip, V3()), dir = toMod("kibo", base, V3()).sub(want);
+              if (!T.d.sy) T.d.sy = want.clone();
+              T.d.sy.lerp(want, Math.min(1, 0.12 + u * 0.5));
+              C.position.copy(T.d.sy);
+              if (dir.lengthSq() > 1e-6) C.quaternion.setFromUnitVectors(_w3.set(0, 1, 0), dir.normalize());
+              // push the plunger in at each plant; the water level drops
+              const push = clamp((u - 0.35) / 0.5, 0, 1);
+              C.userData.plunger.position.y = 0.04 * (i + push) / n;
+              C.userData.water.scale.y = Math.max(0.05, 1 - (i + push) / n);
+              gripObj(C, 1);
+              PLANT.drops.forEach((d, j) => (d.visible = false));
+              const d = PLANT.drops[i]; d.visible = push > 0 && push < 1;
+              if (d.visible) { C.updateWorldMatrix(true, false); const from = toMod("kibo", C.localToWorld(_w2.set(0, 0.135, 0)), V3()); carry(d, from, toMod("kibo", base, V3()), push, 0); }
             },
-            end(T) { PLANT.drops.forEach((d) => (d.visible = false)); T.d.held = false; PLANT.can.visible = false; } },
+            end(T) { PLANT.drops.forEach((d) => (d.visible = false)); PLANT.can.visible = false; } },
           { label: "Predict how they'll grow", pose: "reach", waitPose: "reach", dur: 0.6,
             help: "With no up or down, which way will the roots grow?",
             choices: [
@@ -7462,19 +7858,41 @@
               { label: "Down, toward the floor", ok: false, why: "There is no 'down' for a plant up here: it can't feel the floor." },
               { label: "In every direction at random", ok: false, why: "Not quite: the plants still have one thing to steer by. What does the grow light give them?" },
             ] },
-          { label: "Close it and watch 2 weeks", pose: "stand", dur: 5.5, cta: "Close the glass and fast-forward",
+          { label: "Close it and watch it grow", pose: "stand", dur: 6.5, cta: "Close the glass and fast-forward",
+            help: "Fast-forward a month. Watch the shoots lean toward the purple grow light.",
             doing: "Time-lapse…",
             start(T) { T.d.g0 = PLANT.plants.userData.grow; },
             run(T, k) {
               PLANT.door.position.x = PLANT.home.x - 0.95 * (1 - ease(clamp(k / 0.15, 0, 1)));
-              const f = clamp((k - 0.18) / 0.82, 0, 1), s = T.d.g0 + 0.7 * ease(f);
+              if (k < 0.15) gripAt(1, PLANT.door, 0.42, 0, 0.04, 0.2);
+              const f = clamp((k - 0.18) / 0.82, 0, 1), s = T.d.g0 + 1.1 * ease(f);
               PLANT.plants.userData.grow = s;
               PLANT.plants.children.forEach((p, i) => { p.scale.set(1 + (s - 1) * 0.6, s * (1 + 0.06 * (i % 3)), 1 + (s - 1) * 0.6); });
-              taskNote("Day <b>" + Math.max(1, Math.round(f * 14)) + "</b> of 14. The shoots reach for the purple grow light.");
+              taskNote("Day <b>" + Math.max(1, Math.round(f * 33)) + "</b> of 33. The shoots reach for the purple grow light; the roots grow away from it, into the pillows.");
+            } },
+          { label: "Harvest the lettuce", pose: "reach", dur: 5.0, cta: "Open it and harvest",
+            help: "Day 33: ready to pick. Cut the leaves off above the pillow (the roots stay in it).",
+            doing: "Harvesting…",
+            start(T) { T.d.cut = 0; },
+            run(T, k) {
+              PLANT.door.position.x = PLANT.home.x - 0.95 * ease(clamp(k / 0.12, 0, 1));
+              if (k < 0.12) { gripAt(1, PLANT.door, 0.42, 0, 0.04, 0.2); return; }
+              const ps = PLANT.plants.children, n = ps.length, f = clamp((k - 0.14) / 0.86, 0, 1) * n, i = Math.min(n - 1, Math.floor(f)), u = f - i;
+              // a hand goes to each plant in turn; the leaves come off in it
+              const p = ps[i]; p.getWorldPosition(_w1); _w1.y += 0.16 * p.scale.y;
+              grip(1, _w1, null, 0.3);
+              for (let j = 0; j < n; j++) { const s = j < i || (j === i && u > 0.6) ? 0.28 : ps[j].scale.y; ps[j].scale.y = Math.min(ps[j].scale.y, s); }
+              T.d.cut = i + (u > 0.6 ? 1 : 0);
+            },
+            end(T) {
+              // the crop is in: new seedlings are planted in fresh pillows
+              PLANT.plants.userData.grow = 1; PLANT.plants.children.forEach((p) => p.scale.setScalar(1));
+              PLANT.door.position.copy(PLANT.home);
             } },
         ],
         done: "Astronauts have grown lettuce, cabbage, chilli peppers and flowers in space, and eaten some of them. Fresh food will matter a lot on long trips to Mars.",
-        cleanup(T) { T.d.held = false; PLANT.can.visible = false; PLANT.drops.forEach((d) => (d.visible = false)); PLANT.door.position.copy(PLANT.home); },
+        result: "<b>7 heads of red romaine lettuce</b> grown in 33 days and harvested. On the real station, in August 2015, the crew ate their first space-grown lettuce like this (with olive oil and vinegar); the rest was frozen and sent back to Earth, where tests found it safe to eat.",
+        cleanup(T) { PLANT.can.visible = false; PLANT.drops.forEach((d) => (d.visible = false)); PLANT.door.position.copy(PLANT.home); },
       };
 
       /* ---- QUEST: check a spacesuit before a spacewalk ---- */
@@ -7506,7 +7924,7 @@
       const suitStep = (i, label, read) => ({
         label, pose: "press", dur: 1.6, cta: label,
         help: read[0],
-        run(T, k) { if (k > 0.5) taskNote(read[1]); if (i === 4) SUITCK.lamps.forEach((l, j) => { l.visible = k > 0.5; if (l.visible) { const a = PIECES.quest.suitA[1]; a.head.getWorldPosition(l.position); l.position.add(V3(0, 0.1, 0)).addScaledVector(V3(1, 0, 0).applyQuaternion(a.root.quaternion), j ? 0.12 : -0.12).addScaledVector(V3(0, 0, 1).applyQuaternion(a.root.quaternion), 0.08); } }); },
+        run(T, k) { suitPoint(i, _w1); player.chest.getWorldPosition(_w2); _w1.addScaledVector(_w2.sub(_w1).normalize(), 0.04); grip(0, _w1, null, 0.25); if (k > 0.5) taskNote(read[1]); if (i === 4) SUITCK.lamps.forEach((l, j) => { l.visible = k > 0.5; if (l.visible) { const a = PIECES.quest.suitA[1]; a.head.getWorldPosition(l.position); l.position.add(V3(0, 0.1, 0)).addScaledVector(V3(1, 0, 0).applyQuaternion(a.root.quaternion), j ? 0.12 : -0.12).addScaledVector(V3(0, 0, 1).applyQuaternion(a.root.quaternion), 0.08); } }); },
         end(T) { suitMark(i, true); },
       });
       TASK_DEFS.suit = {
@@ -7527,7 +7945,425 @@
             ] },
         ],
         done: "Suit checked and ready. A spacesuit is a tiny spaceship for one. Now head to the round hatch at the end of Quest and press <b>F</b> to go out on a spacewalk.",
+        result: "Suit <b>signed off</b>: oxygen full (about 8 hours), battery 100%, cooling water flowing, radio loud and clear, lights and camera on. Every suit is checked like this before a spacewalk.",
         cleanup(T) { SUITCK.marks.forEach((m) => (m.visible = false)); SUITCK.lamps.forEach((l) => (l.visible = false)); },
+      };
+
+      /* ---- a small line chart on the job card (time along, a reading up) ---- */
+      function plotChart(T, o) {
+        const c = cvCtx(T);
+        if (!c) return;
+        const W = 600, H = 300, L = 70, R = 20, Tp = 40, B = 46, pw = W - L - R, ph = H - Tp - B, y0 = o.ymin || 0;
+        c.fillStyle = "#060a14"; c.fillRect(0, 0, W, H);
+        c.strokeStyle = "rgba(255,255,255,.12)"; c.lineWidth = 1;
+        for (let i = 0; i <= 4; i++) { const y = Tp + (ph * i) / 4; c.beginPath(); c.moveTo(L, y); c.lineTo(W - R, y); c.stroke(); }
+        c.fillStyle = "#9fb0c8"; c.font = "600 16px sans-serif";
+        for (let i = 0; i <= 4; i++) { const v = y0 + ((o.ymax - y0) * (4 - i)) / 4; c.fillText(v.toFixed(o.ymax >= 20 ? 0 : 1), 10, Tp + (ph * i) / 4 + 6); }
+        c.fillText(o.xl, L + pw - c.measureText(o.xl).width, H - 12);
+        c.fillText("0", L, H - 12);
+        c.fillStyle = "#fff"; c.font = "700 18px sans-serif"; c.fillText(o.title + "  ·  " + o.yl, 12, 26);
+        const X = (x) => L + (x / o.xmax) * pw, Y = (y) => Tp + ph * (1 - (y - y0) / (o.ymax - y0));
+        if (o.bands) for (const [x0, x1, lab] of o.bands) { c.fillStyle = "rgba(255,213,154,.07)"; c.fillRect(X(x0) + 1, Tp, X(x1) - X(x0) - 2, ph); c.fillStyle = "#ffd59a"; c.font = "700 14px sans-serif"; c.fillText(lab, X(x0) + 6, Tp + 18); }
+        if (o.line) { c.strokeStyle = "rgba(125,255,156,.75)"; c.setLineDash([8, 6]); c.lineWidth = 2; c.beginPath(); c.moveTo(X(o.line[0][0]), Y(o.line[0][1])); c.lineTo(X(o.line[1][0]), Y(o.line[1][1])); c.stroke(); c.setLineDash([]); }
+        c.fillStyle = o.col;
+        for (const [x, y] of o.pts) { c.beginPath(); c.arc(X(x), Y(y), 4, 0, TAU); c.fill(); }
+      }
+
+      /* ---- ZVEZDA: a run on the treadmill, held down by a harness and two bungee cords ---- */
+      const TREAD = (() => {
+        const M = std(0x2f3b52, { rough: 0.8 }), Mb = std(0x9aa3b2, { metal: 0.5, rough: 0.35 });
+        // the harness: a padded belt round your waist and straps over your shoulders (worn on your own body)
+        const hb = new THREE.Group(), hc = new THREE.Group();
+        const belt = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.03, 8, 32), M); belt.scale.set(1, 0.78, 1.5); belt.rotation.x = Math.PI / 2; belt.position.y = 0.07; hb.add(belt);
+        const clips = [-1, 1].map((s) => { const c = new THREE.Mesh(rboxAt(0.045, 0.075, 0.06, 0, 0, 0, 0.01), Mb); c.position.set(s * 0.212, 0.06, 0); hb.add(c); return c; });
+        const buckle = new THREE.Mesh(rboxAt(0.07, 0.05, 0.02, 0, 0, 0, 0.008), Mb); buckle.position.set(0, 0.07, 0.165); hb.add(buckle);
+        for (const s of [-1, 1]) {
+          const st = new THREE.Mesh(rboxAt(0.05, 0.34, 0.022, 0, 0, 0, 0.008), M); st.position.set(s * 0.1, 0.16, 0.175); st.rotation.z = s * 0.1; hc.add(st);
+          const pad = new THREE.Mesh(rboxAt(0.09, 0.035, 0.26, 0, 0, 0, 0.014), M); pad.position.set(s * 0.13, 0.355, 0.03); hc.add(pad);
+        }
+        hb.visible = hc.visible = false;
+        player.body.add(hb); player.chest.add(hc);
+        const cords = [0, 1].map(() => { const c = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 1, 8), std(0x1d2026, { rough: 0.7 })); c.visible = false; PIECES.zvezda.group.add(c); return c; });
+        const towel = jm(rboxAt(0.2, 0.12, 0.02, 0, 0, 0, 0.008), 0x7dd3fc, { rough: 0.95 }); towel.visible = false; PIECES.zvezda.group.add(towel);
+        return { hb, hc, clips, buckle, cords, towel };
+      })();
+      const _tcA = V3(), _tcB = V3(), _tcE = V3(), _tcD = V3(), _yUp = V3(0, 1, 0);
+      function treadCords(T) {
+        const on = T.d.cords > 0.01;
+        TREAD.cords.forEach((c, i) => {
+          c.visible = on;
+          if (!on) return;
+          TREAD.clips[i].getWorldPosition(_tcE); toMod("zvezda", _tcE, _tcB);
+          // each cord runs from the treadmill's side rail up to the clip on your belt
+          _tcA.set(_tcB.x + 0.05, PIECES.zvezda.dY + 0.22, Math.sign(_tcB.z || (i ? 1 : -1)) * 0.43);
+          _tcE.copy(_tcA).lerp(_tcB, T.d.cords);
+          const L = _tcA.distanceTo(_tcE);
+          c.position.copy(_tcA).add(_tcE).multiplyScalar(0.5); c.scale.set(1, Math.max(0.001, L), 1);
+          if (L > 1e-4) c.quaternion.setFromUnitVectors(_yUp, _tcD.subVectors(_tcE, _tcA).normalize());
+        });
+      }
+      TASK_DEFS.treadmill = {
+        title: "Run on the treadmill", camSide: 1.25, camPitch: 0.22,
+        setup(T) { T.d.cords = 0; T.d.h = 0; T.d.hrMax = 0; },
+        always(T) {
+          TREAD.hb.visible = TREAD.hc.visible = T.d.h > 0.01;
+          if (T.d.h > 0.01) { const s = 0.75 + 0.25 * T.d.h; TREAD.hb.scale.setScalar(s); TREAD.hc.scale.setScalar(s); }
+          treadCords(T);
+          if (TREAD.towel.visible) holdAtFace("zvezda", TREAD.towel, null, 0.02, -0.06, 0.06);
+        },
+        steps: [
+          { label: "Put on the harness", pose: "hold", dur: 2.4, cta: "Put on the harness",
+            help: "A padded harness goes over your shoulders and round your waist, like a rucksack with a belt. It spreads the pull of the cords over your body.",
+            run(T, k) {
+              T.d.h = ease(Math.min(1, k * 1.4));
+              if (k < 0.5) { gripAt(0, TREAD.hc, 0.12, 0.36, 0.12); gripAt(1, TREAD.hc, -0.12, 0.36, 0.12); }
+              else { gripAt(0, TREAD.buckle, 0.04, 0, 0.03); gripAt(1, TREAD.buckle, -0.04, 0, 0.03); }
+            } },
+          { label: "Clip on the bungee cords", pose: "hold", dur: 2.0, cta: "Clip the cords to your belt",
+            help: "Two bungee cords run from the treadmill to the sides of your belt. They pull you down onto the running belt, so each step presses your feet down as it would on Earth.",
+            run(T, k) { T.d.cords = ease(k); gripAt(0, TREAD.clips[1], 0, 0, 0.03); gripAt(1, TREAD.clips[0], 0, 0, 0.03); } },
+          { label: "Set the pull of the cords", pose: "stand", waitPose: "stand", dur: 0.6,
+            help: "How hard should the cords pull you down, compared with your weight on Earth?",
+            choices: [
+              { label: "About 10% of my weight", ok: false, why: "Too light: your feet would hardly press on the belt, so your bones would get almost no exercise." },
+              { label: "About 70% of my weight", ok: true, why: "Right: crews usually run with a pull of about 60 to 80% of their weight. More is better for the bones, but the harness then digs into hips and shoulders." },
+              { label: "Twice my weight", ok: false, why: "Far too much: that's like running with another person on your back. The harness would hurt." },
+            ] },
+          { label: "Run for 30 minutes", pose: "run", dur: 9, cta: "Start the belt", chart: true,
+            help: "Fast-forward through a 30-minute run at 10 km/h.",
+            doing: "Running…",
+            start(T) { T.d.pts = []; },
+            run(T, k) {
+              const min = 30 * k, hr = Math.round(88 + 62 * (1 - Math.exp(-k * 5)) + 2 * Math.sin(T.t * 2.3));
+              T.d.hrMax = Math.max(T.d.hrMax, hr);
+              if (!T.d.pts.length || min - T.d.pts[T.d.pts.length - 1][0] > 0.6) T.d.pts.push([min, hr]);
+              plotChart(T, { pts: T.d.pts, xmax: 30, ymin: 60, ymax: 180, xl: "minutes", yl: "heart rate (beats/min)", col: "#ff8a6b", title: "Your run" });
+              taskNote("Minute <b>" + Math.floor(min) + "</b> of 30 · 10 km/h · pulled down at 70% of your weight · <b>" + ((min / 60) * 10).toFixed(1) + " km</b>");
+            } },
+          { label: "Unclip and dry off", pose: "hold", dur: 2.8, cta: "Unclip and dry off",
+            help: "Sweat doesn't drip off in space: it clings to your skin in a film and can float off as drops. A towel soaks it up.",
+            run(T, k) {
+              T.d.cords = 1 - ease(clamp(k / 0.35, 0, 1));
+              if (k < 0.35) { gripAt(0, TREAD.clips[1], 0, 0, 0.03); gripAt(1, TREAD.clips[0], 0, 0, 0.03); }
+              TREAD.towel.visible = k > 0.4 && k < 0.8;
+              if (k > 0.8) { T.d.h = 1 - ease(clamp((k - 0.8) / 0.2, 0, 1)); gripAt(0, TREAD.buckle, 0.04, 0, 0.03); gripAt(1, TREAD.buckle, -0.04, 0, 0.03); }
+            },
+            end(T) { T.d.h = 0; T.d.cords = 0; TREAD.towel.visible = false; } },
+        ],
+        done: "That's today's run. Exercise is how astronauts stay strong: without it, the bones of the hips and legs lose about 1 to 1.5% of their mass every month in space.",
+        result: (T) => "<b>30 minutes, 5.0 km</b> at 10 km/h, pulled down at 70% of your weight; heart rate up to <b>" + (T.d.hrMax || 150) + "</b>. With about 2 hours of exercise a day (running, cycling and weightlifting), crews now come home with far less bone loss than the first long-stay crews did.",
+        cleanup(T) { T.d.h = 0; T.d.cords = 0; TREAD.hb.visible = TREAD.hc.visible = false; TREAD.cords.forEach((c) => (c.visible = false)); TREAD.towel.visible = false; },
+      };
+
+      /* ---- ZVEZDA: a fitness test on the exercise bike ---- */
+      const _bkA = V3(), _bkB = V3();
+      TASK_DEFS.bike = {
+        title: "Fitness test on the bike", camSide: 1.2, camPitch: 0.25,
+        setup(T) { T.d.pts = []; T.d.hr0 = 92; T.d.hrMax = 0; T.d.min = 0; },
+        always(T) {
+          // both hands on the handlebars all the way through
+          const dY = PIECES.zvezda.dY;
+          gripPair(modPt("zvezda", -0.73, dY + 0.95, 0.21, _bkA), modPt("zvezda", -0.73, dY + 0.95, -0.21, _bkB), 0.2);
+        },
+        steps: [
+          { label: "Clip your shoes to the pedals", pose: "bike", dur: 1.6, cta: "Clip in",
+            help: "There's no seat: your shoes clip to the pedals and you hold the handlebars, so pushing the pedals doesn't push you off the bike." },
+          { label: "Warm up at 60 watts", pose: "bike", dur: 3.5, cta: "Start pedalling", chart: true,
+            help: "A strap round your chest sends your heart rate to the laptop.",
+            doing: "Warming up…",
+            run(T, k) {
+              T.d.min = 3 * k; const hr = Math.round(78 + 14 * ease(k) + 2 * Math.sin(T.t * 1.9)); T.d.hr0 = hr;
+              if (!T.d.pts.length || T.d.min - T.d.pts[T.d.pts.length - 1][0] > 0.25) T.d.pts.push([T.d.min, hr]);
+              plotChart(T, { pts: T.d.pts, xmax: 15, ymin: 60, ymax: 190, xl: "minutes", yl: "heart rate", col: "#ff8a6b", title: "Fitness test", bands: [[0, 3, "60 W"]] });
+              taskNote("Load <b>60 watts</b> · about 70 turns a minute · heart rate <b>" + hr + "</b>");
+            } },
+          { label: "Step test: up to 210 watts", pose: "bike", dur: 9, cta: "Start the test", chart: true,
+            help: "Every 3 minutes the pedals get harder to turn. Keep pedalling at about 70 turns a minute.",
+            doing: "Pedalling…",
+            run(T, k) {
+              const st = Math.min(3, Math.floor(k * 4)), W = 60 + 50 * st, f = k * 4 - st;
+              const hr = Math.round(T.d.hr0 + (W - 60) * 0.42 + 8 * Math.min(1, f) + 2 * Math.sin(T.t * 1.9));
+              T.d.min = 3 + 12 * k; T.d.hrMax = Math.max(T.d.hrMax, hr);
+              if (T.d.min - T.d.pts[T.d.pts.length - 1][0] > 0.25) T.d.pts.push([T.d.min, hr]);
+              plotChart(T, { pts: T.d.pts, xmax: 15, ymin: 60, ymax: 190, xl: "minutes", yl: "heart rate", col: "#ff8a6b", title: "Fitness test", bands: [[0, 3, "60 W"], [3, 6, "60 W"], [6, 9, "110 W"], [9, 12, "160 W"], [12, 15, "210 W"]] });
+              taskNote("Load <b>" + W + " watts</b> · about 70 turns a minute · heart rate <b>" + hr + "</b>");
+            } },
+          { label: "What does a fitter heart do?", pose: "bike", waitPose: "bike", dur: 0.5,
+            help: "Your heart rate rose step by step with the load. After weeks of regular training, what changes?",
+            choices: [
+              { label: "It beats faster at the same load", ok: false, why: "The other way round: a fitter heart works less hard for the same pedalling." },
+              { label: "It beats slower at the same load", ok: true, why: "Right: a fitter heart pumps more blood with each beat, so it needs fewer beats for the same work." },
+              { label: "It stops speeding up at all", ok: false, why: "Every heart speeds up when you work harder; a fit one just starts lower and rises less." },
+            ] },
+          { label: "Cool down and unclip", pose: "bike", dur: 2.5, cta: "Cool down", doing: "Cooling down…",
+            run(T, k) { taskNote("Easy pedalling at 40 watts · heart rate <b>" + Math.round((T.d.hrMax || 160) - 45 * ease(k)) + "</b> and falling"); } },
+        ],
+        done: "Doctors on the ground follow each astronaut's fitness through tests like this, all through the mission.",
+        result: (T) => "Peak heart rate <b>" + (T.d.hrMax || 160) + "</b> at <b>210 watts</b>; estimated peak oxygen uptake about <b>38 ml per kg per minute</b>. In a NASA study, astronauts' aerobic fitness fell by up to about <b>17%</b> early in a mission and came back with regular cycling and running.",
+      };
+
+      /* ---- UNITY: a meal at the galley table: warm it, fill a tortilla, eat it, and catch a runaway ball of water ---- */
+      const MEAL = (() => {
+        const grp = PIECES.unity.group;
+        const mk = (o) => { o.visible = false; grp.add(o); return o; };
+        // a food pouch: foil, with a coloured label
+        const pouch = new THREE.Group();
+        pouch.add(jm(rboxAt(0.12, 0.16, 0.025, 0, 0, 0, 0.012), 0xc9ced6, { metal: 0.6, rough: 0.35 }));
+        const labM = std(0xd8336b, { rough: 0.5, fresh: true });
+        pouch.add(new THREE.Mesh(boxAt(0.1, 0.07, 0.027, 0, 0.01, 0), labM));
+        pouch.add(jm(boxAt(0.12, 0.018, 0.026, 0, 0.073, 0), 0xf4f4f2));
+        mk(pouch);
+        // the food warmer: a small case with a lid
+        const warm = new THREE.Group();
+        warm.add(jm(rboxAt(0.3, 0.09, 0.2, 0, 0.045, 0, 0.015), 0x8f98a3, { metal: 0.3 }));
+        const lid = new THREE.Group(); lid.position.set(0, 0.09, -0.1); warm.add(lid);
+        lid.add(jm(rboxAt(0.3, 0.02, 0.2, 0, 0.01, 0.1, 0.01), 0x9aa3b2, { metal: 0.3 }));
+        lid.add(jm(boxAt(0.1, 0.015, 0.02, 0, 0.02, 0.2), 0x2f3542));
+        const wLed = glow(new THREE.SphereGeometry(0.008, 8, 6), 0x3b3b3b); wLed.position.set(0.12, 0.06, 0.101); warm.add(wLed);
+        mk(warm);
+        // a tortilla, flat, then rolled up
+        const tort = new THREE.Group();
+        tort.add(jm(cylAt(0.1, 0.1, 0.006, 26, 0, 0, 0), 0xe9d3a1, { rough: 0.8 }));
+        const fillM = std(0x8a4b2a, { rough: 0.6, fresh: true });
+        const fill = new THREE.Mesh(cylAt(0.068, 0.068, 0.008, 20, 0, 0.004, 0), fillM); fill.scale.set(0.01, 1, 0.01); tort.add(fill);
+        mk(tort);
+        const roll = new THREE.Group();
+        roll.add(jm(cylAt(0.03, 0.03, 0.17, 16, 0, 0, 0, 0, Math.PI / 2), 0xe9d3a1, { rough: 0.8 }));
+        roll.add(new THREE.Mesh(cylAt(0.024, 0.024, 0.172, 12, 0, 0, 0, 0, Math.PI / 2), fillM));
+        mk(roll);
+        // scissors
+        const sc = new THREE.Group(), blades = [];
+        for (const s of [-1, 1]) {
+          const b = new THREE.Group(); sc.add(b); blades.push(b);
+          b.add(jm(boxAt(0.012, 0.004, 0.085, 0, 0, 0.045), 0xc9ced6, { metal: 0.7, rough: 0.25 }));
+          const h = jm(new THREE.TorusGeometry(0.018, 0.006, 6, 14), 0xd8336b); h.rotation.x = Math.PI / 2; h.position.set(s * 0.022, 0, -0.03); b.add(h);
+        }
+        mk(sc);
+        // a drink pouch, and the ball of water that gets away from it
+        const dp = new THREE.Group();
+        dp.add(jm(rboxAt(0.08, 0.12, 0.022, 0, 0, 0, 0.01), 0x5b9ef0, { rough: 0.4 }));
+        dp.add(jm(cylAt(0.005, 0.005, 0.05, 6, 0, 0.083, 0), 0xf4f4f2));
+        dp.add(jm(cylAt(0.008, 0.008, 0.012, 8, 0, 0.11, 0), 0x2f3542));
+        mk(dp);
+        const ball = new THREE.Mesh(new THREE.SphereGeometry(0.036, 24, 16), new THREE.MeshStandardMaterial({ color: 0xd8f0ff, roughness: 0.03, metalness: 0.1, transparent: true, opacity: 0.55, depthWrite: false }));
+        ball.renderOrder = 3; mk(ball);
+        // the wet-rubbish bag, velcroed to the far side of the table
+        const trash = jm(rboxAt(0.16, 0.16, 0.14, 0, 0.08, 0, 0.045), 0x9fa8b4, { rough: 0.95 }); mk(trash);
+        return { pouch, labM, warm, lid, wLed, tort, fill, fillM, roll, sc, blades, dp, ball, trash, all: [pouch, warm, tort, roll, sc, dp, ball, trash] };
+      })();
+      const MEALS = [
+        { label: "Beef fajitas on a tortilla", col: 0x8a4b2a, lab: 0xd8336b, why: "Tortillas make no crumbs, so they replace bread up here. Crews have taken them to space since 1985." },
+        { label: "Macaroni cheese", col: 0xf2c14e, lab: 0xf2c14e, why: "It's packed dry: water from the galley goes in first, then it warms up. Spread on a tortilla, it can't float off a plate." },
+        { label: "Shrimp cocktail", col: 0xe86a6a, lab: 0xff8c42, why: "A crew favourite! The spicy sauce helps, because food tastes blander up here: fluid moves up into your head and it feels like a blocked nose." },
+      ];
+      const _mlA = V3(), _mlB = V3(), _mlC = V3();
+      TASK_DEFS.meal = {
+        title: "Have a meal", camSide: -1.05, camPitch: 0.45,
+        setup(T) {
+          const M = MEAL, A = PL.act, P = toMod("unity", A.pos, V3()), dY = PIECES.unity.dY, zs = Math.sign(P.z) || -1;
+          const c = clamp(P.x, -0.4, 0.4), dir = P.x > 0.05 ? -1 : 1, top = dY + 0.65;
+          T.d.L = { zs, c, dir, top };
+          // come in close to the table (feet hooked under its rail), so the food is within reach
+          T.d.far = A.path[A.path.length - 1].clone();
+          T.d.near = toWorld("unity", P.x, P.y, zs * 0.55);
+          T.d.slide = 0;
+          M.tort.position.set(c, top + 0.004, zs * 0.16); M.tort.rotation.set(0, 0, 0); M.tort.scale.set(1, 1, 1); M.fill.scale.set(0.01, 1, 0.01);
+          M.pouch.position.set(c - dir * 0.17, top + 0.014, zs * -0.01); M.pouch.rotation.set(-Math.PI / 2, 0, 0); M.pouch.scale.set(1, 1, 1);
+          M.warm.position.set(c + dir * 0.3, top, zs * 0.02); M.lid.rotation.x = 0;
+          M.dp.position.set(c, top + 0.012, zs * -0.03); M.dp.rotation.set(-Math.PI / 2, 0, 0.4); M.dp.scale.set(1, 1, 1);
+          M.trash.position.set(c + dir * 0.02, top, -zs * 0.17);
+          M.roll.scale.set(1, 1, 1);
+          for (const o of [M.tort, M.pouch, M.warm, M.dp, M.trash]) o.visible = true;
+          M.roll.visible = M.sc.visible = M.ball.visible = false;
+          M.wLed.material.color.setHex(0x3b3b3b);
+          T.d.held = null; T.d.meal = 0;
+        },
+        always(T, dt) {
+          const M = MEAL;
+          if (T.d.slide < 1) { T.d.slide = Math.min(1, T.d.slide + dt / 0.9); PL.act.path[PL.act.path.length - 1].lerpVectors(T.d.far, T.d.near, ease(T.d.slide)); }
+          if (T.d.held === "pouch") holdIn("unity", M.pouch, null, null, 0.07);
+          if (T.d.held === "dp") holdIn("unity", M.dp, 0, null);
+        },
+        steps: [
+          { label: "Choose your meal", pose: "hold", dur: 1.4,
+            help: "Tonight's menu, all from the galley's packs. What will you have?",
+            choices: MEALS.map((m) => ({ label: m.label, ok: true, why: m.why })),
+            start(T) { const m = MEALS[T.pick || 0]; T.d.meal = T.pick || 0; MEAL.labM.color.setHex(m.lab); MEAL.fillM.color.setHex(m.col); T.d.from = MEAL.pouch.position.clone(); T.d.q = MEAL.pouch.quaternion.clone(); },
+            run(T, k) { handsLocal("unity", _mlA); carry(MEAL.pouch, T.d.from, _mlA, k, 0.05); player.chest.getWorldQuaternion(_q1); PIECES.unity.group.getWorldQuaternion(_q2).invert(); MEAL.pouch.quaternion.copy(T.d.q).slerp(_q2.multiply(_q1), ease(k)); gripObj(MEAL.pouch, 0); },
+            end(T) { T.d.held = "pouch"; } },
+          { label: "Warm it in the food warmer", pose: "hold", dur: 5.0, cta: "Put it in the warmer",
+            help: "The galley's food warmer is a small case that heats pouches up. There's no microwave and no oven.",
+            doing: "Warming…",
+            start(T) { T.d.held = null; T.d.from = MEAL.pouch.position.clone(); T.d.q = MEAL.pouch.quaternion.clone(); },
+            run(T, k) {
+              const M = MEAL, W = M.warm.position, inW = _mlA.set(W.x, W.y + 0.05, W.z);
+              // open the lid, lay the pouch in, shut it; wait; open up and take it out again
+              const open = k < 0.32 ? ease(clamp(k / 0.12, 0, 1)) : k < 0.42 ? 1 - ease((k - 0.32) / 0.1) : k < 0.78 ? 0 : ease(clamp((k - 0.78) / 0.08, 0, 1));
+              M.lid.rotation.x = -1.7 * open;
+              if (k < 0.42 || k > 0.78) gripAt(1, M.lid, 0, 0.03, 0.19);
+              if (k < 0.3) { const f = clamp((k - 0.08) / 0.2, 0, 1); carry(M.pouch, T.d.from, inW, f, 0.06); M.pouch.quaternion.copy(T.d.q).slerp(_q1.setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0)), ease(f)); gripObj(M.pouch, 0); }
+              else if (k < 0.86) M.pouch.position.copy(inW);
+              else { handsLocal("unity", _mlB); carry(M.pouch, inW, _mlB, (k - 0.86) / 0.14, 0.05); gripObj(M.pouch, 0); }
+              M.wLed.material.color.setHex(k > 0.42 && k < 0.78 ? (Math.sin(T.t * 6) > 0 ? 0xff6a2b : 0x9a3a10) : 0x3b3b3b);
+              if (k > 0.42 && k < 0.78) taskNote("Warming: <b>" + Math.round(((k - 0.42) / 0.36) * 20) + "</b> of 20 minutes (fast-forward).");
+            },
+            end(T) { T.d.held = "pouch"; MEAL.wLed.material.color.setHex(0x3b3b3b); } },
+          { label: "Cut it open and fill a tortilla", pose: "hold", dur: 4.6, cta: "Cut it open",
+            help: "Scissors snip the top off. Then squeeze the food out onto a tortilla: a sticky filling won't float away.",
+            start(T) { MEAL.sc.visible = true; },
+            run(T, k) {
+              const M = MEAL;
+              if (k < 0.35) {
+                // snip: the pouch in one hand, the scissors in the other
+                T.d.held = null; holdIn("unity", M.pouch, 0, null); holdIn("unity", M.sc, 1, _mlC.set(0.02, 0.09, 0));
+                const s = 0.25 * Math.max(0, Math.sin(T.t * 9)); M.blades[0].rotation.y = s; M.blades[1].rotation.y = -s;
+                M.pouch.scale.y = 1 - 0.1 * clamp((k - 0.2) / 0.1, 0, 1);
+              } else {
+                M.sc.visible = false;
+                // squeeze it out over the tortilla, the other hand holding the tortilla still
+                const f = clamp((k - 0.4) / 0.55, 0, 1), tp = M.tort.position;
+                M.pouch.position.set(tp.x, tp.y + 0.12, tp.z); M.pouch.rotation.set(Math.PI, 0, 0); M.pouch.scale.z = 1 - 0.6 * f;
+                gripObj(M.pouch, 0); gripAt(1, M.tort, -T.d.L.dir * 0.09, 0.01, T.d.L.zs * 0.03);
+                M.fill.scale.set(Math.max(0.01, f), 1, Math.max(0.01, f));
+              }
+            },
+            end(T) { const M = MEAL, tp = M.tort.position; M.sc.visible = false; M.pouch.position.set(tp.x - T.d.L.dir * 0.2, tp.y + 0.01, tp.z - T.d.L.zs * 0.05); M.pouch.rotation.set(-Math.PI / 2, 0, 0); M.pouch.scale.set(1, 0.9, 0.4); } },
+          { label: "Roll it up and eat it", pose: "hold", dur: 5.0, cta: "Roll it up and eat",
+            help: "A rolled tortilla holds together: no crumbs, nothing floating off.",
+            start(T) { T.d.bites = 0; T.d.from = null; },
+            run(T, k) {
+              const M = MEAL;
+              if (k < 0.18) {
+                // rolling it up on the table
+                const f = k / 0.18; M.tort.scale.set(1 - 0.75 * f, 1, 1); gripAt(0, M.tort, T.d.L.dir * 0.06, 0.01, 0); gripAt(1, M.tort, -T.d.L.dir * 0.06, 0.01, 0);
+                if (f > 0.9) { M.tort.visible = false; M.roll.visible = true; M.roll.position.copy(M.tort.position).add(_mlA.set(0, 0.03, 0)); T.d.from = M.roll.position.clone(); }
+                return;
+              }
+              M.tort.visible = false; M.roll.visible = true;
+              if (!T.d.from) T.d.from = M.tort.position.clone();
+              if (k < 0.34) { mouthLocal("unity", _mlA); carry(M.roll, T.d.from, _mlA, (k - 0.18) / 0.16, 0.03); gripObj(M.roll, null, 0.075); }
+              else holdAtFace("unity", M.roll, null, 0.06, -0.075, 0.075);
+              const b = k > 0.88 ? 3 : k > 0.7 ? 2 : k > 0.5 ? 1 : 0;
+              if (b > T.d.bites) { T.d.bites = b; say(PL, ["Mmm!", "Tasty!", "Not a single crumb!"][b - 1], 1.4); }
+              M.roll.scale.x = 1 - 0.27 * b;
+            },
+            end(T) { MEAL.roll.visible = false; } },
+          { label: "Catch the runaway water ball", pose: "hold", cta: "Open your drink",
+            help: "You open your drink and squeeze a little too hard: a ball of water escapes and floats off! Loose water could drift into electronics, so catch it.",
+            start(T) {
+              const M = MEAL; M.dp.visible = true; T.d.held = "dp";
+              holdIn("unity", M.dp, 0, null); M.dp.updateWorldMatrix(true, false);
+              T.d.w = { p: toMod("unity", M.dp.localToWorld(_mlA.set(0, 0.12, 0)), V3()), v: V3(0.02, 0.05, 0.02), t: 0, got: 0 };
+              M.ball.visible = true; M.ball.position.copy(T.d.w.p); M.ball.scale.setScalar(0.3);
+            },
+            game: {
+              noCanvas: true,
+              keys: "Press <kbd>Space</kbd> or <kbd>F</kbd> when it floats near your mouth (it turns green).",
+              update(T, dt) {
+                const g = T.d.w, B = MEAL.ball;
+                g.t += dt;
+                if (g.got) {
+                  g.got += dt;
+                  mouthLocal("unity", _mlA); B.position.lerp(_mlA, Math.min(1, dt * 7));
+                  B.scale.setScalar(Math.max(0.01, 1 - g.got * 1.4));
+                  T.gk = 1;
+                  return g.got > 0.85;
+                }
+                // it wanders slowly in front of you (it never falls), wobbling as it goes, and now and then drifts back near your face
+                handsMid(_mlB); player.chest.getWorldQuaternion(_q1);
+                const home = toMod("unity", _mlB.add(_mlC.set(0.12 * Math.sin(g.t * 0.7), 0.1 + 0.09 * Math.sin(g.t * 0.53), 0.05 + 0.12 * Math.sin(g.t * 0.41)).applyQuaternion(_q1)), V3());
+                g.v.addScaledVector(home.sub(g.p), dt * 0.9); g.v.multiplyScalar(1 - dt * 0.6);
+                g.p.addScaledVector(g.v, dt);
+                B.position.copy(g.p);
+                const sc = Math.min(1, 0.3 + g.t * 1.5), w = Math.sin(g.t * 8.5) * 0.12, w2 = Math.sin(g.t * 6.1 + 1) * 0.08;
+                B.scale.set(sc * (1 + w), sc * (1 - w + w2), sc * (1 - w2));
+                mouthLocal("unity", _mlA);
+                g.near = _mlA.distanceTo(g.p) < 0.2;
+                B.material.color.setHex(g.near ? 0xb8ffd0 : 0xd8f0ff);
+                T.gk = g.near ? 0.6 : 0.25;
+                return false;
+              },
+              press(T) {
+                const g = T.d.w; if (!g || g.got) return;
+                if (g.near) { g.got = 0.01; say(PL, "Slurp! Got it.", 1.6); taskNote("<b>Slurp!</b> Astronauts really do drink floating water balls like this. A towel would have soaked it up too."); }
+                else taskNote("Too far: wait until it floats close to your face (it turns green), then catch it.");
+              },
+            },
+            end(T) { MEAL.ball.visible = false; } },
+          { label: "Clean up", pose: "hold", dur: 2.6, cta: "Pack up the rubbish",
+            help: "Empty packs go in the wet-rubbish bag. Rubbish leaves on a cargo ship that burns up when it comes back into the atmosphere.",
+            start(T) { T.d.held = null; T.d.from = [MEAL.pouch.position.clone(), MEAL.dp.position.clone()]; },
+            run(T, k) {
+              const M = MEAL, to = _mlA.copy(M.trash.position).add(_mlB.set(0, 0.12, 0));
+              const a = clamp(k / 0.5, 0, 1), b = clamp((k - 0.45) / 0.5, 0, 1);
+              carry(M.pouch, T.d.from[0], to, a, 0.08); M.pouch.visible = a < 0.98; if (a < 0.98) gripObj(M.pouch, 1);
+              carry(M.dp, T.d.from[1], to, b, 0.08); M.dp.visible = b < 0.98; if (b > 0 && b < 0.98) gripObj(M.dp, 0);
+            } },
+        ],
+        done: "Dinner is often eaten together at this table, at the end of the working day.",
+        result: (T) => "<b>" + MEALS[T.d.meal].label + "</b>, a drink, <b>no crumbs</b> and <b>no loose water</b>. Each astronaut eats about 2,500 to 3,000 kilocalories a day; NASA plans about <b>1.8 kg</b> of food per person per day, packaging included.",
+        cleanup(T) { for (const o of MEAL.all) o.visible = false; T.d.held = null; },
+      };
+
+      /* ---- HARMONY: a night's sleep in your crew cabin ---- */
+      const SLEEP = (() => {
+        // the front of the sleeping bag, zipping up from the feet (on your own body, so it fits you)
+        const g = new THREE.Group(); g.position.set(0, -1.2, 0.06);
+        const shell = new THREE.Mesh(rboxAt(0.52, 1.64, 0.54, 0, 0, 0, 0.15), std(0x2f5d9e, { rough: 0.88 }));
+        shell.castShadow = true; g.add(shell);
+        const seam = new THREE.Mesh(boxAt(0.012, 1.64, 0.01, 0, 0, 0.27), std(0xd8dde3, { metal: 0.4, rough: 0.4 })); seam.position.x = 0.12; g.add(seam);
+        const pull = new THREE.Mesh(rboxAt(0.035, 0.06, 0.02, 0, 0, 0, 0.006), std(0xffb547, { rough: 0.4 })); g.add(pull);
+        g.visible = false; player.body.add(g);
+        const mask = new THREE.Mesh(rboxAt(0.21, 0.055, 0.03, 0, 0, 0, 0.012), std(0x1d2026, { rough: 0.9 }));
+        mask.position.set(0, 0.17, 0.1); mask.visible = false; player.head.add(mask);
+        return { g, shell, seam, pull, mask };
+      })();
+      const sleepDim = (() => { const d = document.createElement("div"); d.id = "sleepDim"; d.style.cssText = "position:absolute;inset:0;background:#01030a;opacity:0;pointer-events:none;z-index:4"; $("stage").appendChild(d); return d; })();
+      function sleepZip(z) {
+        const B = SLEEP, s = Math.max(0.05, z);
+        B.g.visible = z > 0.02;
+        B.shell.scale.y = B.seam.scale.y = s; B.shell.position.y = B.seam.position.y = 0.82 * s;
+        B.pull.position.set(0.12, 1.64 * s, 0.285);
+      }
+      const _slA = V3();
+      function handsToEyes() { player.head.updateWorldMatrix(true, false); grip(0, player.head.localToWorld(_slA.set(0.09, 0.17, 0.16))); grip(1, player.head.localToWorld(_slA.set(-0.09, 0.17, 0.16))); }
+      TASK_DEFS.sleep = {
+        title: "Sleep in your cabin", camSide: 0.95, camPitch: 0.12,
+        setup(T) { sleepZip(0); SLEEP.mask.visible = false; sleepDim.style.opacity = 0; },
+        steps: [
+          { label: "Zip into the sleeping bag", pose: "sleep", dur: 2.6, cta: "Zip yourself in",
+            help: "The bag is tied to the cabin wall, so you can't drift off and bump into things in your sleep. Your arms float up out of it: that's normal up here.",
+            run(T, k) { sleepZip(ease(k)); gripAt(0, SLEEP.pull, 0, 0, 0.02, 0.2); } },
+          { label: "How many sunrises tonight?", pose: "sleep", waitPose: "sleep", dur: 0.5,
+            help: "You'll sleep for 8.5 hours. The station goes round Earth every 93 minutes. How many times will the Sun rise while you sleep?",
+            choices: [
+              { label: "None: it's night-time", ok: false, why: "Night on the station is just the crew's bedtime. Outside, the Sun keeps rising and setting as you go round Earth." },
+              { label: "About 5", ok: true, why: "Right: 8.5 hours is about 5½ orbits, so about 5 sunrises. Window shutters and an eye mask keep the light out." },
+              { label: "About 50", ok: false, why: "Too many: at one orbit every 93 minutes, 50 sunrises would take more than three days." },
+            ] },
+          { label: "Lights off: sleep 8.5 hours", pose: "sleep", dur: 9, cta: "Eye mask on, lights off",
+            help: "A fan blows fresh air across your face all night: in still air, the carbon dioxide you breathe out would gather round your head.",
+            doing: "Sleeping…",
+            run(T, k) {
+              SLEEP.mask.visible = k > 0.06;
+              if (k < 0.1) handsToEyes();
+              sleepDim.style.opacity = (0.72 * Math.min(ease(clamp(k / 0.12, 0, 1)), 1 - ease(clamp((k - 0.9) / 0.1, 0, 1)))).toFixed(3);
+              const mins = 510 * k, clock = (22 * 60 + mins) % 1440, rise = Math.floor((mins + 40) / 92.7);
+              const hh = String(Math.floor(clock / 60)).padStart(2, "0"), mm = String(Math.floor(clock % 60)).padStart(2, "0");
+              taskNote("<b>" + hh + ":" + mm + "</b> station time · asleep for " + (mins / 60).toFixed(1) + " h · sunrises outside: <b>" + rise + "</b>");
+            },
+            end(T) { sleepDim.style.opacity = 0; } },
+          { label: "Wake up and unzip", pose: "sleep", dur: 2.6, cta: "Wake up",
+            run(T, k) {
+              if (k < 0.2) handsToEyes();
+              SLEEP.mask.visible = k < 0.15;
+              sleepZip(1 - ease(clamp((k - 0.25) / 0.75, 0, 1)));
+              if (k >= 0.22) gripAt(0, SLEEP.pull, 0, 0, 0.02, 0.2);
+            } },
+        ],
+        done: "Good morning! Your cabin also holds a laptop, family photos and your clothes, all strapped or velcroed down.",
+        result: "Slept <b>8.5 hours</b> through <b>5 sunrises</b>. NASA plans 8.5 hours of sleep a night, but studies of real crews found they average only about <b>6 hours</b>: light, noise and a busy schedule make sleep a big topic in space medicine.",
+        cleanup(T) { sleepZip(0); SLEEP.mask.visible = false; sleepDim.style.opacity = 0; },
       };
 
       /* =================================================================
@@ -8015,8 +8851,118 @@
         t.textContent = S.mode === "build" ? "Build Mode" : S.eva ? "Live · Spacewalk" : S.exploring ? "Live · Astronaut" + (PL.mod ? " · in " + COMP[PL.mod].name : "") : "Live · Observe";
         t.className = S.mode === "build" ? "" : S.exploring ? "explore" : "live";
       }
-      function goLive() {
-        if (S.placed.size < TOTAL) return;
+      /* ---- Go Live: a loading screen while every view's graphics are prepared, then the arrival in orbit ----
+         The first time a material is drawn, the graphics card has to build its shader, which can freeze the page
+         for seconds. So, behind the loading screen, everything (hidden parts too: the crew, the spacewalk suit,
+         Earth for the orbit view) is drawn once, small and off to one side, in each lighting set-up. */
+      (() => {
+        const st = document.createElement("style");
+        st.textContent = `
+          #launchOv { position:absolute; inset:0; z-index:30; display:none; align-items:center; justify-content:center; flex-direction:column; gap:14px; text-align:center;
+            background:radial-gradient(ellipse at 50% 135%, #1d4f8f 0%, #0b1a33 38%, #050913 70%, #03050b 100%); color:#e8eef8; font-family:var(--sans); transition:opacity .7s; }
+          #launchOv.show { display:flex; } #launchOv.fade { opacity:0; pointer-events:none; }
+          #launchOv .lorb { position:relative; width:150px; height:150px; margin-bottom:6px; }
+          #launchOv .lorb .pl { position:absolute; inset:34px; border-radius:50%; background:radial-gradient(circle at 35% 30%, #7cc1ff, #2a6fc0 55%, #123a6e); box-shadow:0 0 30px rgba(110,180,255,.45); }
+          #launchOv .lorb .ring { position:absolute; inset:6px; border-radius:50%; border:1px dashed rgba(160,210,255,.35); animation:lspin 2.6s linear infinite; }
+          #launchOv .lorb .ring i { position:absolute; top:-5px; left:50%; width:10px; height:10px; margin-left:-5px; border-radius:2px; background:#ffd59a; box-shadow:0 0 10px #ffd59a; }
+          @keyframes lspin { to { transform:rotate(360deg); } }
+          #launchOv h2 { font:800 21px var(--sans); letter-spacing:.14em; text-transform:uppercase; margin:0; }
+          #launchOv .lsub { font-size:13px; color:#9fb0c8; max-width:440px; line-height:1.5; padding:0 16px; }
+          #launchOv .lbar { width:min(380px,72%); height:8px; border-radius:6px; background:rgba(255,255,255,.09); overflow:hidden; }
+          #launchOv .lbar i { display:block; height:100%; width:0; background:linear-gradient(90deg,#34d399,#7dd3fc); transition:width .3s; }
+          #launchOv .lstep { font:600 12px var(--mono); color:#7dd3fc; letter-spacing:.05em; min-height:16px; }
+          #arriveTag { position:absolute; left:50%; top:166px; max-width:min(520px, calc(100% - 28px)); transform:translateX(-50%); z-index:8; display:none; text-align:center; pointer-events:none;
+            font:700 13px var(--mono); letter-spacing:.07em; color:#e8f4ff; background:rgba(5,9,19,.78); border:1px solid rgba(125,211,252,.45); border-radius:10px; padding:9px 16px; }
+          #arriveTag.show { display:block; }
+          #arriveTag small { display:block; margin-top:4px; font:600 10px var(--mono); color:#9fb0c8; letter-spacing:.04em; }
+        `;
+        document.head.appendChild(st);
+      })();
+      const launchOv = (() => {
+        const d = document.createElement("div"); d.id = "launchOv";
+        d.innerHTML = '<div class="lorb"><div class="pl"></div><div class="ring"><i></i></div></div><h2>Going live in orbit</h2>' +
+          '<div class="lsub">Your station is complete. Getting it ready: power on, air in, crew aboard, about 400 km above Earth.</div>' +
+          '<div class="lbar"><i id="launchBar"></i></div><div class="lstep" id="launchStep"></div>';
+        $("stage").appendChild(d); return d;
+      })();
+      const arriveTag = (() => { const d = document.createElement("div"); d.id = "arriveTag"; $("stage").appendChild(d); return d; })();
+      const nextFrames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const _wvp = new THREE.Vector4();
+      function warmScene(sc) {
+        const lit = new Set();
+        sc.traverse((o) => { if (o.isLight) for (let p = o; p; p = p.parent) lit.add(p); });
+        const hid = [], cul = [];
+        sc.traverse((o) => {
+          if (!o.visible && !lit.has(o)) { hid.push(o); o.visible = true; }
+          if (o.frustumCulled) { cul.push(o); o.frustumCulled = false; }
+        });
+        renderer.getViewport(_wvp);
+        renderer.setViewport(0, 0, 8, 8);
+        renderer.shadowMap.needsUpdate = true;
+        try { renderer.render(sc, camera); } finally {
+          renderer.setViewport(_wvp.x, _wvp.y, _wvp.z, _wvp.w);
+          for (const o of hid) o.visible = false;
+          for (const o of cul) o.frustumCulled = true;
+        }
+      }
+      async function goLive() {
+        if (S.placed.size < TOTAL || S.mode === "live" || S.launching) return;
+        S.launching = true;
+        launchOv.classList.remove("fade"); launchOv.classList.add("show");
+        const stages = [
+          ["Docking checks: all 13 parts joined and sealed", () => goLiveNow()],
+          ["Power on: lights, computers and the crew's equipment", () => warmScene(scene)],
+          ["Air in: inside the modules, lamps on", () => { const c = sunLight.castShadow; sunLight.castShadow = false; try { warmScene(scene); } finally { sunLight.castShadow = c; } }],
+          ["Earth and stars for the orbit view", () => warmScene(orbitScene)],
+        ];
+        for (let i = 0; i < stages.length; i++) {
+          $("launchStep").textContent = stages[i][0] + "…";
+          $("launchBar").style.width = Math.round((i / stages.length) * 100) + "%";
+          await nextFrames();
+          try { stages[i][1](); } catch (e) { console.warn(e); }
+        }
+        $("launchStep").textContent = "Orbit reached. Crew of 6 aboard.";
+        $("launchBar").style.width = "100%";
+        await nextFrames();
+        S.launching = false;
+        startArrival();
+        launchOv.classList.add("fade");
+        setTimeout(() => { if (launchOv.classList.contains("fade")) launchOv.classList.remove("show"); }, 750);
+      }
+      // the arrival: from far out over Earth, the camera swings round and in to look down into the rooms
+      const ARRIVE_LINES = [
+        [0, "ORBIT REACHED · about 420 km above Earth", "Click, or press any key, to skip"],
+        [0.28, "7.66 km every second: once round Earth every 93 minutes", "The station is falling round Earth all the time: that's why everything floats"],
+        [0.55, "Solar arrays turning to face the Sun", "They make the station's power; batteries take over in Earth's shadow"],
+        [0.8, "Crew of 6 aboard: the station is live", "Watch them work, or switch Mode to Astronaut and join them"],
+      ];
+      function startArrival() {
+        setView("cut", 0);
+        const p1 = camera.position.clone(), t1 = controls.target.clone(), off = p1.clone().sub(t1), r1 = off.length();
+        const az1 = Math.atan2(off.x, off.z), pol1 = Math.acos(clamp(off.y / r1, -1, 1));
+        S.arrive = { t: 0, dur: 7, t1, r0: r1 * 2.1, r1, az0: az1 - 1.7, az1, pol0: 1.22, pol1, line: -1 };
+        tween = null;
+        applyArrive(0);
+        arriveTag.classList.add("show");
+      }
+      function applyArrive(k) {
+        const A = S.arrive, e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+        camera.position.copy(sph(A.t1, A.r0 + (A.r1 - A.r0) * e, A.pol0 + (A.pol1 - A.pol0) * e, A.az0 + (A.az1 - A.az0) * e));
+        controls.target.copy(A.t1);
+        camera.lookAt(A.t1);
+        let li = 0; for (let i = 0; i < ARRIVE_LINES.length; i++) if (k >= ARRIVE_LINES[i][0]) li = i;
+        if (li !== A.line) { A.line = li; arriveTag.innerHTML = ARRIVE_LINES[li][1] + "<small>" + ARRIVE_LINES[li][2] + "</small>"; }
+      }
+      function endArrival() {
+        if (!S.arrive) return;
+        applyArrive(1);
+        S.arrive = null;
+        arriveTag.classList.remove("show");
+        controls.update();
+      }
+      renderer.domElement.addEventListener("pointerdown", () => { if (S.arrive) endArrival(); });
+      window.addEventListener("keydown", () => { if (S.arrive) endArrival(); });
+      function goLiveNow() {
         S.mode = "live";
         S.armed = null;
         // a part still gliding in (Go Live pressed straight after the last snap) lands on its docking spot now,
@@ -8035,9 +8981,10 @@
         $("buildDoneBanner").style.display = "none";
         setPhaseTag();
         renderChecklist();
-        setView("cut", 1.0);
       }
       function backToBuild() {
+        if (S.launching) return;
+        endArrival();
         if (S.exploring) toggleExplore(false);
         S.mode = "build";
         S.openMod = null;
@@ -8115,7 +9062,9 @@
         } else {
           hideFact();
           player.head.visible = true;
-          pen.g.visible = false;
+          pen.g.visible = false; pen.catchT = null;
+          waterHide();
+          PL.kland = null; PL.kibFloat = false;
           camera.fov = FOV_OBS; camera.near = 0.3; camera.updateProjectionMatrix();
           if (was && obsCam) { camera.position.copy(obsCam.p); controls.target.copy(obsCam.t); }
           if (was) setView(S.view === "orbit" ? "cut" : S.view, 0);
@@ -8129,11 +9078,12 @@
         $("moveCap").innerHTML = S.moveMode === "float"
           ? "<b>Float:</b> your hands find the handrails as you go: you push off, glide, and drift gently to a stop when you let go. <b>E</b> / <b>Q</b> take you up or down. Hatchways are about 1.3 m square, so you go through head-first."
           : "<b>Walk:</b> astronauts can't really walk in orbit. Here your feet stay in foot loops on the floor: you turn and walk, but can't go up or down. At a hatchway you step up onto the sill, duck your head and walk through.";
-        $("actRow").innerHTML = "<b>Things to do:</b> Earth photo game, treadmill and bike (Zvezda) · sort a cargo bag (Zarya) · make a drink, eat (Unity) · flame experiment in the glovebox (Destiny) · dock a cargo ship, sleep (Harmony) · ham radio call (Columbus) · grow plants, send an experiment out through the airlock (Kibo) · check a spacesuit, then a spacewalk (Quest). Say hi to the crew, open and close hatches, and press <b>G</b> to let go of a pen.";
+        $("actRow").innerHTML = "<b>Things to do:</b> Earth photo game, treadmill and bike (Zvezda) · sort a cargo bag (Zarya) · make a drink, eat (Unity) · flame experiment in the glovebox (Destiny) · dock a cargo ship, sleep (Harmony) · ham radio call (Columbus) · grow plants, send an experiment out through the airlock (Kibo) · check a spacesuit, then a spacewalk (Quest). Say hi to the crew, open and close hatches, and press <b>G</b> to let go of a pen or <b>B</b> to squeeze a ball of water out of your bottle. Kibo is walk-only: you put your feet down as you go in.";
       }
       document.querySelectorAll("#liveModeSeg button").forEach((b) => b.addEventListener("click", () => toggleExplore(b.dataset.v === "astro")));
       document.querySelectorAll("#moveSeg button").forEach((b) => b.addEventListener("click", () => {
         const want = b.dataset.v;
+        if (S.exploring && !S.eva && want === "float" && (PL.mod === "kibo" || PL.kland)) { setHint("<b>Kibo is walk-only:</b> your feet stay in the foot loops here, so your hands are free for the experiments. You float again as soon as you leave Kibo.", true); return; }
         if (S.exploring && want === "walk" && !PL.act) {
           // your feet need a floor under them: not possible in the middle of a hatchway
           const m = moduleAt(PL.pos) || PL.mod;
@@ -9990,7 +10940,7 @@
         }
       }
       function watchQuality(realDt) {
-        if (document.hidden || realDt > 0.5) return;
+        if (document.hidden || realDt > 0.5 || S.launching || S.arrive) { if (S.launching) { Q.acc = 0; Q.n = 0; } return; }
         Q.acc += realDt; Q.n++;
         if (Q.n < 90) return;
         if (Q.acc / Q.n > 0.045 && Q.level > 0) setQuality(Q.level - 1);
@@ -9999,6 +10949,7 @@
       renderer.shadowMap.autoUpdate = false;
       const _cv = new THREE.Vector3();
       function update(dt, tNow) {
+        if (S.arrive) { S.arrive.t += dt; const k = Math.min(1, S.arrive.t / S.arrive.dur); applyArrive(k); if (k >= 1) endArrival(); }
         // camera moves between views
         if (tween) {
           tween.k = Math.min(1, tween.k + dt / tween.dur);
@@ -10103,8 +11054,8 @@
         updateLighting();
         if (factTimer > 0) { factTimer -= dt; if (factTimer <= 0) hideFact(); }
         if (hintWarnT > 0) { hintWarnT -= dt; if (hintWarnT <= 0) updateHint(); }
-        controls.enabled = !tween && !S.exploring;
-        if (!S.exploring) controls.update();
+        controls.enabled = !tween && !S.exploring && !S.arrive;
+        if (!S.exploring && !S.arrive) controls.update();
         camera.updateMatrixWorld(); // so tags line up with this frame, not the last one
         updateTags();
         if (S.eva && !S.egress) updateEvaTags();
@@ -10123,7 +11074,7 @@
         const dt = Math.min(0.05, (now - last) / 1000);
         watchQuality((now - last) / 1000);
         last = now;
-        if (document.hidden) return;
+        if (document.hidden || S.launching) return;
         update(dt, now / 1000);
         renderer.render(S.view === "orbit" ? orbitScene : scene, camera);
       }
