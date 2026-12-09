@@ -2636,8 +2636,9 @@
           // the spent booster itself, tumbling, drawn at its live position during playback —
           // bright and enlarged so it reads clearly against the dark sky, not just as a label
           if (lastBi >= 0) {
-            const BX = AX(f.boosterTrack.x[lastBi]), BY = AY(f.boosterTrack.y[lastBi]);
             const grounded = f.boosterTrack.y[lastBi] <= 0.3;
+            // (lying on the ground it rests on the 0 m line, not half through it)
+            const BX = AX(f.boosterTrack.x[lastBi]), BY = Math.min(AY(f.boosterTrack.y[lastBi]), groundY - 13);
             ctx.save();
             ctx.translate(BX, BY);
             // A slow, gentle tumble reads as "unguided debris"; the old rate (7 rad per SIM
@@ -2693,7 +2694,8 @@
         });
 
         // rocket icon at current playback position
-        const X = AX(f.history.x[idx]), Y = AY(f.history.y[idx]);
+        const X = AX(f.history.x[idx]);
+        let Y = AY(f.history.y[idx]);
         const theta = (f.history.theta[idx] || 0) * D2R;
         const alt = f.history.y[idx] || 0;
         const burning = curT < (f.sustainerBurnout || 0) && alt > 0.3;
@@ -2713,6 +2715,17 @@
 
         // the rocket icon was tiny at 1x — scaled up so kids can actually see it fly
         const RS = 1.9;
+        // The icon is drawn round the flight point, with its tail, fins (and a stacked booster) below
+        // it; on the pad and after landing that point is at 0 m, so the tail would hang under the
+        // ground line. Lift the icon just enough that its lowest point, at its current tilt, rests on
+        // the ground: it never sinks through the 0 m line.
+        {
+          const tail = boosterOn ? 8 + bpx : 8, finX = boosterOn ? 11.5 : 10.5, finY = boosterOn ? 8 + bpx + 2 : 10, nozY = boosterOn ? 8 + bpx + 2.4 : 12;
+          const cs = Math.cos(theta), sn = Math.sin(theta);
+          let low = -1e9;
+          for (const [px, py] of [[0, -16], [-4.6, tail], [4.6, tail], [-finX, finY], [finX, finY], [-4.6, nozY], [4.6, nozY]]) low = Math.max(low, (px * sn + py * cs) * RS);
+          if (Y + low > groundY) Y = groundY - low;
+        }
 
         // parachute — drawn unrotated so the canopy always sits world-up above the rocket
         if (chuteOut) {
