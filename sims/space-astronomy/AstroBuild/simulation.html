@@ -1611,14 +1611,17 @@
       orbitScene.environment = ENV_MAP;
 
       // small procedural textures (drawn once on a canvas; no image files)
+      const MAX_ANISO = Math.min(16, renderer.capabilities.getMaxAnisotropy());
       function canvasTex(w, h, draw, repeat) {
-        const cv = document.createElement("canvas");
-        cv.width = w; cv.height = h;
-        draw(cv.getContext("2d"), w, h);
+        const cv = document.createElement("canvas"), hi = w <= 512 && h <= 512 ? 2 : 1;   // (small ones drawn at double resolution)
+        cv.width = w * hi; cv.height = h * hi;
+        const g = cv.getContext("2d"); if (hi > 1) g.scale(hi, hi);
+        draw(g, w, h);
         const t = new THREE.CanvasTexture(cv);
         t.encoding = THREE.sRGBEncoding;
         t.wrapS = t.wrapT = THREE.RepeatWrapping;
         t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+        t.anisotropy = MAX_ANISO;
         if (repeat) t.repeat.set(repeat[0], repeat[1]);
         return t;
       }
@@ -1999,9 +2002,11 @@
         g.putImageData(out, 0, 0);
         const t = new THREE.CanvasTexture(cv);
         t.wrapS = t.wrapT = THREE.RepeatWrapping;
-        t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+        t.anisotropy = MAX_ANISO;
         return t;
       }
+      // relief from a texture's own picture: light parts stand out, dark seams and gaps sink in
+      function reliefOf(tex, k) { return heightToNormal(tex.image, k); }
       const HULL_H = document.createElement("canvas");
       const MLI_TEX = canvasTex(512, 512, (g, w, h) => {
         const R = rng(7);
@@ -2095,6 +2100,11 @@
             g.fillStyle = "#ffe36b"; g.fillRect(X + 196, 140, 30, 30); g.fillStyle = "#ff9ec0"; g.fillRect(X + 24, 142, 26, 26);
             for (let i = 0; i < 3; i++) { panel(22, 342 + i * 54, 212, 46, "#e6e0d6", "#c9c1b4"); handle(128, 365 + i * 54); }
           }
+          // its name plate and small part labels (real racks are covered in them)
+          g.fillStyle = "#f7f6f1"; g.fillRect(X + 150, 6, 92, 11); g.fillStyle = "#1d2129"; g.font = "700 8px sans-serif";
+          g.fillText(["EXPRESS RACK 4", "ZSR STOWAGE", "EPS / ARS", "CREW SUPPORT"][v], X + 153, 14.5);
+          g.font = "600 5px sans-serif";
+          for (let i = 0; i < 6; i++) { const lx = X + 26 + R() * 170, ly = 30 + R() * 450; g.fillStyle = "#fbfaf5"; g.fillRect(lx, ly, 34, 8); g.fillStyle = "#30353d"; g.fillText(["P/N 683-1720", "S/N 0041", "DO NOT STOW", "LiOH", "CAUTION 28V", "MDS"][i], lx + 2, ly + 6); }
           // what crews add over the years: blue velcro squares with things stuck on, bungees, warning labels
           for (let i = 0; i < 7; i++) {
             const x = X + 20 + R() * 200, y = 12 + R() * 480, w = 10 + R() * 18, h = 8 + R() * 12;
@@ -2132,6 +2142,9 @@
         g.strokeStyle = "#e0b540"; g.lineWidth = 7; g.lineCap = "round";
         for (const [x, y] of [[60, 70], [196, 190]]) { g.beginPath(); g.arc(x, y, 18, Math.PI * 1.05, Math.PI * 1.95); g.stroke(); }
         for (let i = 0; i < 900; i++) { g.fillStyle = "rgba(0,0,0," + (R() * 0.05).toFixed(3) + ")"; g.fillRect(R() * w, R() * h, 1, 1); }
+        for (let i = 0; i < 2400; i++) { g.fillStyle = "rgba(255,255,255," + (R() * 0.05).toFixed(3) + ")"; g.fillRect(R() * w, R() * h, 0.5, 0.5); }
+        g.fillStyle = "#4a525d"; for (const [x, y] of [[12, 12], [244, 12], [12, 244], [244, 244], [128, 12], [128, 244]]) { g.beginPath(); g.arc(x, y, 2.6, 0, TAU); g.fill(); }
+        g.fillStyle = "rgba(30,36,46,.55)"; g.font = "700 9px sans-serif"; g.fillText("DECK 1 · F2", 100, 232);
       });
       // ceiling panels with a warm light panel in each
       const CEIL_TEX = canvasTex(256, 256, (g, w, h) => {
@@ -2163,6 +2176,9 @@
       const RACK_MAT = std(0xffffff, { map: RACK_TEX, rough: 0.62 });
       const RUS_MAT = std(0xffffff, { map: RUS_TEX, rough: 0.75 });
       const FLOOR_MAT = std(0xffffff, { map: FLOOR_TEX, rough: 0.8 });
+      for (const [m, t, k, sc] of [[RACK_MAT, RACK_TEX, 3.0, 0.55], [RUS_MAT, RUS_TEX, 2.2, 0.5], [FLOOR_MAT, FLOOR_TEX, 2.6, 0.6]]) {
+        const n = reliefOf(t, k); n.repeat.copy(t.repeat); n.offset.copy(t.offset); m.normalMap = n; m.normalScale.set(sc, sc); m.needsUpdate = true;
+      }
       // soft contact shading where floor and ceiling meet the walls (a cheap stand-in for ambient occlusion):
       // a strip that is dark at the corner and fades out across 40 cm
       const AO_MAT = (() => {
@@ -2190,7 +2206,7 @@
         g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx);
         return g;
       }
-      const CEIL_MAT = (() => { const m = std(0x9aa0a8, { map: CEIL_TEX, rough: 0.85, fresh: true }); m.emissive.setHex(0xfff4e4); m.emissiveMap = CEIL_GLOW; m.emissiveIntensity = 1.1; return m; })();
+      const CEIL_MAT = (() => { const m = std(0x9aa0a8, { map: CEIL_TEX, rough: 0.85, fresh: true }); m.emissive.setHex(0xfff4e4); m.emissiveMap = CEIL_GLOW; m.emissiveIntensity = 1.1; const n = reliefOf(CEIL_TEX, 2.0); n.repeat.copy(CEIL_TEX.repeat); m.normalMap = n; m.normalScale.set(0.45, 0.45); return m; })();
       // a window in the floor is a live view of Earth sliding past 400 km below: the real ground track (so the
       // continents match the globe), seas and coasts, deserts and ice, clouds drifting over, day and night with
       // city lights in Earth's shadow, a thin blue haze and a soft reflection on the glass
@@ -2828,7 +2844,7 @@
               for (const sz of [-1, 1]) P.push({ g: boxAt(0.03, top - (cy - hw) - 0.02, 0.03, xin - 0.045, (top + cy - hw) / 2, sz * (hw + 0.055)), color: 0x8f98a3 });
               for (let i = 0; i < 6; i++) P.push({ g: boxAt(0.012, 0.06, 0.09, xin - 0.012, cy - hw - 0.12, -0.34 + i * 0.136), color: i % 2 ? 0x22262d : 0xf2c14e });
               P.push({ g: rboxAt(0.02, 0.09, 0.5, xin - 0.015, cy - hw - 0.24, 0, 0.01), color: 0x2f3542 });
-              const panel = { x: xin - 0.02, y: 0.62, z: -0.82 };
+              const panel = { x: xin - 0.02, y: 0.05, z: -0.78 };
               P.push({ g: rboxAt(0.08, 0.44, 0.34, panel.x + 0.03, panel.y, panel.z, 0.02), color: 0x3a404b });
               ctx.G.push({ g: boxAt(0.01, 0.16, 0.24, panel.x - 0.012, panel.y + 0.08, panel.z), color: 0x7dd3fc });
               ctx.obst.push([xin - 0.06, L / 2, cy - hw - 0.3, cY, -HW, HW], [panel.x - 0.02, L / 2, panel.y - 0.24, panel.y + 0.24, panel.z - 0.2, panel.z + 0.2]);
@@ -2837,7 +2853,7 @@
               const door = new THREE.Group();
               door.add(new THREE.Mesh(rboxAt(0.03, hw * 2 + 0.06, hw * 2 + 0.06, 0, 0, 0, 0.012), doorM));
               const win = new THREE.Mesh(cylAt(0.07, 0.07, 0.034, 16, 0, 0.1, 0, 0, Math.PI / 2), std(0x5e7fa6, { rough: 0.15, metal: 0.3 })); door.add(win);
-              door.add(new THREE.Mesh(rboxAt(0.04, 0.05, 0.22, -0.03, -0.18, 0, 0.012), std(0x2f3542)));
+              door.add(new THREE.Mesh(rboxAt(0.04, 0.05, 0.22, -0.03, -0.255, 0, 0.012), std(0x2f3542)));   // (the handle, along its bottom edge)
               door.position.set(xin - 0.03, cy, 0);
               const table = new THREE.Group();
               table.add(new THREE.Mesh(rboxAt(0.52, 0.03, 0.42, 0, 0, 0, 0.01), std(0x9aa3b2, { metal: 0.45, rough: 0.35 })));
@@ -2851,12 +2867,39 @@
               led.position.set(panel.x - 0.02, panel.y - 0.12, panel.z);
               for (const o of [door, table, outer]) o.traverse((q) => { if (q.isMesh) { q.castShadow = true; q.receiveShadow = true; } });
               grp.add(door, table, outer, led);
-              ctx.props.kiboAL = { door, table, outer, led, xin, xout, xw, cy, hw, panel, doorClosedY: cy, doorOpenY: cy + hw * 2 + 0.1 };
+              ctx.props.kiboAL = { door, table, outer, led, xin, xout, xw, cy, hw, panel, doorClosedY: cy, doorOpenY: cy + 0.6 };
             }
             // its small airlock opens onto the outdoor porch (Exposed Facility)
-            P.push({ g: boxAt(4.6, 0.35, 5.0, L / 2 + 2.5, -0.6, 0), color: 0xd9dde4 });
-            const pay = [0xf0b429, 0xef6ba0, 0x5b9ef0, 0x34d399];
-            for (let i = 0; i < 4; i++) P.push({ g: rboxAt(1.2, 0.7, 1.1, L / 2 + 1.4 + (i % 2) * 2.0, -0.1, i < 2 ? -1.3 : 1.3, 0.06), color: pay[i] });
+            {
+              const PX = L / 2 + 2.5, PT = -0.425;
+              P.push({ g: rboxAt(4.6, 0.33, 5.0, PX, PT - 0.165, 0, 0.03), color: 0xd9dde4 });
+              // the deck's panels and the darker frame round its edge
+              for (const s of [-1, 1]) { P.push({ g: boxAt(4.6, 0.024, 0.09, PX, PT + 0.012, s * 2.455), color: 0x8f98a3 }); P.push({ g: boxAt(0.09, 0.024, 5.0, PX + s * 2.255, PT + 0.012, 0), color: 0x8f98a3 }); }
+              for (let i = 1; i < 4; i++) P.push({ g: boxAt(0.016, 0.006, 4.82, L / 2 + 0.2 + i * 1.15, PT + 0.003, 0), color: 0xb3bac4 });
+              for (const z of [-1.25, 1.25]) P.push({ g: boxAt(4.42, 0.006, 0.016, PX, PT + 0.003, z), color: 0xb3bac4 });
+              // handrails round the edge (on short posts), for spacewalkers
+              for (const s of [-1, 1]) {
+                P.push({ g: cylAt(0.016, 0.016, 4.3, 10, PX, PT + 0.13, s * 2.36, 0, Math.PI / 2), color: 0xe0b23a });
+                for (let i = 0; i < 5; i++) P.push({ g: boxAt(0.03, 0.13, 0.03, PX - 2.1 + i * 1.05, PT + 0.065, s * 2.36), color: 0xc99a2e });
+              }
+              P.push({ g: cylAt(0.016, 0.016, 4.6, 10, PX + 2.16, PT + 0.13, 0, Math.PI / 2), color: 0xe0b23a });
+              // experiments already out there: insulated boxes (white and gold blankets) with radiators and a grapple post on top
+              const pay = [[L / 2 + 1.4, -1.3, 0xf2f0ea, 1.2, 0.7, 1.1], [L / 2 + 3.4, -1.3, 0xd9b04c, 1.2, 0.55, 1.0], [L / 2 + 1.4, 1.3, 0xd9b04c, 1.0, 0.62, 1.1], [L / 2 + 3.4, 1.3, 0xf2f0ea, 1.2, 0.8, 1.1]];
+              for (const [x, z, col, w, h, d] of pay) {
+                P.push({ g: boxAt(w * 0.86, 0.06, d * 0.86, x, PT + 0.03, z), color: 0x3a404b });                 // the socket it plugs into
+                P.push({ g: rboxAt(w, h, d, x, PT + 0.06 + h / 2, z, 0.05), color: col });
+                for (let j = 0; j < 4; j++) P.push({ g: boxAt(0.008, 0.012, d * 0.9, x - w * 0.36 + j * w * 0.24, PT + 0.06 + h - 0.004, z), color: tint(col, 0.82) });   // the blanket's stitched seams
+                P.push({ g: boxAt(w * 0.82, 0.02, d * 0.5, x, PT + 0.07 + h, z - d * 0.18), color: 0xf7f8fa });   // a radiator panel
+                for (let j = 0; j < 6; j++) P.push({ g: boxAt(w * 0.8, 0.004, 0.01, x, PT + 0.081 + h, z - d * 0.4 + j * d * 0.088), color: 0xaab2bd });
+                P.push({ g: cylAt(0.04, 0.05, 0.12, 12, x + w * 0.3, PT + 0.12 + h, z + d * 0.28), color: 0xc9ced6 });   // grapple post
+                P.push({ g: cylAt(0.07, 0.07, 0.014, 16, x + w * 0.3, PT + 0.186 + h, z + d * 0.28), color: 0x22262d });
+              }
+              P.push({ g: cylAt(0.008, 0.008, 0.5, 6, L / 2 + 3.6, PT + 0.06 + 0.8 + 0.25, 1.65), color: 0xc9ced6 });   // a small antenna mast
+              P.push({ g: cylAt(0.16, 0.05, 0.06, 16, L / 2 + 3.6, PT + 0.06 + 0.8 + 0.52, 1.65), color: 0xeef0f2 });
+              // the spot where sample trays are set down (a plate the arm lines up on)
+              P.push({ g: boxAt(0.3, 0.01, 0.58, PX, PT + 0.005, 0), color: 0x3a404b });
+              for (const s of [-1, 1]) P.push({ g: boxAt(0.3, 0.012, 0.02, PX, PT + 0.006, s * 0.3), color: 0xf2c14e });
+            }
           } else if (key === "quest") {
             // two rooms: the equipment lock (suits) and the crew lock, with a wall and hatch between
             const wx = 0.45;
@@ -2946,9 +2989,11 @@
       for (const [s, sx] of [["0", 1], ["1", -1]]) {
         BIND["sh" + s] = [sx * 0.2, 0.455, 0]; BIND["el" + s] = [sx * 0.2, 0.165, 0]; BIND["wr" + s] = [sx * 0.2, -0.085, 0];
         BIND["hp" + s] = [sx * 0.088, -0.02, 0]; BIND["kn" + s] = [sx * 0.088, -0.45, 0]; BIND["an" + s] = [sx * 0.088, -0.87, 0];
+        // the fingers: a joint at the knuckles and one half way along them (all four fingers bend together)
+        BIND["fa" + s] = [sx * 0.196, -0.162, 0]; BIND["fb" + s] = [sx * 0.186, -0.187, 0];
       }
-      const BONE_ORDER = ["body", "chest", "head", "sh0", "el0", "wr0", "sh1", "el1", "wr1", "hp0", "kn0", "an0", "hp1", "kn1", "an1"];
-      const BONE_PARENT = { chest: "body", head: "chest", sh0: "chest", el0: "sh0", wr0: "el0", sh1: "chest", el1: "sh1", wr1: "el1", hp0: "body", kn0: "hp0", an0: "kn0", hp1: "body", kn1: "hp1", an1: "kn1" };
+      const BONE_ORDER = ["body", "chest", "head", "sh0", "el0", "wr0", "sh1", "el1", "wr1", "hp0", "kn0", "an0", "hp1", "kn1", "an1", "fa0", "fb0", "fa1", "fb1"];
+      const BONE_PARENT = { chest: "body", head: "chest", sh0: "chest", el0: "sh0", wr0: "el0", sh1: "chest", el1: "sh1", wr1: "el1", hp0: "body", kn0: "hp0", an0: "kn0", hp1: "body", kn1: "hp1", an1: "kn1", fa0: "wr0", fb0: "fa0", fa1: "wr1", fb1: "fa1" };
       const BI = {}; BONE_ORDER.forEach((k, i) => (BI[k] = i));
       // merge parts into one skinned geometry: each part says which bones move it (w(p) -> [[bone, weight], ...])
       function skinGeo(parts) {
@@ -3214,7 +3259,9 @@
             const len = [0.05, 0.058, 0.055, 0.044][f] * Hs, fz = (0.021 - f * 0.014) * Hs;
             const fg = capsule(0.0078 * Hs, 0.0068 * Hs, 0, -len, 8);
             fg.rotateZ(-sx * 0.38); fg.rotateX(0.08 * (f - 1.5)); fg.translate(X - sx * 0.004, -0.162 * (Hs > 1 ? 1.08 : 1), fz);
-            SK.push({ g: fg, color: hc, w: wr });
+            // (skinned to the two finger joints, so the hand can close round a rail or lie flat on a box)
+            const yk = -0.162 * (Hs > 1 ? 1.08 : 1), fA = "fa" + s, fB = "fb" + s;
+            SK.push({ g: fg, color: hc, w: (x, y) => { const d = yk - y, a = smooth01(-0.006, 0.004, d), b = smooth01(0.02 * Hs, 0.03 * Hs, d); return [[wr, 1 - a], [fA, a * (1 - b)], [fB, a * b]]; } });
           }
           const th = capsule(0.0095 * Hs, 0.008 * Hs, 0, -0.045 * Hs, 8); th.rotateX(-0.6); th.rotateZ(-sx * 0.5); th.translate(X - sx * 0.008, -0.11, 0.03 * Hs);
           SK.push({ g: th, color: hc, w: wr });
@@ -3347,7 +3394,7 @@
         const pick = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 1.7, 8), PICK_MAT);
         pick.position.y = -0.1;
         bones.body.add(pick);
-        const arms = [0, 1].map((i) => ({ sh: bones["sh" + i], el: bones["el" + i], wr: bones["wr" + i], sx: i ? -1 : 1 }));
+        const arms = [0, 1].map((i) => ({ sh: bones["sh" + i], el: bones["el" + i], wr: bones["wr" + i], fa: bones["fa" + i], fb: bones["fb" + i], sx: i ? -1 : 1 }));
         const legs = [0, 1].map((i) => ({ hip: bones["hp" + i], kn: bones["kn" + i], an: bones["an" + i], sx: i ? -1 : 1 }));
         const carryBox = new THREE.Mesh(rboxAt(0.5, 0.34, 0.4, 0, 0, 0, 0.06), std(0xf1ece0, { rough: 0.85 }));
         carryBox.position.set(0, 0.1, 0.42);
@@ -3377,6 +3424,7 @@
       }
       // joint angles for each activity. Every joint follows its target on a soft spring, so limbs
       // swing through and settle instead of snapping (and a little breathing and looking round keeps them alive)
+      const POSE_CURL = { walk: 0.45, run: 0.85, duck: 0.45, stand: 0.3, float: 0.25, glide: 0.3, swim: 0.15, tuck: 0.9, pull: 1.15, push: 0.0, rise: 1.1, sink: 0.1, climb: 1.15, evaFly: 0.45, type: 0.05, eat: 0.85, sit: 0.5, bike: 1.25, sleep: 0.35, talk: 0.7, wave: -0.25, carry: 0.6, suit: 0.4, reach: 0.4, hold: 0.3, press: 0.1, tool: 1.2, photo: 0.95, glove: 0.5, photodown: 0.95, look: 0.3, rest: 0.2, lookabout: 0.3, stretch: -0.1, turnL: 0.3, turnR: 0.3 };
       const POSE_KEYS = ["bx", "bz", "by", "ch", "cy", "hx", "hy", "hz", "sh0x", "sh0z", "el0", "wr0", "sh1x", "sh1z", "el1", "wr1", "hp0", "ha0", "kn0", "an0", "hp1", "ha1", "kn1", "an1"];
       function poseTargets(name, t, speed) {
         const s = Math.sin, c = Math.cos, T = {};
@@ -3606,7 +3654,14 @@
           Vv[key] += (w * w * (tg - C[key]) - 2 * z * w * Vv[key]) * h;
           C[key] += Vv[key] * h;
         }
+        // the fingers: the pose's own grip, or what each hand is holding right now (curlOv, set by the reach)
+        const cw = POSE_CURL[name] != null ? POSE_CURL[name] : 0.25;
+        if (!a.curl) { a.curl = [cw, cw]; a.curlOv = [null, null]; }
+        for (let i = 0; i < 2; i++) { const tg = a.curlOv[i] != null ? a.curlOv[i] : cw; a.curl[i] = snap ? tg : a.curl[i] + (tg - a.curl[i]) * Math.min(1, dt * 12); }
         applyPose(a, name, t);
+      }
+      function setFingers(a) {
+        for (let i = 0; i < 2; i++) { const A = a.arms[i], c = a.curl ? a.curl[i] : 0.25; A.fa.rotation.z = -A.sx * c * 0.55; A.fb.rotation.z = -A.sx * c * 0.9; }
       }
       // put the bones where the pose springs say (also used to put a body back as it was)
       function applyPose(a, name, t) {
@@ -3616,6 +3671,8 @@
         a.head.rotation.set(C.hx, C.hy, C.hz);
         a.arms[0].sh.rotation.set(C.sh0x, 0, C.sh0z); a.arms[0].el.rotation.x = C.el0; a.arms[0].wr.rotation.x = C.wr0;
         a.arms[1].sh.rotation.set(C.sh1x, 0, C.sh1z); a.arms[1].el.rotation.x = C.el1; a.arms[1].wr.rotation.x = C.wr1;
+        a.arms[0].wr.rotation.y = 0; a.arms[1].wr.rotation.y = 0;
+        setFingers(a);
         a.legs[0].hip.rotation.set(C.hp0, 0, C.ha0); a.legs[0].kn.rotation.x = C.kn0; a.legs[0].an.rotation.x = C.an0;
         a.legs[1].hip.rotation.set(C.hp1, 0, C.ha1); a.legs[1].kn.rotation.x = C.kn1; a.legs[1].an.rotation.x = C.an1;
         a.carryBox.visible = name === "carry";
@@ -5070,7 +5127,7 @@
             const rawBlock = laneHit(_cp, myL, _dn, ahead, settledOut);
             // (a steady count of how long you have been in their lane: moving on does not reset it)
             c.youT = rawBlock && rawBlock.you ? (c.youT || 0) + dt : Math.max(0, (c.youT || 0) - dt * 0.5);
-            const passYou = realOKnear && c.youT > 1.0;
+            const passYou = realOKnear && c.youT > 0.45;
             const laneBodies = passYou ? settledOut.filter((o) => !o.you) : settledOut;
             const blocker = passYou ? laneHit(_cp, myL, _dn, ahead, laneBodies) : rawBlock;
             const following = blocker && blocker.c && blocker.c.state === "move" && blocker.c.path[0] && _w.subVectors(blocker.c.path[0], blocker.c.base).normalize().dot(_dn) > 0.5;
@@ -5714,19 +5771,25 @@
          Whatever a job (or a handrail beside you) needs a hand on asks for it each frame with grip(); the arm
          then reaches there with a two-bone bend (shoulder and elbow), easing in from its pose and back out
          when nothing asks any more. So a held thing is always in the hands, never floating beside them. */
-      const IK = { lean: 0, leanV: null, want: [false, false], w: [0, 0], pt: [V3(), V3()], cur: [V3(), V3()], pole: [V3(), V3()], hasPole: [false, false], wrist: [0, 0], live: [false, false] };
+      const IK = { lean: 0, leanV: null, want: [false, false], w: [0, 0], pt: [V3(), V3()], cur: [V3(), V3()], pole: [V3(), V3()], hasPole: [false, false], wrist: [0, 0], live: [false, false],
+        pn: [V3(), V3()], hasPn: [false, false], curl: [null, null], prev: [V3(), V3()] };
+      const _ikQ3 = new THREE.Quaternion(), _ikN = V3(), _ikN0 = V3(), _ikN1 = V3();
       const _ikM = new THREE.Matrix4(), _ikB = new THREE.Matrix4(), _ikQ = new THREE.Quaternion(), _ikT = V3(), _ikD = V3(), _ikP = V3(), _ikU = V3(), _ikF = V3(), _ikZ = V3(), _ikY = V3(), _ikX = V3(), _ikG = V3(), _ikQ2 = new THREE.Quaternion();
-      function grip(i, w, pole, wrist) {
+      // o (optional): { n: the way the palm should face (world), curl: how far the fingers close round it }
+      function grip(i, w, pole, wrist, o) {
         IK.want[i] = true; IK.pt[i].copy(w);
         IK.hasPole[i] = !!pole; if (pole) IK.pole[i].copy(pole);
         IK.wrist[i] = wrist || 0;
+        IK.hasPn[i] = !!(o && o.n); if (IK.hasPn[i]) IK.pn[i].copy(o.n).normalize();
+        IK.curl[i] = o && o.curl != null ? o.curl : 0.55;
       }
       // both hands on something, one on each side of a point (half: how far each hand is from it, across the chest)
       function gripBoth(w, half, wrist) {
         player.chest.getWorldQuaternion(_ikQ2); _ikG.set(1, 0, 0).applyQuaternion(_ikQ2);
         const h = half == null ? 0.055 : half;
-        grip(0, _ikT.copy(w).addScaledVector(_ikG, h), null, wrist);
-        grip(1, _ikT.copy(w).addScaledVector(_ikG, -h), null, wrist);
+        // (palms flat on its two sides, facing each other, fingers along the sides)
+        grip(0, _ikT.copy(w).addScaledVector(_ikG, h), null, wrist, { n: _ikN0.copy(_ikG).negate(), curl: 0.05 });
+        grip(1, _ikT.copy(w).addScaledVector(_ikG, -h), null, wrist, { n: _ikN1.copy(_ikG), curl: 0.05 });
       }
       // a hand on the near side of something (r: how far in from its middle, toward your chest)
       function gripNear(i, obj, r, wrist) {
@@ -5734,8 +5797,8 @@
         _ikG.sub(_ikT); const l = _ikG.length(); if (l > 1e-4) _ikT.addScaledVector(_ikG, (r || 0) / l);
         grip(i, _ikT, null, wrist);
       }
-      function gripAt(i, obj, x, y, z, wrist) { obj.updateWorldMatrix(true, false); grip(i, obj.localToWorld(_ikT.set(x, y, z)), null, wrist); }
-      function solveArm(a, i, T, k, poleW, wrist) {
+      function gripAt(i, obj, x, y, z, wrist, o) { obj.updateWorldMatrix(true, false); grip(i, obj.localToWorld(_ikT.set(x, y, z)), null, wrist, o); }
+      function solveArm(a, i, T, k, poleW, wrist, palmN) {
         const A = a.arms[i], ch = A.sh.parent;
         ch.updateWorldMatrix(true, false);
         _ikM.copy(ch.matrixWorld).invert();
@@ -5764,6 +5827,13 @@
         A.sh.quaternion.slerp(_ikQ, k);
         A.el.rotation.set(A.el.rotation.x + (-bend - A.el.rotation.x) * k, 0, 0);
         A.wr.rotation.set(A.wr.rotation.x + ((wrist || 0) - A.wr.rotation.x) * k, 0, 0);
+        // turn the forearm so the palm faces the way asked (onto a box's side, round a rail, down on keys)
+        if (palmN) {
+          A.el.updateWorldMatrix(true, false);
+          A.el.getWorldQuaternion(_ikQ3).invert();
+          const n = _ikN.copy(palmN).applyQuaternion(_ikQ3), f = A.wr.rotation.x, sx = A.sx;
+          A.wr.rotation.y = clamp(Math.atan2(sx * (n.z * Math.cos(f) - n.y * Math.sin(f)), -sx * n.x), -1.8, 1.8) * k;
+        }
       }
       function ikTick(dt) {
         const any = IK.want[0] || IK.want[1];
@@ -5772,7 +5842,12 @@
         for (let i = 0; i < 2; i++) {
           const tw = IK.want[i] ? 1 : 0;
           // (the target glides, so a hand never jumps from one thing to the next)
-          if (IK.want[i]) { if (IK.w[i] <= 0) IK.cur[i].copy(IK.pt[i]); else IK.cur[i].lerp(IK.pt[i], Math.min(1, dt * 14)); }
+          // (the reach glides from one thing to the next, but once the hand is on something it stays on it as it moves)
+          if (IK.want[i]) {
+            if (IK.w[i] <= 0 || (IK.cur[i].distanceTo(IK.prev[i]) < 0.01 && IK.pt[i].distanceTo(IK.prev[i]) < 0.06)) IK.cur[i].copy(IK.pt[i]);
+            else IK.cur[i].lerp(IK.pt[i], Math.min(1, dt * 14));
+            IK.prev[i].copy(IK.pt[i]);
+          }
           IK.w[i] += (tw - IK.w[i]) * Math.min(1, dt * (tw ? 7 : 4.5));
           if (IK.w[i] < 0.003 && !tw) IK.w[i] = 0;
         }
@@ -5781,7 +5856,9 @@
       function ikApply(a) {
         // lean in toward a far target: floating, the whole body tips; feet on the floor, you bend at the waist and they stay put
         if (IK.lean > 0.002) {
-          if (S.moveMode === "walk" && !S.eva) a.chest.rotation.x += IK.lean * 1.15; else a.body.rotation.x += IK.lean;
+          // (feet held in the foot loops: bend at the hips, legs staying where they are, and only a little more at the chest)
+          if (S.moveMode === "walk" && !S.eva) { const Lw = Math.min(IK.lean, 0.45); a.body.rotation.x += Lw * 0.6; a.legs[0].hip.rotation.x -= Lw * 0.6; a.legs[1].hip.rotation.x -= Lw * 0.6; a.chest.rotation.x += Lw * 0.45; }
+          else a.body.rotation.x += IK.lean;
           a.body.updateWorldMatrix(true, true);
         }
         // (how far short of each target the arms are, so the lean can grow or ease off next frame)
@@ -5794,7 +5871,10 @@
           if (_ikG.subVectors(IK.cur[i], _ikS).dot(_ikV) > 0) ex = Math.max(ex, d);
         }
         IK.leanV = ex;
-        for (let i = 0; i < 2; i++) if (IK.w[i] > 0) solveArm(a, i, IK.cur[i], ease(Math.min(1, IK.w[i])), IK.hasPole[i] ? IK.pole[i] : null, IK.wrist[i]);
+        for (let i = 0; i < 2; i++) if (IK.w[i] > 0) solveArm(a, i, IK.cur[i], ease(Math.min(1, IK.w[i])), IK.hasPole[i] ? IK.pole[i] : null, IK.wrist[i], IK.hasPn[i] ? IK.pn[i] : null);
+        // the fingers close round whatever each hand is on
+        if (!a.curlOv) a.curlOv = [null, null];
+        for (let i = 0; i < 2; i++) a.curlOv[i] = IK.w[i] > 0.35 && IK.curl[i] != null ? IK.curl[i] : null;
       }
       function ikEnd() { IK.want[0] = IK.want[1] = false; }
       // the handrails along every walkway, in each module's own frame
@@ -5802,7 +5882,7 @@
       for (const k of ALL_KEYS) {
         const P = PIECES[k];
         if (!P || !P.props || !P.props.railRuns) continue;
-        for (const [x0, x1, s] of P.props.railRuns) for (const y of [P.dY + 0.36, P.dY + 1.55]) RAILS.push({ m: k, x0: x0 + 0.05, x1: x1 - 0.05, y, z: s * (AISLE - 0.085) });
+        for (const [x0, x1, s] of P.props.railRuns) for (const y of [P.dY + 0.36, P.dY + 1.55]) RAILS.push({ m: k, x0: x0 + 0.05, x1: x1 - 0.05, y, z: s * (AISLE - 0.06) });
       }
       const _rl = V3(), _rS = V3();
       // the closest point on a handrail to a point (world), if it is within reach
@@ -5824,12 +5904,20 @@
         let bi = -1, bd = 1e9;
         for (let i = 0; i < 2; i++) {
           player.arms[i].sh.getWorldPosition(_rS);
-          const d = nearRail(_rS, i === PL.railHand ? 0.47 : 0.42, _rH[i]);
+          const d = nearRail(_rS, i === PL.railHand ? 0.5 : 0.45, _rH[i]);
           if (d >= 0 && d + (i === PL.railHand ? -0.05 : 0) < bd) { bd = d; bi = i; }
         }
         PL.railHand = bi;
-        if (bi >= 0) grip(bi, _rH[bi], null, 0.25);
+        if (bi >= 0) railGrip(bi, _rH[bi]);
       }
+      // a hand round a handrail: the palm on the side nearest the shoulder, facing the rail, fingers closed round it
+      const _rgS = V3(), _rgN = V3(), _rgT = V3();
+      function railAim(a, i, ax, out, n) {
+        a.arms[i].sh.getWorldPosition(_rgS);
+        n.subVectors(ax, _rgS); const l = n.length(); if (l > 1e-4) n.divideScalar(l); else n.set(0, 0, 1);
+        return out.copy(ax).addScaledVector(n, -0.036);
+      }
+      function railGrip(i, ax) { railAim(player, i, ax, _rgT, _rgN); grip(i, _rgT, null, 0.2, { n: _rgN, curl: 1.25 }); }
       /* ---- moving along a module: hand over hand on the handrails ----
          The leading hand reaches ahead and grabs the rail; it stays put on the rail while you move past,
          and when it falls behind, the other hand reaches ahead for the next grab. Out of reach of any rail
@@ -5851,7 +5939,7 @@
         // (if that hand can't reach a rail, and the other is free, the other one tries)
         for (const h of st.has[0] || st.has[1] ? [j] : [j, 1 - j]) {
           a.arms[h].sh.getWorldPosition(_rwS); _rwP.copy(_rwS).addScaledVector(dir, 0.3);
-          if (nearRail(_rwP, 0.36, _rwP) >= 0 && _rwP.distanceTo(_rwS) < 0.5) { st.pt[h].copy(_rwP); st.has[h] = true; st.last = h; st.cool = 0.12; return; }
+          if (nearRail(_rwP, 0.39, _rwP) >= 0 && _rwP.distanceTo(_rwS) < 0.53) { st.pt[h].copy(_rwP); st.has[h] = true; st.last = h; st.cool = 0.12; return; }
         }
         st.cool = 0.15;
       }
@@ -5861,14 +5949,14 @@
         if (v < 0.05) return; _prwD.divideScalar(v);
         station.updateWorldMatrix(true, false); _prwD.transformDirection(station.matrixWorld);
         railWalk(player, PRW, _prwD, dt);
-        for (let i = 0; i < 2; i++) if (PRW.has[i]) grip(i, PRW.pt[i], null, 0.25);
+        for (let i = 0; i < 2; i++) if (PRW.has[i]) railGrip(i, PRW.pt[i]);
       }
 
       /* ---- the crew's hands on their work: keys, panels, racks, bike bars; arms out of the sleeping bag ---- */
       const _chR = new THREE.Raycaster(), _chS = V3(), _chD = V3(), _chF = V3(), _chN = V3(), _chQ = new THREE.Quaternion();
       function figOf(o) { for (let p = o; p; p = p.parent) { if (p === player.root) return true; for (const c of CREW) if (p === c.a.root) return true; } return false; }
       function crewTargets(c, sp) {
-        const hold = [null, null], a = c.a;
+        const hold = [null, null], holdN = [null, null], a = c.a;
         a.root.updateWorldMatrix(true, true);
         if (sp.pose === "bike") {
           const dY = PIECES.zvezda.dY, ts = [toWorld("zvezda", -0.73, dY + 0.95, 0.21), toWorld("zvezda", -0.73, dY + 0.95, -0.21)];
@@ -5892,18 +5980,20 @@
                 const n = hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld) : _chD.clone().negate();
                 if (n.dot(_chD) > 0) n.negate();
                 hold[i] = station.worldToLocal(hit.point.clone().addScaledVector(n, 0.025));
+                holdN[i] = n.clone().applyQuaternion(_chQ.clone().invert());
                 break;
               }
             }
           }
         }
-        sp.hold = hold;
+        sp.hold = hold; sp.holdN = holdN;
       }
       const _chT = V3(), _chP = V3();
       function crewHands(c, pose, dt) {
         const a = c.a;
-        const K = c.ik || (c.ik = { w: [0, 0], cur: [V3(), V3()], pt: [V3(), V3()], want: [false, false], rw: { pt: [V3(), V3()], has: [false, false], last: 1, cool: 0 }, last: V3().copy(a.root.position) });
-        K.want[0] = K.want[1] = false;
+        const K = c.ik || (c.ik = { w: [0, 0], cur: [V3(), V3()], pt: [V3(), V3()], want: [false, false], rw: { pt: [V3(), V3()], has: [false, false], last: 1, cool: 0 }, last: V3().copy(a.root.position),
+          pn: [V3(), V3()], hasPn: [false, false], cv: [null, null], prev: [V3(), V3()] });
+        K.want[0] = K.want[1] = false; K.hasPn[0] = K.hasPn[1] = false; K.cv[0] = K.cv[1] = null;
         const sp = c.state === "act" ? c.spot : null;
         const atWork = sp && !sp.roam && pose === sp.pose;
         // a sleeping bag zipped up round anyone asleep in their cabin
@@ -5915,7 +6005,7 @@
           }
           c.bag.visible = true;
           a.body.updateWorldMatrix(true, false);
-          for (let i = 0; i < 2; i++) { a.body.localToWorld(K.pt[i].set(i ? -0.17 : 0.17, 0.5 + 0.02 * Math.sin(c.t * 0.9 + i), 0.36)); K.want[i] = true; }
+          for (let i = 0; i < 2; i++) { a.body.localToWorld(K.pt[i].set(i ? -0.17 : 0.17, 0.5 + 0.02 * Math.sin(c.t * 0.9 + i), 0.36)); K.want[i] = true; K.cv[i] = 0.35; }
         } else if (c.bag) c.bag.visible = false;
         if (atWork && pose !== "sleep") {
           if (sp.hold === undefined) {
@@ -5924,11 +6014,14 @@
             station.localToWorld(K.pt[i].copy(sp.hold[i]));
             if (pose === "type") { station.getWorldQuaternion(_chQ); K.pt[i].addScaledVector(_chT.set(0, 1, 0).applyQuaternion(_chQ), 0.015 * Math.max(0, Math.sin(c.t * 9 + i * 1.9))); }
             K.want[i] = true;
+            // (palm toward what it works on: flat on keys, a hand on a panel; fingers round the bike's bars)
+            if (sp.holdN && sp.holdN[i]) { station.getWorldQuaternion(_chQ); K.pn[i].copy(sp.holdN[i]).applyQuaternion(_chQ).negate(); K.hasPn[i] = true; }
+            K.cv[i] = pose === "type" ? 0.05 : pose === "bike" ? 1.25 : 0.45;
           }
           // anyone else at work by a wall keeps a hand on the handrail
           if (!K.want[0] && !K.want[1] && pose !== "eat" && pose !== "carry" && pose !== "run" && pose !== "bike") {
             a.arms[1].sh.getWorldPosition(_chS);
-            if (nearRail(_chS, 0.45, K.pt[1]) >= 0) K.want[1] = true;
+            if (nearRail(_chS, 0.48, K.pt[1]) >= 0) { K.want[1] = true; railAim(a, 1, K.pt[1], K.pt[1], K.pn[1]); K.hasPn[1] = true; K.cv[1] = 1.25; }
           }
         }
         // on the move: hand over hand along the rails
@@ -5938,15 +6031,20 @@
           if (v > 0.12) {
             station.updateWorldMatrix(true, false); _chP.normalize().transformDirection(station.matrixWorld);
             railWalk(a, K.rw, _chP, dt);
-            for (let i = 0; i < 2; i++) if (K.rw.has[i]) { K.pt[i].copy(K.rw.pt[i]); K.want[i] = true; }
+            for (let i = 0; i < 2; i++) if (K.rw.has[i]) { railAim(a, i, K.rw.pt[i], K.pt[i], K.pn[i]); K.hasPn[i] = true; K.cv[i] = 1.25; K.want[i] = true; }
           } else K.rw.has[0] = K.rw.has[1] = false;
         } else K.rw.has[0] = K.rw.has[1] = false;
         K.last.copy(a.root.position);
         for (let i = 0; i < 2; i++) {
           const w0 = K.w[i];
           K.w[i] += ((K.want[i] ? 1 : 0) - K.w[i]) * Math.min(1, dt * (K.want[i] ? 6 : 4.5));
-          if (K.want[i]) { if (w0 < 0.02) K.cur[i].copy(K.pt[i]); else K.cur[i].lerp(K.pt[i], Math.min(1, dt * 14)); }
-          if (K.w[i] > 0.01) solveArm(a, i, K.cur[i], ease(Math.min(1, K.w[i])), null, 0.2);
+          if (K.want[i]) {
+            if (w0 < 0.02 || (K.cur[i].distanceTo(K.prev[i]) < 0.01 && K.pt[i].distanceTo(K.prev[i]) < 0.06)) K.cur[i].copy(K.pt[i]); else K.cur[i].lerp(K.pt[i], Math.min(1, dt * 14));
+            K.prev[i].copy(K.pt[i]);
+          }
+          if (K.w[i] > 0.01) solveArm(a, i, K.cur[i], ease(Math.min(1, K.w[i])), null, 0.2, K.hasPn[i] ? K.pn[i] : null);
+          if (!a.curlOv) a.curlOv = [null, null];
+          a.curlOv[i] = K.w[i] > 0.35 && K.want[i] && K.cv[i] != null ? K.cv[i] : null;
         }
       }
       function updatePlayer(dt) {
@@ -6003,6 +6101,11 @@
           if (input) { PL.wishX = _acc.x; PL.wishZ = _acc.z; PL.wishT = 1; } else PL.wishT = Math.max(0, (PL.wishT || 0) - dt);
           PL.planCool = Math.max(0, (PL.planCool || 0) - dt);
           guideWish(walk, dt, input);
+          // standing still in someone's way while they wait to get by: you step aside for them (as people do)
+          if (!input && !(PL.yieldT > 0) && player.capsOK && !PL.plan && S.exploring && !S.eva) {
+            const w = CREW.find((o) => o.state === "move" && (o.youT || 0) > 0.35 && o.a.root.position.distanceTo(PL.pos) < 1.4);
+            if (w) { PL.yieldT = 1.1; PL.yieldAll = 0; PL.yieldTo = w; if (!hintWarnT) setHint("You make room for " + w.name + " to get past.", true); }
+          }
           // pressed against someone for a moment: you make room (a second's move off them), then carry on
           if (PL.stuckT > 0.8 && !(PL.yieldT > 0) && player.capsOK) {
             PL.yieldT = 1.1; PL.stuckT = 0; PL.yieldAll = 0;
@@ -6525,9 +6628,9 @@
         { id: "plants", m: "kibo", at: [PLANT_X, deckY(2.2) + 1.1, -(AISLE - 0.15)], r: 1.4, label: "Grow plants (water + time-lapse)",
           pose: "reach", spot: [PLANT_X + 0.3, standY("kibo"), -0.42], face: [0, 0, -1], task: "plants",
           fact: ["Plant chamber", "Roots grow away from the grow light and shoots grow toward it: with no 'down' to sense, light is the only guide. Water is fed slowly into the soil pillows, because a floating blob would drift off."] },
-        { id: "airlock", m: "kibo", at: [L("kibo") / 2 - 0.4, HATCH_Y + 0.25, 0], r: 1.7, label: "Send an experiment outside (airlock)",
-          pose: "hold", spot: [L("kibo") / 2 - 1.25, standY("kibo"), 0], face: [1, 0, 0], task: "airlock",
-          fact: ["Kibo's small airlock", "The tray slides into a tiny airlock, the air is pumped out and the robot arm carries the experiment out onto the porch. No spacewalk needed."] },
+        { id: "airlock", m: "kibo", at: [L("kibo") / 2 - 0.4, HATCH_Y + 0.25, 0], r: 1.7, label: "Materials exposure experiment (airlock + robot arm)",
+          pose: "stand", spot: [L("kibo") / 2 - 0.64, standY("kibo"), 0], face: [1, 0, 0], task: "airlock",
+          fact: ["Materials exposure experiment", "Samples of the materials spacecraft are built from spend a year or more on Kibo's porch, in vacuum, raw ultraviolet light, hot-cold swings and a sandblast of oxygen atoms. Back on Earth, scientists measure what changed and pick the best materials for future satellites and spacecraft."] },
         { id: "suit", m: "quest", at: [-0.6, deckY(1.95) + 1.3, -(AISLE - 0.5)], r: 1.3, label: "Check a spacesuit before a spacewalk",
           pose: "suit", spot: [-0.6, standY("quest"), -0.16], face: [0, 0, -1], task: "suit",
           fact: ["Spacesuit", "A spacesuit is a tiny spaceship: air, cooling water, power and radio, all on your back. Each one is checked before a spacewalk, and getting into one takes hours."] },
@@ -6746,9 +6849,25 @@
         alongPath(A.path, ease(k) * A.plen, PL.pos);
         PL.yaw = turnTo(PL.yaw, A.yaw, dt * 4);
         if ((moved && A.t > 0.5) || (a.dur && A.t > a.dur)) { endActivity(); return a.pose; }
-        // a job: once you are in place, its steps take over
-        if (a.task && k >= 1) { if (!A.task) taskBegin(A); return taskUpdate(dt); }
+        // a job: once you are in place, its steps take over (and a step can send you to another place at the job)
+        if (a.task && k >= 1) {
+          if (!A.task) taskBegin(A);
+          if (A.mv) { const M = A.mv; M.t += dt; alongPath(M.path, ease(Math.min(1, M.t / M.dur)) * M.len, A.pos); A.yaw = M.yaw; if (M.t >= M.dur) A.mv = null; }
+          PL.pos.copy(A.pos);
+          const tp = taskUpdate(dt);
+          return A.mv ? (S.moveMode === "walk" ? "walk" : "glide") : tp;
+        }
         return a.pose;
+      }
+      // move to another place at the job: a few steps (or a gentle push, floating), turning to face the work
+      function yawFace(m, face) { const d = V3(...face).applyQuaternion(PIECES[m].group.quaternion); return Math.atan2(d.x, d.z); }
+      function jobMove(m, x, y, z, face, dur, via) {
+        const A = PL.act; if (!A) return;
+        const path = [A.pos.clone()];
+        if (via) path.push(toWorld(m, via[0], y, via[1]));
+        path.push(toWorld(m, x, y, z));
+        let len = 0; for (let i = 0; i + 1 < path.length; i++) len += path[i].distanceTo(path[i + 1]);
+        A.mv = { path, len, t: 0, dur: dur || Math.max(0.6, len / 0.6), yaw: face ? yawFace(m, face) : A.yaw };
       }
       function endActivity() {
         const A = PL.act;
@@ -6952,7 +7071,7 @@
           let bi = -1, bd = 9;
           for (let i = 0; i < 2; i++) { player.arms[i].sh.getWorldPosition(_rS); const d = nearRail(_rS, 1.4, _rH[i]); if (d >= 0 && d < bd) { bd = d; bi = i; } }
           if (K.hand < 0) K.hand = bi;
-          if (K.hand >= 0) { player.arms[K.hand].sh.getWorldPosition(_rS); if (nearRail(_rS, 1.4, _kbA) >= 0) K.rail.copy(_kbA); grip(K.hand, K.rail, null, 0.25); }
+          if (K.hand >= 0) { player.arms[K.hand].sh.getWorldPosition(_rS); if (nearRail(_rS, 1.4, _kbA) >= 0) K.rail.copy(_kbA); railGrip(K.hand, K.rail); }
         }
         if (t >= 2.6) { PL.kland = null; PL.pos.y = hipY; }
         return t < 0.6 ? "glide" : t < 1.9 ? "sink" : "stand";
@@ -7014,6 +7133,9 @@
           #taskCard .tc button:hover { border-color:var(--cyan); }
           #taskCard .tc button.bad { border-color:#ff6b6b; color:#ffc0c0; }
           #taskCard canvas { display:block; width:100%; height:150px; margin-top:8px; border-radius:8px; background:#060a14; }
+          #taskCard.wide { width:min(450px, calc(100% - 28px)); }
+          #taskCard canvas.tall { height:auto; aspect-ratio:600/420; }
+          #taskCard li.far { height:0; padding:0; overflow:hidden; visibility:hidden; }
           #taskCard .tx { font-size:11px; color:var(--text-secondary); margin-top:6px; }
           #taskCard .tr { font-size:12px; line-height:1.45; color:#e8fff3; background:rgba(52,211,153,.1); border:1px solid rgba(52,211,153,.45); border-radius:8px; padding:7px 9px; margin:2px 0 6px; }
           #taskCard .tr span { display:block; font:800 10px var(--mono); letter-spacing:.08em; text-transform:uppercase; color:#34d399; margin-bottom:2px; }
@@ -7047,15 +7169,20 @@
         const D = T.def, s0 = taskStep(T), m = PL.act.a.m;
         taskCard.style.setProperty("--tc", NATION[COMP[m].nat].css);
         let h = '<div class="th"><b>' + D.title + '</b><span>' + COMP[m].name + '</span></div><ol>';
-        D.steps.forEach((x, i) => { h += '<li class="' + (i < T.i || T.phase === "done" ? "done" : i === T.i ? "now" : "") + '">' + x.label + "</li>"; });
+        // (a long job shows the steps either side of where you are; the rest fold away)
+        const fold = D.steps.length > 8;
+        D.steps.forEach((x, i) => { h += '<li class="' + (i < T.i || T.phase === "done" ? "done" : i === T.i ? "now" : "") + (fold && (T.phase === "done" || i < T.i - 1 || i > T.i + 2) ? " far" : "") + '">' + x.label + "</li>"; });
         h += "</ol>";
+        if (fold && T.phase !== "done") { const fx = []; if (T.i > 1) fx.push(T.i + " steps done"); if (D.steps.length - T.i - 3 > 0) fx.push((D.steps.length - T.i - 3) + " more after these"); if (fx.length) h += '<div class="tx">' + fx.join(" · ") + "</div>"; }
+        const tall = T.phase !== "done" && (s0.chart === "tall" || (s0.game && s0.game.tall)), board = T.phase === "done" && D.board;
+        taskCard.classList.toggle("wide", !!(D.wide && (board || (T.phase !== "done" && ((s0.game && !s0.game.noCanvas) || s0.chart)))));
         if (T.phase === "done") {
           const res = typeof D.result === "function" ? D.result(T) : D.result;
-          h += '<div class="tn"><b>Done!</b> ' + D.done + "</div>" + (res ? '<div class="tr"><span>Result</span>' + res + "</div>" : "") + '<div class="ta">Move to carry on, or press <kbd>F</kbd> to finish.</div>';
+          h += '<div class="tn"><b>Done!</b> ' + D.done + "</div>" + (board ? '<canvas id="taskCv" class="tall" width="600" height="420"></canvas>' : "") + (res ? '<div class="tr"><span>Result</span>' + res + "</div>" : "") + '<div class="ta">Move to carry on, or press <kbd>F</kbd> to finish.</div>';
         }
         else {
           h += '<div class="tn">' + (T.note || s0.help || "") + "</div>";
-          if ((s0.game && !s0.game.noCanvas) || s0.chart) h += '<canvas id="taskCv" width="600" height="300"></canvas>';
+          if ((s0.game && !s0.game.noCanvas) || s0.chart) h += '<canvas id="taskCv"' + (tall ? ' class="tall" width="600" height="420"' : ' width="600" height="300"') + "></canvas>";
           h += '<div class="tb"><i id="taskBar"></i></div>';
           if (T.phase === "wait" && s0.choices) h += '<div class="tc">' + s0.choices.map((c, i) => '<button type="button" data-i="' + i + '"' + (T.bad && T.bad.has(i) ? ' class="bad"' : "") + ">" + (i + 1) + ". " + c.label + "</button>").join("") + "</div>";
           else if (T.phase === "wait") h += '<div class="ta"><kbd>F</kbd>' + (s0.cta || s0.label) + "</div>";
@@ -7066,7 +7193,8 @@
         taskCard.innerHTML = h;
         taskCard.querySelectorAll(".tc button").forEach((b) => b.addEventListener("click", () => taskChoose(+b.dataset.i)));
         taskCard.classList.add("show");
-        T.cv = (s0.game && !s0.game.noCanvas) || s0.chart ? $("taskCv") : null;
+        T.cv = board || (T.phase !== "done" && ((s0.game && !s0.game.noCanvas) || s0.chart)) ? $("taskCv") : null;
+        if (board && T.cv) D.board(T.cv.getContext("2d"), T);
       }
       function taskBegin(A) {
         const def = TASK_DEFS[A.a.task];
@@ -7109,7 +7237,7 @@
       }
       window.addEventListener("keydown", (e) => {
         const T = curTask();
-        if (!T || T.phase !== "wait" || !/^Digit[1-4]$/.test(e.code)) return;
+        if (!T || T.phase !== "wait" || !/^Digit[1-6]$/.test(e.code)) return;
         e.preventDefault(); taskChoose(+e.code.slice(5) - 1);
       });
       function taskNext(T) {
@@ -7218,120 +7346,629 @@
           rest: V3(Lk / 2 + 0.9, 1.75, -0.8),
         };
       })();
-      // the experiment in its yellow case (in Kibo's frame), and places on the porch to set them down
-      const EXP_COLS = [0xf0b429, 0x5b9ef0, 0xef6ba0];
-      const expBox = (() => {
+      /* ---- KIBO: a materials exposure experiment, done the way the crew and JAXA really do it. A tray of six
+         material samples goes out through Kibo's small airlock; the robot arm sets it on the porch (the Exposed
+         Facility), in vacuum, raw sunlight, hot-cold swings and a sandblast of oxygen atoms; a year later it comes
+         back in, and each sample is compared with how it started. ---- */
+      // (what each one is, what it is used for, its mass on Earth, and what a year outside does to it; the numbers
+      // follow the real flight experiments: plain Kapton erodes about 3e-24 cm3 per oxygen atom, about 30 um a year)
+      const KMAT = [
+        { n: "Kapton film", use: "the gold blanket film wrapped round satellites", g0: 1.25, loss: 24, sev: 1, grade: 2, r: [0.26, 0.86], m: 0.05,
+          note: "Oxygen atoms ate it away: dull, rough and much thinner" },
+        { n: "Glass-coated Kapton", use: "the same film, with a glass coat thinner than a bubble", g0: 1.27, loss: 0.2, sev: 0.1, grade: 0, r: [0.12, 0.2], m: 0.1,
+          note: "Its thin glass coat kept the oxygen atoms off" },
+        { n: "White paint", use: "paint that keeps radiators cool", g0: 0.92, loss: 1.5, sev: 1, grade: 1, r: [0.55, 0.85], m: 0,
+          note: "UV light turned it yellow-brown, so it soaks up more heat" },
+        { n: "Aluminium", use: "the metal skin of the station", g0: 4.3, loss: 0, sev: 0.08, grade: 0, r: [0.32, 0.38], m: 0.85,
+          note: "Hardly changed at all" },
+        { n: "Carbon fibre", use: "light, strong frames and booms", g0: 2.1, loss: 3, sev: 1, grade: 1, r: [0.3, 0.8], m: 0.1,
+          note: "The resin on its surface wore away: bare fibres show" },
+        { n: "Silver Teflon film", use: "the mirror film on radiators", g0: 1.8, loss: 2, sev: 1, grade: 2, r: [0.12, 0.48], m: 0.6,
+          note: "UV and hot-cold swings made it brittle: it cracked" },
+      ];
+      const KGRADE = ["#7dffa8", "#ffd59a", "#ff8a7a"];
+      function kRand(seed) { let h = seed | 0; return () => { h = (Math.imul(h, 1664525) + 1013904223) | 0; return ((h >>> 8) & 0xffff) / 65536; }; }
+      const _mixC = (a, b, t) => "rgb(" + a.map((v, j) => Math.round(v + (b[j] - v) * t)).join(",") + ")";
+      // a sample's surface, d = how far space has changed it (0 new, 1 a year outside): the same picture on the
+      // 3D sample, on the result board and on the card (the random marks keep their places as d grows)
+      function drawCoupon(c, i, d, x0, y0, S) {
+        const R = kRand(17 + i * 101), u = S / 128;
+        c.save(); c.beginPath(); c.rect(x0, y0, S, S); c.clip(); c.translate(x0, y0);
+        if (i === 0 || i === 1) {
+          const e = i ? 0 : d, gr = c.createLinearGradient(0, 0, S, S);
+          gr.addColorStop(0, _mixC([222, 146, 42], [214, 172, 120], e)); gr.addColorStop(1, _mixC([168, 88, 18], [190, 140, 92], e));
+          c.fillStyle = gr; c.fillRect(0, 0, S, S);
+          const gl = i ? 0.5 : 0.48 * (1 - d);
+          if (gl > 0.02) { const g2 = c.createLinearGradient(0, S * 0.15, S, S * 0.65); g2.addColorStop(0, "rgba(255,255,255,0)"); g2.addColorStop(0.5, "rgba(255,248,225," + gl + ")"); g2.addColorStop(1, "rgba(255,255,255,0)"); c.fillStyle = g2; c.fillRect(0, 0, S, S); }
+          if (i) { c.fillStyle = "rgba(150,205,255,.16)"; c.fillRect(0, 0, S, S); }
+          // the rough, pitted "carpet" oxygen atoms leave behind
+          const n = Math.round((i ? 25 : 1100) * d);
+          for (let k = 0; k < n; k++) { c.fillStyle = R() < 0.5 ? "rgba(255,236,205,.38)" : "rgba(84,46,10,.32)"; c.fillRect(R() * S, R() * S, (1 + R() * 2.2) * u, (1 + R() * 2.2) * u); }
+        } else if (i === 2) {
+          c.fillStyle = _mixC([246, 246, 240], [204, 172, 92], d * 0.9); c.fillRect(0, 0, S, S);
+          for (let k = 0; k < 420; k++) { c.fillStyle = "rgba(0,0,0," + (0.03 + 0.05 * d) + ")"; c.fillRect(R() * S, R() * S, u * 1.5, u * 1.5); }
+          for (let k = 0; k < 240 * d; k++) { c.fillStyle = "rgba(255,255,240,.45)"; c.fillRect(R() * S, R() * S, u * 2.2, u * 2.2); }   // gone chalky
+        } else if (i === 3) {
+          c.fillStyle = "#c3c8cf"; c.fillRect(0, 0, S, S);
+          for (let k = 0; k < 90; k++) { c.fillStyle = R() < 0.5 ? "rgba(255,255,255,.26)" : "rgba(60,66,76,.18)"; c.fillRect(0, R() * S, S, u * (0.6 + R())); }   // brushed
+          if (d > 0) { c.fillStyle = "rgba(150,140,120," + 0.12 * d + ")"; c.fillRect(0, 0, S, S); }
+        } else if (i === 4) {
+          const t = 16 * u;
+          c.lineWidth = Math.max(0.6, 0.8 * u);
+          for (let y = 0; y < S; y += t) for (let x = 0; x < S; x += t) {
+            const a = Math.round((x + y) / t) % 2;
+            c.fillStyle = a ? _mixC([28, 31, 36], [72, 76, 84], d) : _mixC([46, 51, 58], [98, 104, 114], d); c.fillRect(x, y, t, t);
+            c.strokeStyle = "rgba(0,0,0,.35)";
+            for (let q = 2 * u; q < t; q += 3 * u) { c.beginPath(); if (a) { c.moveTo(x + q, y); c.lineTo(x + q, y + t); } else { c.moveTo(x, y + q); c.lineTo(x + t, y + q); } c.stroke(); }
+          }
+          if (d < 1) { const g2 = c.createLinearGradient(0, 0, S, S); g2.addColorStop(0.3, "rgba(255,255,255,0)"); g2.addColorStop(0.5, "rgba(255,255,255," + 0.24 * (1 - d) + ")"); g2.addColorStop(0.7, "rgba(255,255,255,0)"); c.fillStyle = g2; c.fillRect(0, 0, S, S); }
+          c.strokeStyle = "rgba(176,182,192,.6)"; c.lineWidth = u;
+          for (let k = 0; k < 70 * d; k++) { const x = R() * S, y = R() * S, h = R() < 0.5; c.beginPath(); c.moveTo(x, y); c.lineTo(h ? x + 13 * u : x, h ? y : y + 13 * u); c.stroke(); }   // bare fibres
+        } else {
+          const g2 = c.createLinearGradient(0, 0, S, S);
+          g2.addColorStop(0, "#f4f7fb"); g2.addColorStop(0.45, "#aeb8c6"); g2.addColorStop(0.55, "#e9eef5"); g2.addColorStop(1, "#8d98a8");
+          c.fillStyle = g2; c.fillRect(0, 0, S, S);
+          if (d > 0) { c.fillStyle = "rgba(226,222,208," + 0.38 * d + ")"; c.fillRect(0, 0, S, S); }   // clouded
+          c.strokeStyle = "rgba(36,40,48,.9)"; c.lineWidth = 1.3 * u;
+          for (let k = 0; k < Math.floor(8 * d); k++) {   // cracks
+            let x = R() * S, y = R() * S, a = R() * TAU;
+            c.beginPath(); c.moveTo(x, y);
+            for (let q = 0; q < 7; q++) { a += (R() - 0.5) * 1.3; x += Math.cos(a) * 10 * u; y += Math.sin(a) * 10 * u; c.lineTo(x, y); }
+            c.stroke();
+          }
+        }
+        if (S >= 40) { c.fillStyle = "rgba(10,14,22,.62)"; c.fillRect(3 * u, 3 * u, 26 * u, 26 * u); c.fillStyle = "#fff"; c.font = "800 " + Math.round(20 * u) + "px sans-serif"; c.textAlign = "center"; c.fillText(String(i + 1), 16 * u, 23 * u); c.textAlign = "left"; }
+        c.restore();
+      }
+      // the tray: a plate with a handle at each end (for hands), a grapple post (for the robot arm) and a latch
+      const TRAY = (() => {
         const g = new THREE.Group();
-        const c = new THREE.Mesh(rboxAt(0.2, 0.2, 0.2, 0, 0, 0, 0.025), std(EXP_COLS[0], { rough: 0.5 }));
-        c.castShadow = true;
-        g.add(c);
-        g.add(new THREE.Mesh(boxAt(0.205, 0.04, 0.205, 0, 0.03, 0), std(0x2f3542)));
-        g.add(new THREE.Mesh(boxAt(0.06, 0.03, 0.03, 0, 0.115, 0), std(0x8f98a3, { metal: 0.5 })));
+        g.add(jm(rboxAt(0.4, 0.022, 0.2, 0, 0, 0, 0.006), 0x343a44, { rough: 0.42, metal: 0.55 }));
+        for (const s of [-1, 1]) g.add(jm(boxAt(0.36, 0.008, 0.012, -0.02, 0.014, s * 0.094), 0xb8bec7, { metal: 0.7, rough: 0.3 }));
+        for (const s of [-1, 1]) {
+          g.add(jm(cylAt(0.009, 0.009, 0.16, 10, s * 0.222, 0.008, 0, Math.PI / 2), 0xd8dde3, { metal: 0.6, rough: 0.3 }));
+          for (const z of [-0.072, 0.072]) g.add(jm(boxAt(0.026, 0.012, 0.012, s * 0.207, 0.008, z), 0xb8bec7, { metal: 0.6, rough: 0.3 }));
+        }
+        g.add(jm(cylAt(0.018, 0.022, 0.05, 14, 0.13, 0.036, 0), 0xc9ced6, { metal: 0.6, rough: 0.3 }));
+        g.add(jm(cylAt(0.03, 0.03, 0.008, 18, 0.13, 0.064, 0), 0x22262d, { rough: 0.5 }));
+        const latch = new THREE.Group(); latch.position.set(0.13, 0.016, -0.085); g.add(latch);
+        latch.add(jm(rboxAt(0.05, 0.012, 0.02, 0.022, 0, 0, 0.004), 0xf2c14e, { rough: 0.5 }));
+        const cps = KMAT.map((M, i) => {
+          const cv = document.createElement("canvas"); cv.width = cv.height = 128;
+          const tx = new THREE.CanvasTexture(cv); tx.encoding = THREE.sRGBEncoding; tx.anisotropy = 8;
+          const mat = new THREE.MeshStandardMaterial({ map: tx, roughness: M.r[0], metalness: M.m });
+          const me = new THREE.Mesh(boxAt(0.072, 0.006, 0.072, -0.165 + (i % 3) * 0.085, 0.014, i < 3 ? -0.045 : 0.045), mat);
+          me.castShadow = me.receiveShadow = true; g.add(me);
+          return { cv, tx, mat };
+        });
         g.visible = false;
         PIECES.kibo.group.add(g);
-        g.userData.mat = c.material;
+        const T = { g, latch, f: -1,
+          wear(f) {
+            if (Math.abs(f - T.f) < 0.006) return;
+            T.f = f;
+            cps.forEach((q, i) => { const d = clamp(f * KMAT[i].sev, 0, 1); drawCoupon(q.cv.getContext("2d"), i, d, 0, 0, 128); q.tx.needsUpdate = true; q.mat.roughness = lerp(KMAT[i].r[0], KMAT[i].r[1], d); });
+          },
+        };
+        T.wear(0);
+        return T;
+      })();
+      // the robotics workstation on the rack: two screens and two hand controllers that drive Kibo's arm
+      const RMS = (() => {
+        const grp = PIECES.kibo.group, X = 3.7, ZW = -1.076;
+        const g = new THREE.Group(); grp.add(g);
+        g.add(jm(rboxAt(0.88, 0.52, 0.04, X, 0.15, ZW + 0.02, 0.012), 0x2b3038, { rough: 0.6 }));
+        const scr = [0, 1].map((j) => {
+          const cv = document.createElement("canvas"); cv.width = 256; cv.height = 176;
+          const tx = new THREE.CanvasTexture(cv); tx.encoding = THREE.sRGBEncoding;
+          g.add(jm(rboxAt(0.39, 0.28, 0.014, X + (j ? 0.205 : -0.205), 0.17, ZW + 0.046, 0.008), 0x15181d, { rough: 0.5 }));
+          const sm = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.25), new THREE.MeshBasicMaterial({ map: tx, toneMapped: false }));
+          sm.position.set(X + (j ? 0.205 : -0.205), 0.17, ZW + 0.054); g.add(sm);
+          return { cv, tx };
+        });
+        g.add(jm(rboxAt(0.82, 0.03, 0.22, X, -0.19, ZW + 0.11, 0.01), 0x3a404b, { rough: 0.55 }));
+        g.add(jm(boxAt(0.6, 0.022, 0.012, X, -0.1, ZW + 0.03), 0xf2c14e));   // (the yellow label strip)
+        const sticks = [-1, 1].map((sx) => {
+          g.add(jm(rboxAt(0.11, 0.05, 0.11, X + sx * 0.17, -0.15, ZW + 0.16, 0.012), 0x22262d, { rough: 0.5 }));
+          const pv = new THREE.Group(); pv.position.set(X + sx * 0.17, -0.125, ZW + 0.16); g.add(pv);
+          pv.add(jm(cylAt(0.011, 0.013, 0.08, 10, 0, 0.04, 0), 0x8f98a3, { metal: 0.5, rough: 0.35 }));
+          pv.add(jm(cylAt(0.022, 0.026, 0.07, 14, 0, 0.1, 0), 0x1b1d21, { rough: 0.8 }));
+          pv.add(jm(cylAt(0.01, 0.01, 0.012, 10, 0, 0.138, 0), 0xd13b3b));
+          return pv;
+        });
+        PIECES.kibo.nav.obst.push([X - 0.46, X + 0.46, -0.24, 0.44, -1.08, ZW + 0.23]);
+        const _rk = V3(), _rn = V3();
+        function idle() {
+          scr.forEach((q, j) => {
+            const c = q.cv.getContext("2d"); c.fillStyle = "#0b1626"; c.fillRect(0, 0, 256, 176);
+            c.fillStyle = "#7dd3fc"; c.font = "700 17px sans-serif"; c.fillText(j ? "ARM CAMERAS" : "JEMRMS ARM", 14, 28);
+            c.strokeStyle = "#7dd3fc"; c.lineWidth = 3; c.beginPath(); c.moveTo(40, 150); c.lineTo(110, 70); c.lineTo(190, 110); c.stroke();
+            c.fillStyle = "#9fb0c8"; c.font = "500 13px sans-serif"; c.fillText("standing by", 14, 168);
+            q.tx.needsUpdate = true;
+          });
+        }
+        idle();
+        return {
+          idle,
+          // both hands on the controllers (fingers round the grips, palms toward the panel)
+          hands() {
+            const near = [];
+            for (let j = 0; j < 2; j++) { sticks[j].updateWorldMatrix(true, false); near.push(sticks[j].localToWorld(V3(0, 0.1, 0))); }
+            player.arms[0].sh.getWorldPosition(_rk);
+            const sw = _rk.distanceToSquared(near[0]) > _rk.distanceToSquared(near[1]);
+            const n = _rn.set(0, 0, -1).transformDirection(PIECES.kibo.group.matrixWorld);
+            for (let j = 0; j < 2; j++) grip(sw ? 1 - j : j, near[j].addScaledVector(n, -0.026), null, 0.1, { n, curl: 1.15 });
+          },
+          stick(ax, az) { sticks[0].rotation.set(az * 0.3, 0, -ax * 0.3); sticks[1].rotation.set(az * 0.22, 0, -ax * 0.22); },
+          // the screens show what the card shows (the arm's camera and the map)
+          mirror(src) {
+            if (!src) return;
+            const a = scr[0].cv.getContext("2d"), b = scr[1].cv.getContext("2d");
+            a.fillStyle = "#000"; a.fillRect(0, 0, 256, 176); a.drawImage(src, 10, 40, 290, 290, 40, 0, 176, 176);
+            b.fillStyle = "#000"; b.fillRect(0, 0, 256, 176); b.drawImage(src, 305, 40, 290, 290, 40, 0, 176, 176);
+            scr[0].tx.needsUpdate = scr[1].tx.needsUpdate = true;
+          },
+        };
+      })();
+      // the marked spot on the porch, lit up while you steer the tray to it
+      const KSLOT = V3(COMP.kibo.L / 2 + 2.5, -0.425 + 0.021, 0);
+      const KSLOTM = (() => {
+        const g = new THREE.Group(), w = 0.3, d = 0.6;
+        for (const [sx, sz, ex, ez] of [[w, 0.016, 0, d / 2], [w, 0.016, 0, -d / 2], [0.016, d, w / 2, 0], [0.016, d, -w / 2, 0]]) g.add(glow(boxAt(sx, 0.01, sz, ex, 0, ez), 0x3ddc84));
+        g.position.copy(KSLOT).setY(-0.425 + 0.014); g.visible = false;
+        PIECES.kibo.group.add(g);
         return g;
       })();
-      const porchPut = [];   // experiments already set out on the porch
-      const PORCH_SLOTS = [0, 0.45, -0.45].map((z) => V3(COMP.kibo.L / 2 + 2.6, -0.425 + 0.1, z));
-      const _kl = V3();
-      const toKibo = (w, out) => PIECES.kibo.group.worldToLocal(out.copy(w));
+      const TBL = { in: KARM.AL.xw + 0.04, cab: KARM.AL.xin - 0.2, out: KARM.AL.xout + 0.3 };
+      // where you stand for each part of the job (Kibo's frame: x, z, the way you face)
+      const KPOS = { hatch: [KARM.AL.xin - 0.3, 0, [1, 0, 0]], panel: [KARM.AL.xin - 0.31, -0.46, [1, 0, 0]], rack: [KARM.AL.xin - 0.86, 0.64, [0, 0, 1]], load: [KARM.AL.xin - 0.62, 0, [1, 0, 0]], rms: [3.7, -0.5, [0, 0, -1]] };
+      function kGo(where, dur, via) { const q = KPOS[where]; jobMove("kibo", q[0], standY("kibo"), q[1], q[2], dur, via); }
+      const _kyP = V3(), _kyP2 = V3(), _kyP3 = V3(), _kyQ = new THREE.Quaternion(), _kyQ2 = new THREE.Quaternion(), _kyE = new THREE.Euler(), _kd = V3();
+      const kDir = (x, y, z) => _kd.set(x, y, z).transformDirection(PIECES.kibo.group.matrixWorld);
+      // where the tray sits (Kibo's frame) on the rack, on the table, in the arm's hand, on the porch or in your hands
+      function trayPose(mode, P, Q, tilt) {
+        const AL = KARM.AL;
+        if (mode === "stow") { P.set(AL.xin - 0.86, -0.12, 1.065); Q.setFromEuler(_kyE.set(-Math.PI / 2, 0, 0)); }
+        else if (mode === "table") { P.set(AL.table.position.x - 0.03, AL.table.position.y + 0.0265, 0); Q.setFromEuler(_kyE.set(0, Math.PI / 2, 0)); }
+        else if (mode === "arm") { P.copy(KARM.cur).add(_kyP3.set(0, -0.05, 0.13)); Q.setFromEuler(_kyE.set(0, Math.PI / 2, 0)); }
+        else if (mode === "slot") { P.copy(KSLOT); Q.setFromEuler(_kyE.set(0, Math.PI / 2, 0)); }
+        else {
+          handsMid(_w1); toMod("kibo", _w1, P);
+          player.chest.getWorldQuaternion(_q1); PIECES.kibo.group.getWorldQuaternion(_q2).invert();
+          Q.copy(_q2).multiply(_q1).multiply(_kyQ2.setFromEuler(_kyE.set(-(tilt || 0), 0, 0)));
+        }
+      }
+      // both hands round the tray's two end handles (palms toward the middle, fingers closed round the bars)
+      function trayGrip(curl) {
+        const g = TRAY.g; g.updateWorldMatrix(true, false);
+        const e0 = g.localToWorld(_kyP.set(0.226, 0.008, 0)), e1 = g.localToWorld(_kyP2.set(-0.226, 0.008, 0));
+        player.arms[0].sh.getWorldPosition(_w3);
+        const sw = _w3.distanceToSquared(e0) > _w3.distanceToSquared(e1);
+        g.getWorldQuaternion(_kyQ); const ax = _w3.set(1, 0, 0).applyQuaternion(_kyQ);
+        const cv = curl == null ? 1.05 : curl;
+        grip(sw ? 1 : 0, e0, null, 0.1, { n: _w2.copy(ax).negate(), curl: cv });
+        grip(sw ? 0 : 1, e1, null, 0.1, { n: ax, curl: cv });
+      }
+      // the tray from where it is now to a place (or your hands), with a small lift on the way
+      function trayCarry(T, to, e, tilt, lift) {
+        if (!T.d.P0) { T.d.P0 = TRAY.g.position.clone(); T.d.Q0 = TRAY.g.quaternion.clone(); }
+        trayPose(to, _kyP, _kyQ, tilt);
+        TRAY.g.position.lerpVectors(T.d.P0, _kyP, e); TRAY.g.position.y += Math.sin(Math.PI * e) * (lift || 0);
+        TRAY.g.quaternion.copy(T.d.Q0).slerp(_kyQ, e);
+      }
+      // a view from outside, aimed a little to the left of the action so it shows beside the (wide) job card
+      function kCut(pos, tgt, label, f) {
+        const dx = tgt[0] - pos[0], dz = tgt[2] - pos[2], l = Math.hypot(dx, dz) || 1, d = Math.hypot(dx, tgt[1] - pos[1], dz), k = (f || 0.3) * d;
+        startCut("kibo", pos, [tgt[0] - (-dz / l) * k, tgt[1], tgt[2] - (dx / l) * k], label);
+      }
+      function kDoor(k) { const AL = KARM.AL; AL.door.position.y = AL.doorClosedY + (AL.doorOpenY - AL.doorClosedY) * clamp(k, 0, 1); }
+      // one hand on the hatch's handle (the one nearer it), pushing it up or pulling it down
+      function kDoorHand(T, up) {
+        const AL = KARM.AL;
+        if (T.d.dh == null) { player.arms[0].sh.getWorldPosition(_w1); player.arms[1].sh.getWorldPosition(_w2); toMod("kibo", _w1, _w1); toMod("kibo", _w2, _w2); T.d.dh = (Math.abs(_w1.z) < Math.abs(_w2.z) ? 0 : 1); T.d.dz = (T.d.dh ? _w2.z : _w1.z) > 0 ? 0.08 : -0.08; }
+        gripAt(T.d.dh, AL.door, -0.05, -0.255, T.d.dz, 0.15, { n: kDir(1, up > 0 ? 0.55 : -0.55, 0).clone(), curl: 1.0 });
+      }
+      // a hand on the airlock's touch screen (a small tap now and then)
+      function kTouch(T) {
+        const pn = KARM.AL.panel;
+        if (T.d.th == null) { player.arms[0].sh.getWorldPosition(_w1); player.arms[1].sh.getWorldPosition(_w2); const p = modPt("kibo", pn.x, pn.y, pn.z, _w3); T.d.th = _w1.distanceTo(p) <= _w2.distanceTo(p) ? 0 : 1; }
+        const tap = 0.012 * Math.max(0, Math.sin(T.t * 5));
+        grip(T.d.th, modPt("kibo", pn.x - 0.036 - tap, pn.y + 0.08 + 0.02 * Math.sin(T.t * 1.3), pn.z + 0.03 * Math.sin(T.t * 0.9)), null, 0.05, { n: kDir(1, 0, 0).clone(), curl: 0.15 });
+      }
+      // the arm's hand target for the tray's grapple post: on the table outside, or on the marked spot
+      function trayGrapple(out) { const AL = KARM.AL; return out.set(AL.table.position.x - 0.03, AL.table.position.y + 0.0265 + 0.05, -0.13); }
+      function slotGrapple(out) { return out.set(KSLOT.x, KSLOT.y + 0.05, KSLOT.z - 0.13); }
+
+      /* the pictures on the card */
+      function cvHead(c, title, right) {
+        c.fillStyle = "#060a14"; c.fillRect(0, 0, 600, 420);
+        c.fillStyle = "#fff"; c.font = "800 22px sans-serif"; c.fillText(title, 16, 32);
+        if (right) { c.fillStyle = "#ffd59a"; c.font = "700 17px sans-serif"; c.textAlign = "right"; c.fillText(right, 584, 32); c.textAlign = "left"; }
+      }
+      function drawBefore(c) {
+        if (!c) return;
+        cvHead(c, "Your sample tray: 6 materials", "mass on Earth");
+        KMAT.forEach((M, i) => {
+          const y = 50 + i * 61;
+          drawCoupon(c, i, 0, 16, y, 52);
+          c.fillStyle = "#fff"; c.font = "800 19px sans-serif"; c.fillText(M.n, 84, y + 22);
+          c.fillStyle = "#9fb0c8"; c.font = "500 15px sans-serif"; c.fillText(M.use, 84, y + 44);
+          c.fillStyle = "#ffd59a"; c.font = "700 18px monospace"; c.textAlign = "right"; c.fillText(M.g0.toFixed(2) + " g", 584, y + 22); c.textAlign = "left";
+        });
+      }
+      const kTemp = (p) => 120 * Math.tanh(3 * Math.sin(p * TAU));
+      function drawExposure(c, k, t) {
+        if (!c) return;
+        const day = Math.floor(365 * k);
+        cvHead(c, "A year on Kibo's porch (sped up)", "Day " + day + " of 365");
+        // the temperature: every orbit, 92 minutes, a swing from sunlight to Earth's shadow and back
+        const x0 = 70, x1 = 584, y0 = 56, y1 = 186, ym = (y0 + y1) / 2, ph = t * 1.4;
+        c.strokeStyle = "rgba(255,255,255,.14)"; c.lineWidth = 1;
+        for (const y of [y0, ym, y1]) { c.beginPath(); c.moveTo(x0, y); c.lineTo(x1, y); c.stroke(); }
+        c.fillStyle = "#9fb0c8"; c.font = "600 14px sans-serif";
+        c.fillText("+120 °C", 6, y0 + 5); c.fillText("0 °C", 24, ym + 5); c.fillText("−120 °C", 6, y1 + 5);
+        for (let x = x0; x <= x1; x += 2) {
+          const v = kTemp(ph - 4 * (x1 - x) / (x1 - x0)), y = ym - (v / 120) * (ym - y0);
+          c.fillStyle = v > 0 ? "rgba(255,190,80,.55)" : "rgba(110,170,255,.5)"; c.fillRect(x, Math.min(y, ym), 2, Math.abs(y - ym));
+        }
+        const now = kTemp(ph);
+        c.fillStyle = now > 0 ? "#ffd59a" : "#a5c8ff"; c.font = "800 17px sans-serif";
+        c.fillText((now > 0 ? "+" : "−") + Math.abs(now).toFixed(0) + " °C " + (now > 0 ? "in full sunlight" : "in Earth's shadow"), x0 + 6, y1 + 26);
+        c.fillStyle = "#9fb0c8"; c.font = "500 14px sans-serif"; c.fillText("each swing is one 92-minute orbit", 370, y1 + 26);
+        // what has hit it so far
+        const tiles = [["VACUUM", "0.00001 Pa", "air at home is 10 billion × thicker"], ["SUNRISES", (16 * day).toLocaleString(), "16 a day, each a hot-cold swing"], ["UV LIGHT", Math.round(2600 * k).toLocaleString() + " h", "of sunlight with no air to filter it"], ["OXYGEN ATOMS", (10 * k).toFixed(1) + " × 10²⁰", "hits on each cm², at 7.7 km/s"]];
+        tiles.forEach(([a, b, d], j) => {
+          const x = 10 + j * 147, y = 232;
+          c.fillStyle = "rgba(255,255,255,.06)"; c.fillRect(x, y, 140, 82);
+          c.fillStyle = "#7dd3fc"; c.font = "800 12px sans-serif"; c.fillText(a, x + 8, y + 18);
+          c.fillStyle = "#fff"; c.font = "800 19px sans-serif"; c.fillText(b, x + 8, y + 44);
+          c.fillStyle = "#9fb0c8"; c.font = "500 11.5px sans-serif";
+          const w = d.split(" "); let l = "", ly = y + 62;
+          for (const q of w) { if (c.measureText(l + q).width > 126) { c.fillText(l, x + 8, ly); l = ""; ly += 14; } l += q + " "; }
+          c.fillText(l, x + 8, ly);
+        });
+        // the samples as they are now
+        KMAT.forEach((M, i) => { drawCoupon(c, i, clamp(k * M.sev, 0, 1), 18 + i * 97, 326, 56); });
+        c.fillStyle = "#9fb0c8"; c.font = "500 13px sans-serif"; c.fillText("the samples now", 18, 400);
+      }
+      function drawBoard(c, T, rv) {
+        if (!c) return;
+        cvHead(c, "Before and after a year outside");
+        c.fillStyle = "#9fb0c8"; c.font = "800 12px sans-serif"; c.font = "800 11px sans-serif"; c.fillText("BEFORE", 12, 54); c.fillText("AFTER", 66, 54); c.font = "800 12px sans-serif"; c.fillText("MASS LOST", 418, 54);
+        const n = rv == null ? 6 : Math.min(6, Math.floor(rv * 6.999));
+        KMAT.forEach((M, i) => {
+          if (i >= n) return;
+          const y = 62 + i * 52;
+          drawCoupon(c, i, 0, 12, y, 44); drawCoupon(c, i, clamp(M.sev, 0, 1), 62, y, 44);
+          c.fillStyle = "#fff"; c.font = "800 17px sans-serif"; c.fillText(M.n, 118, y + 18);
+          c.fillStyle = KGRADE[M.grade]; c.font = "500 13.5px sans-serif"; c.fillText(M.note, 118, y + 38);
+          c.fillStyle = "rgba(255,255,255,.08)"; c.fillRect(418, y + 7, 110, 11);
+          c.fillStyle = KGRADE[M.grade]; c.fillRect(418, y + 7, Math.max(2, 110 * Math.min(1, M.loss / 25)), 11);
+          c.font = "800 16px monospace"; c.textAlign = "right"; c.fillText(M.loss ? "−" + M.loss + "%" : "0%", 590, y + 18); c.textAlign = "left";
+        });
+        if (n >= 6) {
+          const pr = T.d.pred, ok = pr === 0;
+          c.fillStyle = ok ? "#7dffa8" : "#ffd59a"; c.font = "800 16px sans-serif";
+          c.fillText(pr == null ? "Most damaged: Kapton film, eaten by oxygen atoms." : ok ? "You predicted Kapton film: right! Oxygen atoms ate a quarter of it." : "You predicted " + KMAT[pr].n + ". The most damaged was Kapton film.", 12, 404);
+        }
+      }
+      function drawArm(c, g, tg, T) {
+        if (!c) return;
+        const AL = KARM.AL, cur = KARM.cur, Lk = COMP.kibo.L;
+        cvHead(c, "Kibo's robot arm", g.assist ? "ground control is helping" : g.ph < 2 ? "1 · grab the tray" : g.ph < 4 ? "2 · set it on the porch" : "3 · arm back to rest");
+        // left: the arm's wrist camera, looking straight down (right = away from Kibo, up = toward the far side)
+        c.save(); c.beginPath(); c.rect(10, 44, 290, 290); c.clip();
+        c.fillStyle = "#0e1522"; c.fillRect(10, 44, 290, 290);
+        const cx = 155, cy = 189, sc = 520, Pp = (x, z) => [cx + (x - cur.x) * sc, cy + (z - cur.z) * sc];
+        const rect = (x, z, hx, hz, fill, stroke) => { const [a, b] = Pp(x - hx, z - hz); if (fill) { c.fillStyle = fill; c.fillRect(a, b, hx * 2 * sc, hz * 2 * sc); } if (stroke) { c.strokeStyle = stroke; c.lineWidth = 3; c.strokeRect(a, b, hx * 2 * sc, hz * 2 * sc); } };
+        rect(Lk / 2 + 2.5, 0, 2.3, 2.5, "#3a4350");
+        rect(Lk / 2 + 2.5, 0, 0.15, 0.29, "#262b33");
+        if (AL.outer.position.z > 0.3) rect(AL.table.position.x, 0, 0.26, 0.21, "#7b8592");
+        if (g.ph >= 2 && g.ph < 4) rect(KSLOT.x, 0, 0.15, 0.3, null, "#3ddc84");
+        // the tray (and its grapple post, the yellow ring to line up on)
+        trayPose(T.d.tray === "arm" ? "arm" : T.d.tray === "slot" ? "slot" : "table", _kyP, _kyQ);
+        rect(_kyP.x, _kyP.z, 0.1, 0.2, "#343a44");
+        for (let i = 0; i < 6; i++) rect(_kyP.x + (i < 3 ? 0.045 : -0.045), _kyP.z + 0.165 - (i % 3) * 0.085, 0.034, 0.034, ["#d8962e", "#d8a050", "#f0efe8", "#c3c8cf", "#2c3138", "#dfe6ee"][i]);
+        { const [a, b] = Pp(_kyP.x, _kyP.z - 0.13); c.strokeStyle = "#ffd23f"; c.lineWidth = 4; c.beginPath(); c.arc(a, b, 0.03 * sc, 0, TAU); c.stroke(); }
+        // the crosshair: green when lined up
+        c.strokeStyle = g.lined ? "#3ddc84" : "rgba(255,255,255,.85)"; c.lineWidth = 2;
+        c.beginPath(); c.moveTo(cx - 40, cy); c.lineTo(cx - 12, cy); c.moveTo(cx + 12, cy); c.lineTo(cx + 40, cy); c.moveTo(cx, cy - 40); c.lineTo(cx, cy - 12); c.moveTo(cx, cy + 12); c.lineTo(cx, cy + 40); c.stroke();
+        c.beginPath(); c.arc(cx, cy, 0.035 * sc, 0, TAU); c.stroke();
+        c.restore();
+        c.fillStyle = "#7dd3fc"; c.font = "800 13px sans-serif"; c.fillText("WRIST CAMERA (looking down)", 16, 62);
+        c.fillStyle = "#cfd8e6"; c.font = "600 14px sans-serif"; c.fillText("height above it: " + Math.max(0, cur.y - tg.y).toFixed(2) + " m", 16, 324);
+        // right: the porch from above, with the arm
+        const mx0 = 312, my0 = 44, ms = 290 / 3.6, M = (x, z) => [mx0 + (x - 5.45) * ms, my0 + (z + 1.8) * ms];
+        c.save(); c.beginPath(); c.rect(mx0, my0, 284, 290); c.clip();
+        c.fillStyle = "#0d1422"; c.fillRect(mx0, my0, 284, 290);
+        { const [a, b] = M(Lk / 2 + 0.2, -2.5); c.fillStyle = "#2a3342"; c.fillRect(a, b, 4.6 * ms, 5 * ms); }
+        { const [a, b] = M(5.0, -2); c.fillStyle = "#4b5563"; c.fillRect(a, b, (Lk / 2 - 5.0) * ms, 4 * ms); }
+        for (const [x, z] of [[Lk / 2 + 1.4, -1.3], [Lk / 2 + 3.4, -1.3], [Lk / 2 + 1.4, 1.3], [Lk / 2 + 3.4, 1.3]]) { const [a, b] = M(x - 0.6, z - 0.55); c.fillStyle = "#5b6474"; c.fillRect(a, b, 1.2 * ms, 1.1 * ms); }
+        if (AL.outer.position.z > 0.3) { const [a, b] = M(AL.table.position.x - 0.26, -0.21); c.fillStyle = "#7b8592"; c.fillRect(a, b, 0.52 * ms, 0.42 * ms); }
+        { const [a, b] = M(KSLOT.x - 0.15, -0.3); c.strokeStyle = g.ph >= 2 && g.ph < 4 ? "#3ddc84" : "rgba(61,220,132,.35)"; c.lineWidth = 2; c.strokeRect(a, b, 0.3 * ms, 0.6 * ms); }
+        { const [a, b] = M(_kyP.x - 0.1, _kyP.z - 0.2); c.fillStyle = "#d8962e"; c.fillRect(a, b, 0.2 * ms, 0.4 * ms); }
+        const [bx, bz] = M(Lk / 2 + 0.18, -0.8), [hx, hz] = M(cur.x, cur.z), [tx, tz] = M(tg.x, tg.z);
+        c.strokeStyle = "#eef0f2"; c.lineWidth = 5; c.beginPath(); c.moveTo(bx, bz); c.lineTo((bx + hx) / 2 + 10, (bz + hz) / 2 - 18); c.lineTo(hx, hz); c.stroke();
+        c.fillStyle = "#ffd23f"; c.beginPath(); c.arc(hx, hz, 6, 0, TAU); c.fill();
+        c.strokeStyle = "#ffd23f"; c.lineWidth = 2; c.beginPath(); c.arc(tx, tz, 9 + 3 * Math.sin(T.t * 6), 0, TAU); c.stroke();
+        c.fillStyle = "#cfd8e6"; c.font = "700 12px sans-serif"; c.fillText("KIBO", M(5.02, 0)[0], M(5, 0)[1] + 4);
+        c.restore();
+        c.fillStyle = "#7dd3fc"; c.font = "800 13px sans-serif"; c.fillText("THE PORCH FROM ABOVE", mx0 + 6, 62);
+        // what to do now
+        c.fillStyle = g.lined ? "#7dffa8" : "#ffd59a"; c.font = "800 17px sans-serif";
+        const w = (g.msg || "").split(" "); let l = "", y = 362;
+        for (const q of w) { if (c.measureText(l + q).width > 570) { c.fillText(l, 14, y); l = ""; y += 22; } l += q + " "; }
+        c.fillText(l, 14, y);
+      }
 
       TASK_DEFS.airlock = {
-        title: "Send an experiment outside", pose: "hold", camSide: 0.75,
+        title: "Materials exposure experiment", pose: "stand", camSide: 0.8, camPitch: 0.34, wide: true,
         setup(T) {
           const AL = KARM.AL;
-          T.d.col = EXP_COLS[porchPut.length % EXP_COLS.length];
-          expBox.userData.mat.color.setHex(T.d.col);
-          expBox.visible = true; T.d.held = false; T.d.stow = true;
-          // waiting on a velcro patch on the rack beside the airlock
-          T.d.stowAt = V3(AL.xin - 0.55, -0.12, 0.93);
-          AL.door.position.y = AL.doorClosedY; AL.table.position.x = AL.xw + 0.04; AL.outer.position.z = 0; AL.led.material.color.setHex(0xff3b30);
-          T.d.kPa = 101;
+          AL.door.position.y = AL.doorClosedY; AL.table.position.x = TBL.in; AL.outer.position.z = 0; AL.led.material.color.setHex(0xff3b30);
+          TRAY.wear(0); TRAY.latch.rotation.y = 0.9; TRAY.g.visible = true; T.d.tray = "stow"; T.d.tilt = 0; T.d.pred = null;
+          KARM.grip(false); KARM.want.copy(KARM.rest); KARM.cur.copy(KARM.rest); KARM.solve(KARM.cur);
+          KSLOTM.visible = false;
         },
         always(T) {
-          if (T.d.stow) expBox.position.copy(T.d.stowAt);
-          else if (T.d.held) { handsMid(_hpA); gripBoth(_hpA, 0.115); expBox.position.copy(toKibo(_hpA, _kl)); expBox.rotation.set(0, 0, 0); }
-          else if (T.d.onTable) expBox.position.set(KARM.AL.table.position.x + 0.02, KARM.AL.table.position.y + 0.115, 0);
-          else if (T.d.inArm) { expBox.position.copy(KARM.cur).add(_kl.set(0, -0.105, 0)); }
+          const m = T.d.tray;
+          if (m && m !== "move") { trayPose(m, TRAY.g.position, TRAY.g.quaternion, T.d.tilt); if (m === "hand") trayGrip(); }
+          if (T.cv && (T.d.mt = (T.d.mt || 0) + 1) % 6 === 0 && curTask() === T && taskStep(T).game) RMS.mirror(T.cv);
         },
         steps: [
-          { label: "Open the inner hatch", pose: "press", dur: 1.4, cta: "Open the inner hatch",
-            help: "The airlock's inner door slides up. Behind it is a chamber just big enough for one tray of experiments.",
-            run(T, k) { const AL = KARM.AL; AL.door.position.y = AL.doorClosedY + (AL.doorOpenY - AL.doorClosedY) * ease(k); if (k < 0.8) gripAt(0, AL.door, -0.05, -0.18, 0); } },
-          { label: "Slide the table out", pose: "press", dur: 1.6,
-            help: "A slide table runs on rails from the chamber into the cabin, so you can load it.",
-            run(T, k) { const AL = KARM.AL; AL.table.position.x = AL.xw + 0.04 + (AL.xin - 0.22 - (AL.xw + 0.04)) * ease(k); gripAt(0, AL.table, -0.28, 0.03, 0); } },
-          { label: "Take the experiment off the rack", pose: "hold", dur: 1.6, cta: "Take the experiment off the rack",
-            help: "It is stuck to the rack with velcro, like almost everything loose on the station.",
-            start(T) { T.d.from = expBox.position.clone(); T.d.stow = false; },
-            run(T, k) { handsMid(_hpA); toKibo(_hpA, _kl); expBox.position.lerpVectors(T.d.from, _kl, ease(k)); gripObj(expBox, null, 0.115); },
-            end(T) { T.d.held = true; } },
-          { label: "Clamp it to the table", pose: "reach", dur: 1.5, cta: "Clamp it to the table",
-            help: "It is clamped down, so nothing can drift off once it is outside.",
-            start(T) { T.d.from = expBox.position.clone(); T.d.held = false; },
-            run(T, k) { const AL = KARM.AL; _kl.set(AL.table.position.x + 0.02, AL.table.position.y + 0.115, 0); const e = ease(k); expBox.position.lerpVectors(T.d.from, _kl, e); expBox.position.y += Math.sin(Math.PI * e) * 0.04; if (k < 0.9) gripObj(expBox, null, 0.115); },
-            end(T) { T.d.onTable = true; } },
-          { label: "Slide it in and shut the hatch", pose: "press", dur: 3.0, cta: "Slide it in and shut the hatch",
-            help: "The table carries it back into the chamber, then the inner door slides down and seals.",
-            run(T, k) { const AL = KARM.AL; AL.table.position.x = AL.xin - 0.22 + (AL.xw + 0.04 - (AL.xin - 0.22)) * ease(clamp(k / 0.55, 0, 1)); AL.door.position.y = AL.doorOpenY + (AL.doorClosedY - AL.doorOpenY) * ease(clamp((k - 0.6) / 0.4, 0, 1)); if (k < 0.45) gripAt(0, AL.table, -0.28, 0.03, 0); else if (k > 0.58) gripAt(0, AL.door, -0.05, -0.18, 0); } },
-          { label: "Pump the air out", pose: "press", dur: 3.4, cta: "Pump the air out",
-            help: "A pump draws the chamber's air back into Kibo, so none is wasted. The outer door can only open once the chamber is empty.",
-            doing: "Pumping…",
-            run(T, k) { T.d.kPa = 101 * (1 - ease(k)); const bar = $("taskBar"); const AL = KARM.AL; { const pn = AL.panel; grip(0, modPt("kibo", pn.x - 0.03, pn.y + 0.08 + 0.02 * Math.sin(T.t * 3), pn.z + 0.03 * Math.sin(T.t * 1.7)), null, 0.2); } AL.led.material.color.setHex(k < 1 ? 0xffb547 : 0x3ddc84); T.note = "Chamber pressure: <b>" + T.d.kPa.toFixed(0) + " kPa</b> (the cabin is 101 kPa; space is 0)."; const n = taskCard.querySelector(".tn"); if (n) n.innerHTML = T.note; },
-            end(T) { KARM.AL.led.material.color.setHex(0x3ddc84); T.note = null; } },
-          { label: "Send it out with the robot arm", pose: "press", dur: 13.5, cta: "Open the outer door",
-            help: "Watch from outside: the outer door opens, the table slides out and Kibo's small robot arm carries the experiment to a free spot on the porch.",
-            doing: "Watching from outside…",
-            start(T) {
-              const Lk = COMP.kibo.L;
-              T.d.out = true;
-              startCut("kibo", [Lk / 2 + 2.3, 2.9, 2.6], [Lk / 2 + 1.0, -0.25, -0.1], "OUTSIDE · KIBO'S AIRLOCK AND PORCH");
-              T.d.slot = PORCH_SLOTS[porchPut.length % PORCH_SLOTS.length].clone();
-              KARM.grip(false);
+          { label: "Open the hatch, run the table out", pose: "press", dur: 5, cta: "Open the airlock's inner hatch",
+            help: "Kibo's small airlock lets experiments out without a spacewalk. Push its inner hatch up by the handle, then run the slide table out into the cabin from the touch screen.",
+            doing: "Hatch up… now the slide table…",
+            run(T) {
+              const t = T.t, AL = KARM.AL;
+              kDoor(ease(clamp((t - 0.2) / 1.4, 0, 1)));
+              if (t < 1.7) kDoorHand(T, 1);
+              if (t > 1.7 && !T.d.m1) { T.d.m1 = 1; kGo("panel", 0.8); }
+              if (t > 2.4) kTouch(T);
+              AL.table.position.x = lerp(TBL.in, TBL.cab, ease(clamp((t - 2.7) / 2.0, 0, 1)));
             },
-            run(T, k, dt) {
-              const AL = KARM.AL, t = T.t, W = KARM.want;
-              // 0-1.2 s: the outer door slides aside; 1.2-2.8: the table slides out
-              AL.outer.position.z = 0.66 * ease(clamp(t / 1.2, 0, 1));
-              AL.table.position.x = AL.xw + 0.04 + (AL.xout + 0.3 - (AL.xw + 0.04)) * ease(clamp((t - 1.2) / 1.6, 0, 1));
-              const cube = _kl.set(AL.table.position.x + 0.02, AL.table.position.y + 0.115, 0);
-              const above = (p, h) => V3(p.x, p.y + h, p.z);
-              // the arm: over the experiment, down, grip, up and across, down onto the porch, let go, back
-              if (t < 2.8) W.copy(above(cube, 0.75));
-              else if (t < 4.6) W.copy(above(cube, 0.75));
-              else if (t < 5.6) W.copy(above(cube, 0.105));
-              else if (t < 6.0) { W.copy(above(cube, 0.105)); if (!T.d.inArm) { KARM.grip(true); T.d.onTable = false; T.d.inArm = true; } }
-              else if (t < 7.2) W.copy(above(cube, 0.95));
-              else if (t < 9.6) W.copy(above(T.d.slot, 0.95));
-              else if (t < 10.9) W.copy(above(T.d.slot, 0.105));
-              else { if (T.d.inArm) { KARM.grip(false); T.d.inArm = false; T.d.placed = true; } W.copy(KARM.rest); }
-              if (T.d.placed) expBox.position.copy(T.d.slot);
-              KARM.step(dt);
-              // the table goes back in and the outer door shuts once the arm is clear
-              if (t > 10.9) { AL.table.position.x = AL.xout + 0.3 + (AL.xw + 0.04 - (AL.xout + 0.3)) * ease(clamp((t - 10.9) / 1.4, 0, 1)); AL.outer.position.z = 0.66 * (1 - ease(clamp((t - 12.2) / 1.2, 0, 1))); }
+            end(T) { kDoor(1); KARM.AL.table.position.x = TBL.cab; } },
+          { label: "Fetch the sample tray", pose: "hold", dur: 6, cta: "Fetch the sample tray", chart: "tall",
+            help: "Six squares of the materials spacecraft are made of, in a tray held to the rack with velcro. Each was weighed and photographed on Earth before launch.",
+            idle(T) { drawBefore(cvCtx(T)); },
+            start(T) { kGo("rack", 2.2, [KARM.AL.xin - 0.76, -0.3]); },
+            run(T) {
+              drawBefore(cvCtx(T));
+              const t = T.t - 2.2;
+              if (t > -0.5 && t < 0.6) trayGrip();
+              if (t >= 0.6 && T.d.tray === "stow") { T.d.tray = "move"; T.d.P0 = null; }
+              if (T.d.tray === "move") { const e = ease(clamp((t - 0.6) / 1.1, 0, 1)); trayCarry(T, "hand", e, 0.7 * e, 0.0); trayGrip(); if (e >= 1) { T.d.tray = "hand"; T.d.tilt = 0.7; } }
+            },
+            end(T) { T.d.tray = "hand"; T.d.tilt = 0.7; } },
+          { label: "Predict", pose: "hold", waitPose: "hold", dur: 1.0, chart: "tall",
+            help: "Out on the porch for a year: no air, ultraviolet sunlight with nothing to filter it, swings between about −120 °C and +120 °C sixteen times a day, and oxygen atoms hitting at 7.7 km/s. <b>Which sample will be damaged the most?</b>",
+            choices: KMAT.map((M) => ({ label: M.n, ok: true, why: "" })),
+            idle(T) { drawBefore(cvCtx(T)); },
+            start(T) { T.d.pred = T.pick; },
+            run(T) { drawBefore(cvCtx(T)); } },
+          { label: "Fix it to the slide table", pose: "reach", dur: 4.2, cta: "Fix it to the table",
+            help: "It goes on the slide table, and a latch clamps it down so nothing can drift off once it is outside.",
+            start(T) { kGo("load", 1.1); },
+            run(T) {
+              const t = T.t - 1.1;
+              if (t < 0) return;
+              if (T.d.tray === "hand") { T.d.tray = "move"; T.d.P0 = null; }
+              const e = ease(clamp(t / 1.3, 0, 1));
+              if (T.d.tray === "move") { trayCarry(T, "table", e, 0, 0.03); if (e >= 1) T.d.tray = "table"; }
+              if (t < 1.45) trayGrip(lerp(1.05, 0.2, clamp((t - 1.0) / 0.4, 0, 1)));
+              else {
+                // one hand flips the latch over
+                const q = clamp((t - 1.75) / 0.6, 0, 1);
+                TRAY.latch.rotation.y = 0.9 * (1 - ease(q));
+                TRAY.g.updateWorldMatrix(true, false); TRAY.latch.updateWorldMatrix(true, false);
+                const lp = TRAY.latch.localToWorld(_kyP.set(0.03, 0.03, 0));
+                player.arms[0].sh.getWorldPosition(_w1); player.arms[1].sh.getWorldPosition(_w2);
+                grip(_w1.distanceTo(lp) <= _w2.distanceTo(lp) ? 0 : 1, lp, null, 0.2, { n: kDir(0, -1, 0).clone(), curl: 0.25 });
+              }
+            },
+            end(T) { T.d.tray = "table"; TRAY.latch.rotation.y = 0; } },
+          { label: "Run it in, shut the hatch", pose: "press", dur: 5.8, cta: "Run the table into the airlock",
+            help: "From the touch screen the table carries the tray into the airlock. Then pull the inner hatch down by its handle, and it seals.",
+            doing: "Table going in…",
+            start(T) { kGo("panel", 0.9, [KARM.AL.xin - 0.64, -0.42]); T.d.th = null; T.d.dh = null; },
+            run(T) {
+              const t = T.t, AL = KARM.AL;
+              if (t > 0.8 && t < 3.3) kTouch(T);
+              AL.table.position.x = lerp(TBL.cab, TBL.in, ease(clamp((t - 1.1) / 2.0, 0, 1)));
+              if (t > 3.2 && !T.d.m5) { T.d.m5 = 1; kGo("hatch", 0.8); }
+              if (t > 3.8) kDoorHand(T, -1);
+              kDoor(1 - ease(clamp((t - 4.1) / 1.5, 0, 1)));
+              if (t > 5.6) AL.led.material.color.setHex(0xffb547);
+            },
+            end(T) { kDoor(0); KARM.AL.table.position.x = TBL.in; } },
+          { label: "Pump the air out", pose: "press", dur: 9, cta: "Start the pump", chart: true,
+            help: "A pump draws the airlock's air back into Kibo, so none is wasted. Then a pause: if the pressure creeps back up, a seal is leaking. Last, the little air left is let out to space.",
+            doing: "Pumping…",
+            start(T) { kGo("panel", 0.8); T.d.pts = []; T.d.th = null; },
+            run(T, k) {
+              const t = T.t, AL = KARM.AL;
+              if (t > 0.7 && t < 2.6) kTouch(T);
+              let p;
+              if (k < 0.1) p = 101; else if (k < 0.55) p = 101 * Math.exp(-4.6 * (k - 0.1) / 0.45); else if (k < 0.75) p = 1.01 + 0.01 * Math.sin(T.t * 7); else p = 1.01 * (1 - ease(clamp((k - 0.75) / 0.2, 0, 1)));
+              T.d.kPa = p;
+              const ts = k * 9;
+              if (!T.d.pts.length || ts - T.d.pts[T.d.pts.length - 1][0] > 0.1) T.d.pts.push([ts, p]);
+              plotChart(T, { pts: T.d.pts, xmax: 9, ymax: 105, xl: "time (sped up)", yl: "kPa", col: "#7dd3fc", title: "Airlock pressure", bands: [[0.9, 4.95, "pump"], [4.95, 6.75, "leak check"], [6.75, 8.6, "vent"]] });
+              AL.led.material.color.setHex(k < 0.97 ? 0xffb547 : 0x3ddc84);
+              const ph = k < 0.55 ? 0 : k < 0.75 ? 1 : 2;
+              if (ph !== T.d.pph) { T.d.pph = ph; taskNote(["Pumping the air back into Kibo…", "<b>Leak check:</b> the pump stops and the pressure is watched. It stays flat, so every seal is tight.", "Venting the last <b>1 kPa</b> to space. The outer hatch can only open once the airlock is empty."][ph]); }
+            },
+            end(T) { KARM.AL.led.material.color.setHex(0x3ddc84); } },
+          { label: "Move it outside with the robot arm", pose: "type", cta: "Go to the robotics workstation",
+            help: "Two hand controllers at the robotics workstation drive Kibo's robot arm. Grab the tray's grapple post, then set it down on the marked spot on the porch.",
+            start(T) { kGo("rms", 1.9); T.d.g = null; },
+            game: {
+              tall: true,
+              keys: "<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or the arrow keys steer the arm. <kbd>F</kbd> grabs or lets go.",
+              update(T, dt) {
+                const t = T.t, AL = KARM.AL, Lk = COMP.kibo.L;
+                const g = T.d.g || (T.d.g = { ph: -1, w: V3().copy(KARM.cur), q: null, msg: "Walk over to the workstation and take both controllers.", tt: 0 });
+                if (t > 1.6) RMS.hands();
+                if (t > 1.9 && !S.cut) kCut([Lk / 2 + 0.9, 2.9, 4.5], [Lk / 2 + 1.5, -0.2, -0.6], "OUTSIDE · KIBO'S ROBOT ARM AND PORCH", 0.17);
+                if (g.ph === -1) {
+                  // the outer hatch opens and the table slides out into space
+                  const u = t - 2.0;
+                  if (u > 0) g.msg = "The outer hatch opens and the slide table carries the tray out into space…";
+                  AL.outer.position.z = 0.66 * ease(clamp(u / 1.2, 0, 1));
+                  AL.table.position.x = lerp(TBL.in, TBL.out, ease(clamp((u - 1.2) / 1.6, 0, 1)));
+                  if (u > 2.9) { g.ph = 0; g.w.copy(KARM.cur); }
+                }
+                const tg = g.ph < 2 ? trayGrapple(_kyP2) : slotGrapple(_kyP2);
+                let ax = 0, az = 0;
+                if (g.ph === 0 || g.ph === 2) {
+                  ax = (KEYS.has("KeyD") || KEYS.has("ArrowRight") ? 1 : 0) - (KEYS.has("KeyA") || KEYS.has("ArrowLeft") ? 1 : 0);
+                  az = (KEYS.has("KeyS") || KEYS.has("ArrowDown") ? 1 : 0) - (KEYS.has("KeyW") || KEYS.has("ArrowUp") ? 1 : 0);
+                  g.tt += dt;
+                  if (g.tt > 45) g.assist = true;
+                  if (g.assist) { const dx = tg.x - g.w.x, dz = tg.z - g.w.z, l = Math.hypot(dx, dz), mv = Math.min(l, 0.3 * dt); if (l > 1e-4) { g.w.x += (dx / l) * mv; g.w.z += (dz / l) * mv; } ax = clamp(dx * 4, -1, 1); az = clamp(dz * 4, -1, 1); }
+                  else { g.w.x += ax * 0.3 * dt; g.w.z += az * 0.3 * dt; }
+                  g.w.x = clamp(g.w.x, Lk / 2 + 0.3, Lk / 2 + 3.4); g.w.z = clamp(g.w.z, -1.0, 1.0); g.w.y = tg.y + 0.45;
+                  KARM.want.copy(g.w);
+                  const off = Math.hypot(KARM.cur.x - tg.x, KARM.cur.z - tg.z);
+                  g.lined = off < 0.035 && KARM.cur.distanceTo(g.w) < 0.04;
+                  g.msg = g.assist ? "Ground control in Tsukuba is flying the arm for you." : g.lined ? (g.ph === 0 ? "Lined up over the grapple post: press F to grab it." : "Right over the marked spot: press F to set it down.")
+                    : (g.ph === 0 ? "Steer the hand over the tray's yellow grapple post: " : "Carry it to the green spot on the porch: ") + Math.round(off * 100) + " cm to go.";
+                  if (g.assist && g.lined) this.press(T);
+                } else g.lined = false;
+                RMS.stick(ax, az);
+                KSLOTM.visible = g.ph >= 2 && g.ph < 4;
+                const arr = KARM.step(dt);
+                if (g.q) {
+                  const it = g.q[0];
+                  if (it.act) { it.act(); g.q.shift(); }
+                  else if (it.wait != null) { it.wait -= dt; if (it.wait <= 0) g.q.shift(); }
+                  else { KARM.want.copy(it.p); if (arr && KARM.cur.distanceTo(it.p) < 0.012) g.q.shift(); }
+                  if (!g.q.length) {
+                    g.q = null; g.ph++;
+                    if (g.ph === 2) { g.w.copy(KARM.cur); g.tt = 0; g.assist = false; }
+                    if (g.ph === 4) { g.msg = "Done: the arm goes back to rest, and the airlock closes up."; g.q = [{ p: KARM.rest.clone() }]; }
+                  }
+                }
+                if (g.ph === 5) {
+                  g.t5 = (g.t5 || 0) + dt;
+                  AL.table.position.x = lerp(TBL.out, TBL.in, ease(clamp(g.t5 / 1.4, 0, 1)));
+                  AL.outer.position.z = 0.66 * (1 - ease(clamp((g.t5 - 1.4) / 1.2, 0, 1)));
+                }
+                T.gk = clamp((g.ph + 1) / 6.5, 0, 1);
+                drawArm(cvCtx(T), g, tg, T);
+                return g.ph === 5 && g.t5 > 2.7;
+              },
+              press(T) {
+                const g = T.d.g;
+                if (!g || !g.lined || g.q) return;
+                const p = (g.ph === 0 ? trayGrapple(_kyP2) : slotGrapple(_kyP2)).clone(), up = p.clone().setY(p.y + 0.45);
+                if (g.ph === 0) { g.ph = 1; g.msg = "Down… the hand closes on the post… and lifts it off the table."; g.q = [{ p }, { act: () => { KARM.grip(true); T.d.tray = "arm"; } }, { wait: 0.4 }, { p: up }]; }
+                else { g.ph = 3; g.msg = "Down onto the plate… the hand lets go… and up."; g.q = [{ p }, { act: () => { KARM.grip(false); T.d.tray = "slot"; } }, { wait: 0.4 }, { p: up }]; }
+              },
             },
             end(T) {
-              endCut();
-              // it stays out there: a copy is left on the porch
-              const keep = expBox.clone(); keep.children[0].material = expBox.userData.mat.clone(); keep.position.copy(T.d.slot); keep.visible = true;
-              PIECES.kibo.group.add(keep);
-              if (porchPut.length >= PORCH_SLOTS.length) PIECES.kibo.group.remove(porchPut.shift());
-              porchPut.push(keep);
-              expBox.visible = false; T.d.placed = false;
-              KARM.AL.led.material.color.setHex(0xff3b30);
+              const AL = KARM.AL;
+              endCut(); KSLOTM.visible = false; RMS.idle(); RMS.stick(0, 0);
+              T.d.tray = "slot"; KARM.grip(false); KARM.want.copy(KARM.rest); KARM.cur.copy(KARM.rest); KARM.solve(KARM.cur);
+              AL.table.position.x = TBL.in; AL.outer.position.z = 0; AL.led.material.color.setHex(0xff3b30);
             } },
+          { label: "A year outside", pose: "stand", dur: 14, cta: "Let a year pass", chart: "tall",
+            help: "The tray stays out on the porch for a year. Watch what space does to it: the numbers on the card are what hit each sample.",
+            doing: "A year passes (sped up)…",
+            start(T) { kCut([KSLOT.x - 0.75, 0.5, 0.6], [KSLOT.x + 0.05, KSLOT.y - 0.02, -0.03], "OUTSIDE · ON KIBO'S PORCH, A YEAR SPED UP"); },
+            run(T, k) { TRAY.wear(ease(k)); drawExposure(cvCtx(T), k, T.t); },
+            end(T) { endCut(); TRAY.wear(1); } },
+          { label: "Bring it back inside", pose: "stand", cta: "Bring it back in",
+            help: "Ground controllers fly the arm back: it lifts the tray off the porch and onto the slide table, the table runs in and the outer hatch shuts. Then you let air back into the airlock.",
+            start(T) { T.d.pts = []; T.d.th = null; T.d.q = null; },
+            game: {
+              keys: "Watching. Ground control is flying the arm.",
+              update(T, dt) {
+                const t = T.t, AL = KARM.AL, Lk = COMP.kibo.L, d = T.d;
+                if (!d.q) {
+                  kCut([Lk / 2 + 0.9, 2.9, 4.5], [Lk / 2 + 1.5, -0.2, -0.6], "OUTSIDE · THE ARM BRINGS IT BACK", 0.17);
+                  const sp = slotGrapple(V3()), su = sp.clone().setY(sp.y + 0.45);
+                  d.q = [{ p: su }, { p: sp }, { act: () => { KARM.grip(true); d.tray = "arm"; } }, { wait: 0.3 }, { p: su.clone() }, { waitFor: () => AL.table.position.x > TBL.out - 0.01 }, { tbl: 1 }, { tbl: 0 }, { act: () => { KARM.grip(false); d.tray = "table"; } }, { wait: 0.3 }, { tbl: 1 }, { p: KARM.rest.clone() }];
+                  d.qt = 0; d.pr = 0;
+                }
+                // outer hatch open, table out (the first three seconds)
+                AL.outer.position.z = d.qd == null ? 0.66 * ease(clamp(t / 1.2, 0, 1)) : 0.66 * (1 - ease(clamp((t - d.qd - 1.4) / 1.2, 0, 1)));
+                if (d.qd == null) AL.table.position.x = lerp(TBL.in, TBL.out, ease(clamp((t - 1.2) / 1.6, 0, 1)));
+                const arr = KARM.step(dt * 1.6);
+                if (d.q.length) {
+                  const it = d.q[0];
+                  if (it.act) { it.act(); d.q.shift(); }
+                  else if (it.wait != null) { it.wait -= dt; if (it.wait <= 0) d.q.shift(); }
+                  else if (it.waitFor) { if (it.waitFor()) d.q.shift(); }
+                  else { if (it.tbl != null) it.p = trayGrapple(V3()).add(V3(0, it.tbl * 0.45, 0)); KARM.want.copy(it.p); if (arr && KARM.cur.distanceTo(it.p) < 0.012) d.q.shift(); }
+                  if (!d.q.length) d.qd = t;
+                }
+                if (d.qd == null || t - d.qd <= 4.4) { const c = cvCtx(T); if (c) { c.fillStyle = "#060a14"; c.fillRect(0, 0, 600, 300); c.fillStyle = "#fff"; c.font = "800 22px sans-serif"; c.fillText("The arm is bringing the tray back", 20, 40);
+                  const st = d.qd != null ? 4 : d.tray === "table" ? 3 : d.tray === "arm" ? 2 : 1;
+                  ["Lift it off the porch", "Carry it to the slide table", "Set it down, let go", "Table in, outer hatch shut"].forEach((x, j) => { c.fillStyle = j + 1 < st ? "#7dffa8" : j + 1 === st ? "#ffd59a" : "#5b6474"; c.font = "700 20px sans-serif"; c.fillText((j + 1 < st ? "✓ " : (j + 1) + ". ") + x, 30, 92 + j * 46); });
+                  TRAY.g.updateWorldMatrix(true, false); } }
+                // once the arm is clear: table in, hatch shut, then you let the air back in
+                if (d.qd != null) {
+                  AL.table.position.x = lerp(TBL.out, TBL.in, ease(clamp((t - d.qd) / 1.4, 0, 1)));
+                  if (t - d.qd > 2.7 && S.cut) { endCut(); kGo("panel", 1.9); }
+                  if (t - d.qd > 4.4) {
+                    kTouch(T);
+                    const u = clamp((t - d.qd - 4.6) / 3.2, 0, 1), p = 101 * (1 - Math.pow(1 - u, 2.2));
+                    d.pr = u;
+                    if (!d.pts.length || u - d.pts[d.pts.length - 1][0] / 3.2 > 0.03) d.pts.push([u * 3.2, p]);
+                    plotChart(T, { pts: d.pts, xmax: 3.2, ymax: 105, xl: "time (sped up)", yl: "kPa", col: "#7dffa8", title: "Letting the air back in" });
+                    AL.led.material.color.setHex(u < 1 ? 0xffb547 : 0xff3b30);
+                    if (u > 0.05 && !d.nt) { d.nt = 1; taskNote("Back inside. A valve lets cabin air into the airlock until it matches Kibo's <b>101 kPa</b>; only then can the inner hatch open."); }
+                  }
+                }
+                T.gk = d.qd == null ? 0.6 * (1 - d.q.length / 12) : 0.6 + 0.4 * d.pr;
+                return d.qd != null && d.pr >= 1 && t - d.qd > 8.2;
+              },
+            },
+            end(T) {
+              const AL = KARM.AL;
+              if (S.cut) endCut();
+              T.d.tray = "table"; KARM.grip(false); KARM.want.copy(KARM.rest); KARM.cur.copy(KARM.rest); KARM.solve(KARM.cur);
+              AL.table.position.x = TBL.in; AL.outer.position.z = 0; AL.led.material.color.setHex(0xff3b30);
+            } },
+          { label: "Open up, take the tray out", pose: "press", dur: 6.6, cta: "Open the inner hatch",
+            help: "Open the inner hatch; the table runs the tray out to you. Unlatch it and lift it off: it comes home to Earth on the next cargo ship for closer study.",
+            start(T) { kGo("hatch", 0.9); T.d.dh = null; },
+            run(T) {
+              const t = T.t, AL = KARM.AL;
+              if (t > 0.6 && t < 2.5) kDoorHand(T, 1);
+              kDoor(ease(clamp((t - 0.9) / 1.4, 0, 1)));
+              if (t > 2.5 && !T.d.m10) { T.d.m10 = 1; kGo("load", 0.7); }
+              AL.table.position.x = lerp(TBL.in, TBL.cab, ease(clamp((t - 2.7) / 1.7, 0, 1)));
+              if (t > 4.3 && t < 4.9) {
+                TRAY.latch.rotation.y = 0.9 * ease(clamp((t - 4.4) / 0.4, 0, 1));
+                TRAY.g.updateWorldMatrix(true, false); TRAY.latch.updateWorldMatrix(true, false);
+                const lp = TRAY.latch.localToWorld(_kyP.set(0.03, 0.03, 0));
+                player.arms[0].sh.getWorldPosition(_w1); player.arms[1].sh.getWorldPosition(_w2);
+                grip(_w1.distanceTo(lp) <= _w2.distanceTo(lp) ? 0 : 1, lp, null, 0.2, { n: kDir(0, -1, 0).clone(), curl: 0.25 });
+              }
+              if (t >= 4.9) {
+                if (T.d.tray === "table") { T.d.tray = "move"; T.d.P0 = null; }
+                const e = ease(clamp((t - 5.1) / 1.3, 0, 1));
+                if (T.d.tray === "move") { trayCarry(T, "hand", e, 0.9 * e, 0.02); if (e >= 1) { T.d.tray = "hand"; T.d.tilt = 0.9; } }
+                trayGrip();
+              }
+            },
+            end(T) { T.d.tray = "hand"; T.d.tilt = 0.9; } },
+          { label: "Compare before and after", pose: "hold", dur: 7, cta: "Compare with how it started", chart: "tall",
+            help: "Look closely at each sample and weigh it. What changed?",
+            doing: "Looking closely…",
+            idle(T) { drawBoard(cvCtx(T), T, 0); },
+            run(T, k) { drawBoard(cvCtx(T), T, k * 1.2); } },
         ],
-        done: "Your experiment now sits out on Kibo's porch, in the vacuum, cold and full sunlight of space. Months later the arm brings it back in the same way, and scientists see how it changed.",
-        result: () => "Experiment case <b>#" + porchPut.length + "</b> is out on the porch (Kibo's Exposed Facility). Out there it swings between about <b>−120 °C</b> in Earth's shadow and <b>+120 °C</b> in sunlight, in vacuum and raw sunlight, as real samples on the porch do.",
-        cleanup(T, finished) {
+        done: "A year in space changed your materials. Engineers use results like these to pick what future satellites and spacecraft are built from, and to coat the ones that need protecting.",
+        result: (T) => "<b>Worst:</b> plain Kapton film lost <b>24%</b> of its mass to oxygen atoms, while the same film with a thin glass coat lost only <b>0.2%</b>. Aluminium hardly changed; white paint yellowed in the UV light; Silver Teflon cracked. " + (T.d.pred == null ? "" : T.d.pred === 0 ? "You predicted the worst one: <b>well spotted!</b>" : "You predicted <b>" + KMAT[T.d.pred].n + "</b>. Now you know why spacecraft blankets get a protective coat."),
+        board(c, T) { drawBoard(c, T, 1); },
+        cleanup(T) {
           const AL = KARM.AL;
-          if (!finished) {
-            // stopped part way: everything goes back as it was (an experiment out in the chamber is fetched back in)
-            expBox.visible = false; T.d.held = T.d.onTable = T.d.inArm = T.d.stow = false;
-            AL.door.position.y = AL.doorClosedY; AL.table.position.x = AL.xw + 0.04; AL.outer.position.z = 0; AL.led.material.color.setHex(0xff3b30);
-            KARM.grip(false); KARM.want.copy(KARM.rest); KARM.cur.copy(KARM.rest); KARM.solve(KARM.cur);
-          }
+          AL.door.position.y = AL.doorClosedY; AL.table.position.x = TBL.in; AL.outer.position.z = 0; AL.led.material.color.setHex(0xff3b30);
+          KARM.grip(false); KARM.want.copy(KARM.rest); KARM.cur.copy(KARM.rest); KARM.solve(KARM.cur);
+          TRAY.g.visible = false; TRAY.wear(0); KSLOTM.visible = false; RMS.idle(); RMS.stick(0, 0);
         },
       };
 
@@ -11059,7 +11696,7 @@
       const Q = { level: 2, acc: 0, n: 0, hemiBoost: 0, lampK: 1 };
       function setQuality(l) {
         Q.level = l;
-        const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
         renderer.setPixelRatio(l >= 2 ? dpr : l === 1 ? Math.min(dpr, 1) : Math.min(dpr, 0.75));
         fitRenderer();
         const shadows = l >= 1, env = l >= 1 ? ENV_MAP : null;
