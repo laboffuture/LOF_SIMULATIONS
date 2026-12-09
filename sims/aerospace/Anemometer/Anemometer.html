@@ -280,6 +280,7 @@
         overflow: hidden;
       }
       /* canvases are absolutely positioned so their pixel size never feeds back into the layout */
+      #scene3d,
       #scene,
       #graph,
       #gauge {
@@ -737,7 +738,7 @@
     <script id="lof-help-js">
       /* Settings help: an (i) next to every setting's label explains what it does and why. Hover, focus or tap it. */
       (() => {
-        const HELP = {"Wind Speed": "How hard the wind blows. The cups turn faster in stronger wind; the anemometer turns that spin rate back into a wind speed.", "Wind Direction": "Where the wind comes from. A cup anemometer works from any direction, but buildings or trees upwind block and slow the air it feels.", "Wind Gust": "Adds sudden bursts on top of the steady wind. Real wind is gusty, so readings are averaged over time to get a fair speed.", "Rotor Size": "The size of the cups and arms. Big cups catch more wind and start in light air but respond slowly; small cups react fast but need more wind to start."};
+        const HELP = {"Wind Speed": "How hard the wind blows. The cups turn faster in stronger wind; the anemometer turns that spin rate back into a wind speed.", "Wind Gust": "Adds sudden bursts on top of the steady wind. Real wind is gusty, so readings are averaged over time to get a fair speed.", "Rotor Size": "The size of the cups and arms. Big cups catch more wind and start in light air but respond slowly; small cups react fast but need more wind to start."};
         const norm = (s) => s.replace(/\s+/g, " ").trim().replace(/[:：]$/, "").trim().toLowerCase();
         const byText = new Map(), bySel = [];
         let SKIP = "script,style,svg,canvas,button,#lof-tip,.lof-i,p,li,td,th,h1,h2,.lof-nohelp";
@@ -838,12 +839,12 @@
         <div class="tabpanel" data-panel="use">
           <ol>
             <li>Pick a <b>Wind Speed</b> — Off, Low, Medium or High.</li>
-            <li>Choose where the wind comes from with <b>Wind Direction</b> — Front, Left or Right — and pick a <b>Rotor Size</b>.</li>
+            <li>Pick a <b>Rotor Size</b>. The wind chooses its own direction and slowly veers round: watch the <b>vane</b> swing to point into it, and read it under <b>Wind Direction (vane)</b>.</li>
             <li>Press <b>Start</b> to switch the wind on. Watch the cups spin up; the <b>Turns</b> counter under the readings counts every full turn.</li>
             <li>Read the <b>RPM meter</b>, the <b>Rotor Speed</b> and the measured <b>Wind Speed</b> in m/s and km/h.</li>
             <li>Open the <b>Rotation → Wind Speed</b> box to see exactly how the RPM is turned into a wind speed.</li>
             <li>Turn <b>Wind Gust</b> ON and watch the RPM jump each time a gust arrives. The <b>graph</b> shows every gust.</li>
-            <li>Change <b>one</b> setting at a time — speed, direction or rotor size — and compare the graph and readings.</li>
+            <li>Change <b>one</b> setting at a time — speed, gusts or rotor size — and compare the graph and readings.</li>
             <li>Press <b>Reset</b> to stop the wind and clear the graph.</li>
           </ol>
         </div>
@@ -855,6 +856,7 @@
             <li>How an anemometer turns rotation into wind speed: cup speed = 2π × arm × RPM ÷ 60, then wind ≈ 3 × cup speed</li>
             <li>Why bigger cups catch more wind, start in lighter breezes and react to gusts faster</li>
             <li>How a sudden gust makes the RPM rise quickly, then ease off</li>
+            <li>How a wind vane shows where the wind comes from — and why the cups spin the same way whatever the direction</li>
             <li>Why walls and trees near an anemometer give lower readings — and why weather stations mount them high in the open</li>
             <li>How to describe wind as Calm, Breeze, Strong or Gusty, in m/s and km/h (1 m/s = 3.6 km/h)</li>
           </ul>
@@ -865,7 +867,7 @@
     <main class="grid">
       <section class="card controls" aria-label="Wind test controls">
         <h3>Wind Test Bench</h3>
-        <p class="sub">Set up the wind, then press Start to see how the anemometer responds.</p>
+        <p class="sub">Set up the wind, then press Start to see how the anemometer responds. The wind picks its own direction; the vane shows where it comes from.</p>
 
         <div class="ctrl">
           <div class="row"><label>Wind Speed</label><span class="val" id="windVal">Off</span></div>
@@ -876,16 +878,6 @@
             <button type="button" data-v="high">High</button>
           </div>
           <p class="hint" id="windHint">No wind blowing — the cups will stay still.</p>
-        </div>
-
-        <div class="ctrl">
-          <div class="row"><label>Wind Direction</label><span class="val" id="dirVal">Front</span></div>
-          <div class="toggle" id="dirToggle">
-            <button type="button" data-v="front" class="on">Front</button>
-            <button type="button" data-v="left">Left</button>
-            <button type="button" data-v="right">Right</button>
-          </div>
-          <p class="hint" id="dirHint">Open ground in front — the cups get the full wind.</p>
         </div>
 
         <div class="ctrl">
@@ -915,6 +907,7 @@
 
       <section class="card stage" aria-label="Wind test field">
         <div class="scene-wrap">
+          <canvas id="scene3d" aria-hidden="true"></canvas>
           <canvas id="scene" role="img" aria-label="Anemometer on a mast with wind arrows, a wind vane and a direction indicator"></canvas>
           <div class="modechip" id="modeChip">Press Start to switch on the wind.</div>
         </div>
@@ -939,6 +932,12 @@
           <div class="alt" id="windKmh">0.0 km/h</div>
           <div class="site" id="siteLine">Wind at site 0.0 m/s · exposure 100%</div>
         </div>
+
+        <div class="reading">
+          <span class="k">Wind Direction (vane)</span>
+          <span class="badge" id="dirBadge" style="color: var(--breeze)">—</span>
+        </div>
+        <p class="cond-note" id="dirNote">The vane only turns when the wind blows.</p>
 
         <div class="reading">
           <span class="k">Wind Condition</span>
@@ -966,6 +965,7 @@
       </section>
     </main>
 
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
     <script>
       (() => {
         "use strict";
@@ -977,11 +977,13 @@
           medium: { v: 7, label: "Medium · 7 m/s", hint: "A fresh breeze — the cups spin steadily." },
           high: { v: 12, label: "High · 12 m/s", hint: "Strong wind — the cups spin fast." },
         };
-        const DIRS = {
-          front: { exp: 1.0, label: "Front", hint: "Open ground in front — the cups get the full wind.", vec: [0, 1] },
-          left: { exp: 0.65, label: "Left", hint: "Wind from the left has to pass the workshop wall first — the wall blocks part of it.", vec: [-1, 0] },
-          right: { exp: 0.85, label: "Right", hint: "Wind from the right passes through the trees — they slow some of it down.", vec: [1, 0] },
-        };
+        // The site, as compass bearings the wind comes FROM (0 = N, 90 = E,
+        // 180 = S, 270 = W). In the view, south is the open ground in front,
+        // the workshop is to the west (left) and the trees to the east (right).
+        const SHELTER = [
+          { name: "workshop", from: 270, width: 42, loss: 0.35 },
+          { name: "trees", from: 90, width: 50, loss: 0.15 },
+        ];
         const ROTORS = {
           small: { cup: 0.035, vth: 1.6, tau: 1.3, label: "Small", hint: "35 mm cups catch less wind — they need a stronger breeze to start and react slowly." },
           medium: { cup: 0.05, vth: 1.0, tau: 0.9, label: "Medium", hint: "50 mm cups — a good all-round rotor." },
@@ -993,10 +995,29 @@
         const K = 3; // cup factor: wind ≈ 3 × cup speed
         const VIEW_SLOW = 0.25; // on-screen rotation is slowed so the cups stay readable
         const HIST_SECONDS = 30;
+        const POINTS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+        const POINT_NAMES = { N: "north", NE: "north-east", E: "east", SE: "south-east", S: "south", SW: "south-west", W: "west", NW: "north-west" };
+        const wrap360 = (d) => ((d % 360) + 360) % 360;
+        const angDiff = (a, b) => { let d = wrap360(a - b); if (d > 180) d -= 360; return d; };
+        const point = (deg) => POINTS[Math.round(wrap360(deg) / 45) % 8];
+        const smooth = (x) => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
+        // share of the wind that reaches the cups from this bearing
+        function exposureAt(deg) {
+          let e = 1;
+          for (const s of SHELTER) e -= s.loss * smooth(1 - Math.abs(angDiff(deg, s.from)) / s.width);
+          return e;
+        }
+        function shelterFrom(deg) {
+          let best = null, bw = 0;
+          for (const s of SHELTER) {
+            const w = smooth(1 - Math.abs(angDiff(deg, s.from)) / s.width);
+            if (w > bw) { bw = w; best = s; }
+          }
+          return bw > 0.3 ? best : null;
+        }
 
-        const st = {
+        const fresh = () => ({
           wind: "off",
-          dir: "front",
           gust: false,
           size: "medium",
           running: false,
@@ -1011,11 +1032,19 @@
           gustEv: null,
           nextGust: 1.2,
           gustNow: 0,
-          phases: [Math.random() * 6, Math.random() * 6, Math.random() * 6],
+          gustMarks: [],
+          phases: [Math.random() * 6, Math.random() * 6, Math.random() * 6, Math.random() * 6, Math.random() * 6],
+          dirBase: [180, 205, 160, 225][Math.floor(Math.random() * 4)],
+          dir: 180, // true wind direction (bearing it comes from)
+          exp: 1,
+          vane: 180, // bearing the vane points to (what the instrument reads)
+          vaneVel: 0,
           hist: [],
           sampleT: 0,
-          vane: Math.PI / 2,
-        };
+        });
+        const st = fresh();
+        st.dir = st.vane = st.dirBase;
+        st.exp = exposureAt(st.dir);
 
         function gustValue() {
           const g = st.gustEv;
@@ -1036,22 +1065,40 @@
           const base = WIND[st.wind].v;
           const rotor = ROTORS[st.size];
 
-          // gusts: sudden bursts on top of the base wind
+          // gusts: sudden bursts on top of the base wind (each also swings the wind a little)
           if (st.gust) {
             if (!st.gustEv && st.t >= st.nextGust) {
-              st.gustEv = { t0: st.t, amp: Math.max(3, base * (0.5 + Math.random() * 0.4)), rise: 0.45, decay: 1.5 };
+              st.gustEv = { t0: st.t, amp: Math.max(3, base * (0.5 + Math.random() * 0.4)), rise: 0.45, decay: 1.5, veer: (Math.random() < 0.5 ? -1 : 1) * (8 + Math.random() * 12) };
               st.nextGust = st.t + 3 + Math.random() * 3;
+              st.gustMarks.push(st.t);
             }
           } else {
             st.gustEv = null;
           }
           st.gustNow = gustValue();
+          while (st.gustMarks.length && st.gustMarks[0] < st.t - HIST_SECONDS) st.gustMarks.shift();
 
           // gentle turbulence whenever air is moving
           const p = st.phases;
           const turb = base > 0 ? 0.05 * Math.sin(1.3 * st.t + p[0]) + 0.035 * Math.sin(2.7 * st.t + p[1]) + 0.02 * Math.sin(5.1 * st.t + p[2]) : 0;
           st.site = Math.max(0, base * (1 + turb) + st.gustNow);
-          st.eff = st.site * DIRS[st.dir].exp;
+
+          // nobody sets the wind direction: it slowly veers round by itself
+          // (over a couple of minutes it swings across the open front, the
+          // workshop side and the trees side), wobbles a little, and each gust
+          // pushes it a few degrees
+          const gv = st.gustEv ? st.gustEv.veer * Math.min(1, st.gustNow / Math.max(0.1, st.gustEv.amp)) : 0;
+          st.dir = wrap360(st.dirBase + 95 * Math.sin(0.05 * st.t + p[3]) + 8 * Math.sin(0.43 * st.t + p[4]) + gv);
+          st.exp = exposureAt(st.dir);
+          st.eff = st.site * st.exp;
+
+          // the vane turns into the wind like a weathercock: harder in strong
+          // wind, with a small overshoot before it settles
+          const wn = 0.55 * Math.min(st.site, 14);
+          const err = angDiff(st.dir, st.vane) * (Math.PI / 180);
+          st.vaneVel += (wn * wn * Math.sin(err) - 2 * 0.4 * wn * st.vaneVel) * dt;
+          if (st.site < 0.2) st.vaneVel *= Math.exp(-dt * 3);
+          st.vane = wrap360(st.vane + (st.vaneVel * dt * 180) / Math.PI);
 
           // cups: the open side catches more wind than the round back, so the rotor turns.
           // Steady cup speed ≈ (wind − friction loss) ÷ 3; it spins up faster than it slows down.
@@ -1105,8 +1152,9 @@
           if (st.gustEv && st.t - st.gustEv.t0 < 1.0) return "💨 Gust! The cups get a sudden push — the RPM rises quickly.";
           if (st.site < 0.05) return st.gust ? "No steady wind — waiting for the next gust…" : "No wind — the rotor stays still.";
           if (st.eff <= rotor.vth && st.cup < 0.02) return "Too little wind to beat the bearing friction — these cups can't start.";
-          if (st.dir === "left") return "The workshop wall blocks part of the wind — the anemometer reads lower than the real wind.";
-          if (st.dir === "right") return "The trees slow some of the wind — the reading is a little lower than the real wind.";
+          const sh = shelterFrom(st.dir);
+          if (sh && sh.name === "workshop") return "The workshop wall blocks part of the wind — the anemometer reads lower than the real wind.";
+          if (sh) return "The trees slow some of the wind — the reading is a little lower than the real wind.";
           return "Wind pushes the open cups harder than their round backs — so the rotor spins.";
         }
 
@@ -1130,17 +1178,28 @@
           return { w, h };
         }
 
+        // the way the air moves across the ground, in view space:
+        // x left→right (west→east), z far→near (north→south)
+        function flow() {
+          const b = (st.dir * Math.PI) / 180;
+          return { fx: -Math.sin(b), fz: Math.cos(b) };
+        }
+
         // wind particles in a simple 3D field: x −1..1 (left→right), y 0..1 (height), z 0..1 (far→near)
         const parts = [];
+        const inBox = (x, z) => x > -1.25 && x < 1.25 && z > -0.05 && z < 1.08;
         function spawn(p, fresh) {
-          const d = st.dir;
           p.y = Math.random() * 0.95;
-          if (d === "front") {
-            p.x = (Math.random() * 2 - 1) * 1.1;
-            p.z = fresh ? Math.random() : 1.05;
-          } else {
-            p.z = 0.15 + Math.random() * 0.8;
-            p.x = fresh ? Math.random() * 2.4 - 1.2 : d === "left" ? -1.2 : 1.2;
+          p.x = (Math.random() * 2 - 1) * 1.2;
+          p.z = Math.random() * 1.1 - 0.05;
+          if (!fresh) {
+            // walk back upwind to the edge of the field, so new air enters from the side the wind comes from
+            const { fx, fz } = flow();
+            for (let i = 0; i < 80; i++) {
+              const nx = p.x - fx * 0.05, nz = p.z - fz * 0.025;
+              if (!inBox(nx, nz)) break;
+              p.x = nx; p.z = nz;
+            }
           }
           p.life = 0;
         }
@@ -1156,28 +1215,40 @@
           return { x: L.cx + x * L.W * 0.62 * s, y: gy - y * L.H * 0.78 * s, s };
         }
 
-        // shelter: how much of the wind survives at a particle position
+        // shelter: how much of the wind survives at a particle position (air in
+        // the lee of the workshop or the trees is slowed)
+        const OBST = [
+          { x: -0.73, z: 0.72, r: 0.2, h: 0.5, k: 0.45 },
+          { x: 0.83, z: 0.49, r: 0.24, h: 0.62, k: 0.75 },
+        ];
         function shelter(p) {
-          if (st.dir === "left" && p.x > -0.6 && p.x < 0.3 && p.y < 0.5) return 0.45;
-          if (st.dir === "right" && p.x < 0.74 && p.x > -0.15 && p.y < 0.6) return 0.75;
+          const { fx, fz } = flow();
+          for (const o of OBST) {
+            const dx = p.x - o.x, dz = (p.z - o.z) * 2;
+            const along = dx * fx + dz * fz;
+            const across = Math.abs(dx * fz - dz * fx);
+            if (along > -0.1 && along < 1.3 && across < o.r && p.y < o.h) return o.k;
+          }
           return 1;
         }
 
         function moveParticles(dt) {
           const v = st.site;
+          const { fx, fz } = flow();
           for (const p of parts) {
             const k = shelter(p);
             const sp = v * k;
-            if (st.dir === "front") p.z -= sp * 0.03 * dt;
-            else p.x += (st.dir === "left" ? 1 : -1) * sp * 0.055 * dt;
+            p.x += fx * sp * 0.055 * dt;
+            p.z += fz * sp * 0.03 * dt;
             if (k < 1) p.y += 0.02 * dt * (1 - k) * v * 0.3; // air lifts over the obstacle
             p.life += dt;
             p.k = k;
-            if (p.z < -0.05 || p.x > 1.25 || p.x < -1.25 || p.y > 1.05) spawn(p, false);
+            if (!inBox(p.x, p.z) || p.y > 1.05) spawn(p, false);
           }
         }
 
         function drawScene() {
+          if (V3.ok) return drawScene3D();
           const { w: W, h: H } = fit(scene);
           const L = { W, H, cx: W * 0.5, hy: H * 0.42 };
           const c = ctx;
@@ -1207,60 +1278,75 @@
             const a = proj(i * 0.2, 0, 0, L), b = proj(i * 0.2, 0, 1.2, L);
             c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x, b.y); c.stroke();
           }
+          // a few cross lines so the ground reads as a surface going back
+          for (const z of [0.15, 0.35, 0.6, 0.9]) {
+            const a = proj(-1.4, 0, z, L), b = proj(1.4, 0, z, L);
+            c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x, b.y); c.stroke();
+          }
 
-          // workshop wall (left) and trees (right)
+          // workshop wall (left) and trees (right), now with their sides and shadows
           const wl = proj(-0.86, 0, 0.72, L), wr = proj(-0.6, 0, 0.72, L), wt = proj(-0.6, 0.42, 0.72, L);
+          const br = proj(-0.6, 0, 0.56, L), bt = proj(-0.6, 0.42, 0.56, L);
+          c.fillStyle = "rgba(0,0,0,0.13)";
+          c.beginPath(); c.ellipse((wl.x + wr.x) / 2 + 16, wl.y + 1, (wr.x - wl.x) * 0.72, 7, 0, 0, 7); c.fill();
+          c.fillStyle = "#9e8b72"; // side wall facing the mast
+          c.beginPath(); c.moveTo(wr.x, wr.y); c.lineTo(br.x, br.y); c.lineTo(bt.x, bt.y); c.lineTo(wr.x, wt.y); c.closePath(); c.fill();
+          const ridgeF = { x: (wl.x + wr.x) / 2, y: wt.y - 26 };
           c.fillStyle = "#b9a58c";
           c.fillRect(wl.x, wt.y, wr.x - wl.x, wl.y - wt.y);
           c.fillStyle = "#8c3b2f";
-          c.beginPath(); c.moveTo(wl.x - 8, wt.y); c.lineTo((wl.x + wr.x) / 2, wt.y - 26); c.lineTo(wr.x + 8, wt.y); c.fill();
+          c.beginPath(); c.moveTo(wl.x - 8, wt.y); c.lineTo(ridgeF.x, ridgeF.y); c.lineTo(wr.x + 8, wt.y); c.fill();
           c.fillStyle = "#5d4d3c";
           c.fillRect(wl.x + (wr.x - wl.x) * 0.35, wl.y - (wl.y - wt.y) * 0.45, (wr.x - wl.x) * 0.3, (wl.y - wt.y) * 0.45);
           label(c, "WORKSHOP", (wl.x + wr.x) / 2, wt.y + 18);
           for (const [tx, tz] of [[0.8, 0.4], [0.92, 0.5], [0.74, 0.58]]) {
             const b = proj(tx, 0, tz, L), t = proj(tx, 0.6, tz, L);
-            c.fillStyle = "#6b4a2b";
+            c.fillStyle = "rgba(0,0,0,0.16)";
+            c.beginPath(); c.ellipse(b.x + 14 * b.s, b.y + 2, 30 * b.s, 7 * b.s, 0, 0, 7); c.fill();
+            const tw = c.createLinearGradient(b.x - 4 * b.s, 0, b.x + 4 * b.s, 0);
+            tw.addColorStop(0, "#80593a"); tw.addColorStop(1, "#553a22");
+            c.fillStyle = tw;
             c.fillRect(b.x - 4 * b.s, t.y + (b.y - t.y) * 0.55, 8 * b.s, (b.y - t.y) * 0.45);
-            c.fillStyle = "#3f7d3a";
-            c.beginPath(); c.ellipse(b.x, t.y + (b.y - t.y) * 0.32, 34 * b.s, (b.y - t.y) * 0.36, 0, 0, 7); c.fill();
-            c.fillStyle = "rgba(255,255,255,0.08)";
-            c.beginPath(); c.ellipse(b.x - 10 * b.s, t.y + (b.y - t.y) * 0.24, 16 * b.s, (b.y - t.y) * 0.16, 0, 0, 7); c.fill();
+            const cy = t.y + (b.y - t.y) * 0.32, rx = 34 * b.s, ry = (b.y - t.y) * 0.36;
+            const crown = c.createRadialGradient(b.x - rx * 0.35, cy - ry * 0.4, rx * 0.1, b.x, cy, Math.max(rx, ry));
+            crown.addColorStop(0, "#5a9a4f"); crown.addColorStop(1, "#2f6a2c");
+            c.fillStyle = crown;
+            c.beginPath(); c.ellipse(b.x, cy, rx, ry, 0, 0, 7); c.fill();
           }
           const tl = proj(0.82, 0.6, 0.5, L);
           label(c, "TREES", tl.x, tl.y - 18);
 
+          // mast foot and the compass marks painted round it
+          const base = proj(0, 0, 0.55, L);
+          drawRose(c, base, L);
+
           // wind streaks
           const active = st.started && st.site > 0.05;
           if (active) {
+            const { fx, fz } = flow();
             for (const p of parts) {
               const a = proj(p.x, p.y, p.z, L);
-              let bx, by;
               const len = Math.min(0.12, 0.012 * st.site * (p.k || 1));
-              if (st.dir === "front") {
-                const b = proj(p.x, p.y, p.z + len * 1.6, L);
-                bx = b.x; by = b.y;
-              } else {
-                const b = proj(p.x - (st.dir === "left" ? 1 : -1) * len * 1.5, p.y, p.z, L);
-                bx = b.x; by = b.y;
-              }
+              const b = proj(p.x - fx * len * 1.5, p.y, p.z - fz * len * 1.6, L);
               c.strokeStyle = `rgba(255,255,255,${(0.25 + 0.45 * a.s) * (p.k < 1 ? 0.55 : 1)})`;
               c.lineWidth = 1 + 1.4 * a.s;
               c.lineCap = "round";
-              c.beginPath(); c.moveTo(bx, by); c.lineTo(a.x, a.y); c.stroke();
+              c.beginPath(); c.moveTo(b.x, b.y); c.lineTo(a.x, a.y); c.stroke();
             }
             drawBigArrows(c, L);
           }
 
-          // mast
-          const base = proj(0, 0, 0.55, L);
+          // mast (a round pole: lit on the left, shaded on the right, with its shadow)
           const hubY = L.hy - L.H * 0.12;
           const hub = { x: base.x, y: Math.max(70, hubY) };
           c.fillStyle = "rgba(0,0,0,0.18)";
           c.beginPath(); c.ellipse(base.x, base.y, 34, 8, 0, 0, 7); c.fill();
-          c.fillStyle = "#c7cfd6";
+          c.fillStyle = "rgba(0,0,0,0.12)";
+          c.beginPath(); c.moveTo(base.x - 4, base.y); c.lineTo(base.x + 4, base.y); c.lineTo(base.x + 70, base.y + 18); c.lineTo(base.x + 64, base.y + 20); c.fill();
+          const pole = c.createLinearGradient(base.x - 5, 0, base.x + 5, 0);
+          pole.addColorStop(0, "#aeb8c0"); pole.addColorStop(0.35, "#eef2f5"); pole.addColorStop(1, "#8a96a0");
+          c.fillStyle = pole;
           c.fillRect(base.x - 5, hub.y + 10, 10, base.y - hub.y - 10);
-          c.fillStyle = "#9aa6b0";
-          c.fillRect(base.x + 2, hub.y + 10, 3, base.y - hub.y - 10);
 
           // wind vane on a side arm
           drawVane(c, base.x, hub.y + (base.y - hub.y) * 0.32);
@@ -1269,7 +1355,7 @@
           drawRotor(c, hub.x, hub.y, Math.min(W, H) * 0.15 * (ARM / ARM_DEFAULT));
 
           // direction indicator (top view)
-          drawCompass(c, 78, 92, 46);
+          drawCompass(c, 82, 96, 46);
 
           // slow-motion tag
           if (st.cup > 0.05) {
@@ -1287,21 +1373,37 @@
           c.fillText(s, x, y);
         }
 
-        function drawBigArrows(c, L) {
+        // compass marks on the ground round the mast foot: N is away from you, S towards you
+        function drawRose(c, base, L) {
+          const rx = L.W * 0.075, ry = rx * 0.26;
+          c.strokeStyle = "rgba(255,255,255,0.35)"; c.lineWidth = 1.5;
+          c.beginPath(); c.ellipse(base.x, base.y, rx, ry, 0, 0, 7); c.stroke();
+          c.font = "700 10px 'Orbitron', sans-serif"; c.textAlign = "center"; c.textBaseline = "middle";
+          for (const [s, a] of [["N", 0], ["E", 90], ["S", 180], ["W", 270]]) {
+            const r = (a * Math.PI) / 180;
+            c.fillStyle = s === "N" ? "rgba(192,57,43,0.85)" : "rgba(23,41,59,0.6)";
+            c.fillText(s, base.x + Math.sin(r) * (rx + 10) + (s === "N" ? 14 : 0), base.y - Math.cos(r) * (ry + 6));
+          }
+          c.textBaseline = "alphabetic";
+        }
+
+        function drawBigArrows(c, L, pj = proj) {
           const a = Math.min(0.75, 0.15 + st.site * 0.04);
           c.fillStyle = `rgba(255,255,255,${a})`;
           c.strokeStyle = `rgba(42,120,214,${a})`;
           c.lineWidth = 2;
           const pulse = (st.t * 1.5) % 1;
+          const { fx, fz } = flow();
+          // arrows sit on the upwind edge of the field and point the way the air moves
+          const p0 = pj(0, 0.12, 0.55, L), p1 = pj(fx * 0.2, 0.12, 0.55 + fz * 0.1, L);
+          const ang = Math.atan2(p1.y - p0.y, p1.x - p0.x);
+          const up = pj(-fx * 1.0, 0.15, 0.55 - fz * 0.5, L);
+          const ax = Math.min(L.W - 30, Math.max(30, up.x)), ay = Math.min(L.H - 26, Math.max(L.hy + 12, up.y));
+          const px = -Math.sin(ang), py = Math.cos(ang);
+          const gap = Math.abs(py) > 0.7 ? L.H * 0.14 : L.W * 0.26;
           for (let i = 0; i < 3; i++) {
-            let x, y, ang;
-            if (st.dir === "front") {
-              x = L.cx + (i - 1) * L.W * 0.26; y = L.H - 26; ang = -Math.PI / 2;
-            } else if (st.dir === "left") {
-              x = 30 + pulse * 10; y = L.hy - L.H * 0.04 + i * L.H * 0.14; ang = 0;
-            } else {
-              x = L.W - 30 - pulse * 10; y = L.hy - L.H * 0.04 + i * L.H * 0.14; ang = Math.PI;
-            }
+            const x = ax + px * (i - 1) * gap + Math.cos(ang) * pulse * 10;
+            const y = ay + py * (i - 1) * gap + Math.sin(ang) * pulse * 10;
             c.save(); c.translate(x, y); c.rotate(ang);
             c.beginPath();
             c.moveTo(-18, -5); c.lineTo(6, -5); c.lineTo(6, -12); c.lineTo(22, 0); c.lineTo(6, 12); c.lineTo(6, 5); c.lineTo(-18, 5); c.closePath();
@@ -1311,21 +1413,14 @@
         }
 
         function drawVane(c, x, y) {
-          // the vane's pointer swings round to face into the wind
-          const v = DIRS[st.dir].vec;
-          const target = Math.atan2(v[1], v[0]);
-          if (st.started && st.site > 0.3) {
-            let d = target - st.vane;
-            while (d > Math.PI) d -= 2 * Math.PI;
-            while (d < -Math.PI) d += 2 * Math.PI;
-            st.vane += d * 0.06;
-          }
+          // the vane's pointer faces into the wind: it shows where the wind comes from
           const ax = x + 52;
           c.strokeStyle = "#9aa6b0"; c.lineWidth = 3;
           c.beginPath(); c.moveTo(x, y); c.lineTo(ax, y); c.stroke();
           c.fillStyle = "#c7cfd6";
           c.fillRect(ax - 2, y - 18, 4, 18);
-          const dx = Math.cos(st.vane), dz = Math.sin(st.vane);
+          const vb = (st.vane * Math.PI) / 180;
+          const dx = Math.sin(vb), dz = -Math.cos(vb); // view x, view z (towards you)
           const len = 30;
           const tipX = ax + dx * len, tipY = y - 18 + dz * len * 0.35;
           const tailX = ax - dx * len * 0.9, tailY = y - 18 - dz * len * 0.35 * 0.9;
@@ -1345,7 +1440,8 @@
           const ry = 0.3;
           const items = [];
           for (let i = 0; i < 3; i++) {
-            const th = st.angle + (i * 2 * Math.PI) / 3;
+            // the rotor turns anticlockwise seen from above, like a real cup anemometer
+            const th = -st.angle + (i * 2 * Math.PI) / 3;
             const px = hx + R * Math.cos(th);
             const py = hy + R * ry * Math.sin(th);
             items.push({ i, th, px, py, depth: Math.sin(th) });
@@ -1357,11 +1453,12 @@
             c.beginPath(); c.moveTo(hx, hy); c.lineTo(it.px, it.py); c.stroke();
           };
           const drawCup = (it) => {
-            // the cups' open sides all face backwards against the spin, so the
-            // wind catches them and pushes the rotor round (anticlockwise from above)
-            const nx = Math.sin(it.th), nz = -Math.cos(it.th);
-            // oval cups: longer along their own axis (a) than across the mouth (b), all white
-            const a = cr * 1.45, b = cr * 0.85;
+            // each cup's open side faces backwards, against the way it travels:
+            // the cup going downwind catches the wind in its mouth, the one coming
+            // back meets it with its round back — so it always turns the same way
+            const nx = -Math.sin(it.th), nz = Math.cos(it.th);
+            // shallow cups: only a little deeper (a) than the mouth is wide (b)
+            const a = cr * 0.95, b = cr * 0.85;
             const brx = Math.max(b, a * Math.abs(nx) * 0.8 + b * Math.abs(nz) * 0.6);
             const bx = it.px - nx * a * 0.3;
             const body = c.createRadialGradient(bx - brx * 0.3, it.py - b * 0.4, b * 0.1, bx, it.py, Math.max(brx, b));
@@ -1402,24 +1499,33 @@
 
         function drawCompass(c, x, y, r) {
           c.fillStyle = "rgba(15,22,27,0.8)";
-          c.beginPath(); c.roundRect(x - r - 16, y - r - 32, 2 * r + 32, 2 * r + 66, 10); c.fill();
+          c.beginPath(); c.roundRect(x - r - 22, y - r - 32, 2 * r + 44, 2 * r + 66, 10); c.fill();
           c.strokeStyle = "rgba(255,255,255,0.25)"; c.lineWidth = 1;
           c.beginPath(); c.arc(x, y, r, 0, 7); c.stroke();
+          c.font = "700 8px 'Orbitron', sans-serif"; c.textAlign = "center"; c.textBaseline = "middle";
+          for (const [s, a] of [["N", 0], ["E", 90], ["S", 180], ["W", 270]]) {
+            const rr = (a * Math.PI) / 180;
+            c.fillStyle = s === "N" ? "#ff8a7a" : "rgba(238,243,246,0.55)";
+            c.fillText(s, x + Math.sin(rr) * (r - 8), y - Math.cos(rr) * (r - 8));
+          }
+          c.textBaseline = "alphabetic";
           // wall on the left, trees on the right, open front (bottom)
           c.fillStyle = "#b9a58c";
-          c.fillRect(x - r * 0.78, y - r * 0.35, 7, r * 0.7);
+          c.fillRect(x - r * 0.68, y - r * 0.3, 7, r * 0.6);
           c.fillStyle = "#3f7d3a";
-          for (const dy of [-0.3, 0, 0.3]) { c.beginPath(); c.arc(x + r * 0.72, y + dy * r, 5, 0, 7); c.fill(); }
+          for (const dy of [-0.26, 0, 0.26]) { c.beginPath(); c.arc(x + r * 0.62, y + dy * r, 5, 0, 7); c.fill(); }
           c.fillStyle = "#fff";
           c.beginPath(); c.arc(x, y, 4, 0, 7); c.fill();
-          // incoming wind arrow
-          const v = DIRS[st.dir].vec; // direction the wind comes FROM, in top view (x right, y = toward viewer)
-          const fx = x + v[0] * r * 0.95, fy = y + v[1] * r * 0.95;
+          // what the vane reads: arrow from the side the wind comes from
+          const live = st.started && st.site > 0.05;
+          const vb = (st.vane * Math.PI) / 180;
+          const v = [Math.sin(vb), -Math.cos(vb)];
+          const fx = x + v[0] * r * 0.95, fyy = y + v[1] * r * 0.95;
           const tx = x + v[0] * r * 0.25, ty = y + v[1] * r * 0.25;
-          c.strokeStyle = st.started && st.site > 0.05 ? "#38d4ff" : "rgba(56,212,255,0.45)";
+          c.strokeStyle = live ? "#38d4ff" : "rgba(56,212,255,0.45)";
           c.lineWidth = 3;
-          c.beginPath(); c.moveTo(fx, fy); c.lineTo(tx, ty); c.stroke();
-          const ang = Math.atan2(ty - fy, tx - fx);
+          c.beginPath(); c.moveTo(fx, fyy); c.lineTo(tx, ty); c.stroke();
+          const ang = Math.atan2(ty - fyy, tx - fx);
           c.fillStyle = c.strokeStyle;
           c.beginPath();
           c.moveTo(tx + Math.cos(ang) * 6, ty + Math.sin(ang) * 6);
@@ -1427,50 +1533,66 @@
           c.lineTo(tx + Math.cos(ang - 2.5) * 9, ty + Math.sin(ang - 2.5) * 9);
           c.closePath(); c.fill();
           c.font = "700 9px 'Orbitron', sans-serif"; c.fillStyle = "rgba(238,243,246,0.85)"; c.textAlign = "center";
-          c.fillText("WIND FROM " + DIRS[st.dir].label.toUpperCase(), x, y - r - 14);
+          c.fillText(live ? "WIND FROM " + point(st.vane) : "NO WIND", x, y - r - 14);
           c.font = "600 10px 'IBM Plex Mono', monospace"; c.fillStyle = "rgba(238,243,246,0.8)";
-          c.fillText("exposure " + Math.round(DIRS[st.dir].exp * 100) + "%", x, y + r + 26);
+          c.fillText(Math.round(st.vane) + "° · exposure " + Math.round(st.exp * 100) + "%", x, y + r + 26);
           c.font = "700 8px 'Orbitron', sans-serif"; c.fillStyle = "rgba(238,243,246,0.5)";
-          c.fillText("TOP VIEW", x, y + r + 12);
+          c.fillText("VANE · TOP VIEW", x, y + r + 12);
         }
 
         function drawGraph() {
           const { w: W, h: H } = fit(graph);
           const c = gctx;
           c.clearRect(0, 0, W, H);
-          const pad = { l: 40, r: 12, t: 22, b: 22 };
+          const pad = { l: 40, r: 58, t: 24, b: 22 };
           const gw = W - pad.l - pad.r, gh = H - pad.t - pad.b;
           let ymax = 10;
           for (const h of st.hist) ymax = Math.max(ymax, h.site, h.meas);
           ymax = Math.ceil(ymax / 5) * 5;
+          const Y = (v) => pad.t + gh - (v / ymax) * gh;
+          // wind-condition bands (the same names as the Wind Condition reading)
+          for (const [lo, hi, col, name] of [[0, 1.5, "rgba(63,207,142,0.07)", "CALM"], [1.5, 6, "rgba(56,212,255,0.06)", "BREEZE"], [6, ymax, "rgba(250,178,25,0.06)", "STRONG"]]) {
+            const y0 = Y(Math.min(hi, ymax)), y1 = Y(lo);
+            c.fillStyle = col; c.fillRect(pad.l, y0, gw, y1 - y0);
+            if (y1 - y0 > 12) {
+              c.font = "700 8px 'Orbitron', sans-serif"; c.fillStyle = "rgba(238,243,246,0.3)"; c.textAlign = "left";
+              c.fillText(name, pad.l + 4, y0 + 10);
+            }
+          }
           // grid + axes
           c.font = "500 10px 'IBM Plex Mono', monospace";
           c.textAlign = "right";
           for (let v = 0; v <= ymax; v += 5) {
-            const y = pad.t + gh - (v / ymax) * gh;
+            const y = Y(v);
             c.strokeStyle = "rgba(255,255,255,0.08)"; c.lineWidth = 1;
-            c.beginPath(); c.moveTo(pad.l, y); c.lineTo(W - pad.r, y); c.stroke();
+            c.beginPath(); c.moveTo(pad.l, y); c.lineTo(pad.l + gw, y); c.stroke();
             c.fillStyle = "rgba(238,243,246,0.55)";
             c.fillText(String(v), pad.l - 6, y + 3);
           }
           c.save(); c.translate(11, pad.t + gh / 2); c.rotate(-Math.PI / 2); c.textAlign = "center";
           c.fillText("m/s", 0, 0); c.restore();
+          // time ticks: seconds ago
           c.textAlign = "center";
-          c.fillStyle = "rgba(238,243,246,0.55)";
-          c.fillText("last 30 seconds →", pad.l + gw / 2, H - 6);
+          c.fillStyle = "rgba(238,243,246,0.5)";
+          c.font = "500 9.5px 'IBM Plex Mono', monospace";
+          for (let s = 30; s >= 0; s -= 5) {
+            const x = pad.l + ((HIST_SECONDS - s) / HIST_SECONDS) * gw;
+            c.strokeStyle = "rgba(255,255,255,0.05)";
+            c.beginPath(); c.moveTo(x, pad.t); c.lineTo(x, pad.t + gh); c.stroke();
+            c.fillText(s ? "−" + s + " s" : "now", x, H - 6);
+          }
           c.textAlign = "left";
           c.font = "700 10px 'Orbitron', sans-serif";
           c.fillStyle = "rgba(238,243,246,0.7)";
           c.fillText("WIND SPEED OVER TIME", pad.l, 14);
           // legend
           c.font = "600 11px 'Rajdhani', sans-serif";
-          const lx = W - pad.r - 250;
-          c.strokeStyle = "#38d4ff"; c.lineWidth = 2.5;
-          c.beginPath(); c.moveTo(lx, 10); c.lineTo(lx + 18, 10); c.stroke();
-          c.fillStyle = "rgba(238,243,246,0.85)"; c.fillText("Measured by anemometer", lx + 24, 14);
-          c.setLineDash([4, 4]); c.strokeStyle = "rgba(238,243,246,0.55)"; c.lineWidth = 1.5;
-          c.beginPath(); c.moveTo(lx + 160, 10); c.lineTo(lx + 178, 10); c.stroke(); c.setLineDash([]);
-          c.fillText("Wind at site", lx + 184, 14);
+          let lx = Math.max(pad.l + 180, W - pad.r - 330);
+          const key = (draw, text) => { draw(lx); c.fillStyle = "rgba(238,243,246,0.85)"; c.fillText(text, lx + 22, 14); lx += 32 + c.measureText(text).width; };
+          key((x) => { c.strokeStyle = "#38d4ff"; c.lineWidth = 2.5; c.beginPath(); c.moveTo(x, 10); c.lineTo(x + 16, 10); c.stroke(); }, "Measured by anemometer");
+          key((x) => { c.setLineDash([4, 4]); c.strokeStyle = "rgba(238,243,246,0.55)"; c.lineWidth = 1.5; c.beginPath(); c.moveTo(x, 10); c.lineTo(x + 16, 10); c.stroke(); c.setLineDash([]); }, "Wind at site");
+          key((x) => { c.setLineDash([2, 3]); c.strokeStyle = "#fab219"; c.lineWidth = 1.5; c.beginPath(); c.moveTo(x, 10); c.lineTo(x + 16, 10); c.stroke(); c.setLineDash([]); }, "Average");
+          key((x) => { c.fillStyle = "#ff6b6b"; c.beginPath(); c.moveTo(x + 8, 14); c.lineTo(x + 13, 6); c.lineTo(x + 3, 6); c.fill(); }, "Gust");
           if (st.hist.length < 2) {
             c.textAlign = "center"; c.fillStyle = "rgba(238,243,246,0.45)"; c.font = "600 13px 'Rajdhani', sans-serif";
             c.fillText("Press Start — the graph draws the wind speed as it changes.", pad.l + gw / 2, pad.t + gh / 2 + 4);
@@ -1478,7 +1600,6 @@
           }
           const t1 = st.t, t0 = t1 - HIST_SECONDS;
           const X = (t) => pad.l + ((t - t0) / HIST_SECONDS) * gw;
-          const Y = (v) => pad.t + gh - (v / ymax) * gh;
           const line = (key, col, w, dash) => {
             c.setLineDash(dash || []); c.strokeStyle = col; c.lineWidth = w;
             c.beginPath();
@@ -1487,6 +1608,38 @@
           };
           line("site", "rgba(238,243,246,0.5)", 1.5, [4, 4]);
           line("meas", "#38d4ff", 2.5);
+          // average and peak of the measured wind over the 30 s window
+          let sum = 0, peak = st.hist[0];
+          for (const h of st.hist) { sum += h.meas; if (h.meas > peak.meas) peak = h; }
+          const avg = sum / st.hist.length;
+          c.font = "600 10px 'IBM Plex Mono', monospace"; c.textAlign = "left";
+          if (avg > 0.05) {
+            c.setLineDash([2, 3]); c.strokeStyle = "#fab219"; c.lineWidth = 1.5;
+            c.beginPath(); c.moveTo(pad.l, Y(avg)); c.lineTo(pad.l + gw, Y(avg)); c.stroke(); c.setLineDash([]);
+            c.fillStyle = "#fab219"; c.fillText("avg " + avg.toFixed(1), pad.l + gw + 6, Y(avg) + 3);
+          }
+          if (peak.meas > 0.3) {
+            const px = X(peak.t), py = Y(peak.meas);
+            c.fillStyle = "#eef3f6"; c.beginPath(); c.arc(px, py, 3, 0, 7); c.fill();
+            const right = px > pad.l + gw - 70;
+            c.textAlign = right ? "right" : "left";
+            c.fillStyle = "rgba(238,243,246,0.85)";
+            c.fillText("peak " + peak.meas.toFixed(1), px + (right ? -6 : 6), Math.max(pad.t + 9, py - 5));
+          }
+          // the latest reading at the right edge
+          const last = st.hist[st.hist.length - 1];
+          const ly = Math.min(pad.t + gh, Math.max(pad.t + 8, Y(last.meas) + 3));
+          if (avg <= 0.05 || Math.abs(ly - Y(avg) - 3) > 10) {
+            c.textAlign = "left"; c.fillStyle = "#38d4ff"; c.font = "700 10.5px 'IBM Plex Mono', monospace";
+            c.fillText(last.meas.toFixed(1), pad.l + gw + 6, ly);
+          }
+          // gust markers along the top edge
+          c.fillStyle = "#ff6b6b";
+          for (const gt of st.gustMarks) {
+            const gx = X(gt);
+            if (gx < pad.l) continue;
+            c.beginPath(); c.moveTo(gx, pad.t + 1); c.lineTo(gx + 4, pad.t - 6); c.lineTo(gx - 4, pad.t - 6); c.fill();
+          }
         }
 
         function drawGauge() {
@@ -1524,6 +1677,326 @@
           c.fillText("RPM", cx, cy - r * 0.32 + 15);
         }
 
+        /* ---------------- 3D view ----------------
+           The same scene as the drawing above (mast in the middle, workshop
+           front-left, trees on the right, hills on the horizon), built in 3D.
+           The wind field keeps its own coordinates (x −1..1, y 0..1, z 0..1
+           far→near) and is mapped into the world here. World: metres, y up,
+           +x east, +z south (towards you), so north is away from you. */
+        const T = window.THREE;
+        const scene3d = document.getElementById("scene3d");
+        const V3 = { ok: false, R: null, S: null, cam: null, rotor: null, cups: null, vane: null, blur: null, v: null, lab: {} };
+        const HEAD = 11; // the instrument is drawn larger than life (as in the drawing) so the cups read clearly
+        const MAST_H = 2.7;
+        const VANE_Y = 2.3;
+        const toW = (x, y, z) => [x * 3.5, y * 5.5, (z - 0.55) * 7];
+
+        function m3(color, o) { return new T.MeshStandardMaterial(Object.assign({ color, roughness: 0.75, metalness: 0.02 }, o || {})); }
+        function tex(w, h, draw) {
+          const cv = document.createElement("canvas");
+          cv.width = w; cv.height = h;
+          draw(cv.getContext("2d"), w, h);
+          const t = new T.CanvasTexture(cv);
+          t.anisotropy = 8;
+          return t;
+        }
+
+        function build3D() {
+          const R = new T.WebGLRenderer({ canvas: scene3d, antialias: true });
+          R.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+          R.shadowMap.enabled = true;
+          R.shadowMap.type = T.PCFSoftShadowMap;
+          const S = new T.Scene();
+          S.background = tex(2, 256, (c, w, h) => {
+            const g = c.createLinearGradient(0, 0, 0, h);
+            g.addColorStop(0, "#8cc6f1"); g.addColorStop(0.75, "#cfe8f8"); g.addColorStop(1, "#e6f4fc");
+            c.fillStyle = g; c.fillRect(0, 0, w, h);
+          });
+          S.fog = new T.Fog(0xd6ecf8, 22, 70);
+          const cam = new T.PerspectiveCamera(45, 1, 0.1, 200);
+          cam.position.set(0, 2.7, 10);
+          cam.lookAt(0, 2.0, 0);
+          Object.assign(V3, { R, S, cam, v: new T.Vector3() });
+
+          S.add(new T.HemisphereLight(0xe3f2ff, 0x4f7a3c, 0.75));
+          const sun = new T.DirectionalLight(0xfff3df, 0.9);
+          sun.position.set(-6, 11, 7); // high, front-left: shadows fall back and to the right
+          sun.castShadow = true;
+          sun.shadow.mapSize.set(2048, 2048);
+          sun.shadow.bias = -0.0004;
+          Object.assign(sun.shadow.camera, { left: -9, right: 9, top: 9, bottom: -9, near: 1, far: 40 });
+          S.add(sun);
+
+          // ground: the same greens as the drawing, faint mowing lines running away from you
+          const gt = tex(256, 256, (c, w, h) => {
+            c.fillStyle = "#6a9d5b"; c.fillRect(0, 0, w, h);
+            for (let i = 0; i < 3500; i++) {
+              const g = 120 + Math.random() * 60;
+              c.fillStyle = `rgba(${g * 0.55},${g},${g * 0.45},0.25)`;
+              c.fillRect(Math.random() * w, Math.random() * h, 1.2, 2.4);
+            }
+            c.fillStyle = "rgba(255,255,255,0.07)"; c.fillRect(0, 0, 3, h);
+          });
+          gt.wrapS = gt.wrapT = T.RepeatWrapping;
+          gt.repeat.set(80, 80);
+          const ground = new T.Mesh(new T.PlaneGeometry(160, 160), m3(0xffffff, { map: gt, roughness: 1 }));
+          ground.rotation.x = -Math.PI / 2;
+          ground.receiveShadow = true;
+          S.add(ground);
+
+          // compass marks round the mast foot (N away from you, S towards you)
+          const rose = tex(512, 512, (c, w) => {
+            const m = w / 2;
+            c.strokeStyle = "rgba(255,255,255,0.75)"; c.lineWidth = 8;
+            c.beginPath(); c.arc(m, m, m * 0.62, 0, 7); c.stroke();
+            c.lineWidth = 5;
+            for (let i = 0; i < 8; i++) {
+              const a = (i * Math.PI) / 4;
+              c.beginPath(); c.moveTo(m + Math.sin(a) * m * 0.55, m - Math.cos(a) * m * 0.55); c.lineTo(m + Math.sin(a) * m * 0.69, m - Math.cos(a) * m * 0.69); c.stroke();
+            }
+            c.font = "bold 92px Arial"; c.textAlign = "center"; c.textBaseline = "middle";
+            for (const [s, a] of [["N", 0], ["E", 90], ["S", 180], ["W", 270]]) {
+              const r = (a * Math.PI) / 180;
+              c.fillStyle = s === "N" ? "#c0392b" : "rgba(23,41,59,0.8)";
+              c.fillText(s, m + Math.sin(r) * m * 0.84, m - Math.cos(r) * m * 0.84);
+            }
+          });
+          const rp = new T.Mesh(new T.PlaneGeometry(2.4, 2.4), new T.MeshBasicMaterial({ map: rose, transparent: true, depthWrite: false }));
+          rp.rotation.x = -Math.PI / 2; rp.position.y = 0.01;
+          S.add(rp);
+
+          // hills on the horizon
+          for (const [x, z, sx, sy, col] of [[-26, -42, 22, 3.6, 0x9cc29a], [-2, -50, 26, 4.6, 0x95bd93], [24, -44, 22, 3.8, 0x9cc29a], [44, -30, 16, 3.2, 0xa3c8a0], [-46, -28, 16, 3.0, 0xa3c8a0]]) {
+            const h = new T.Mesh(new T.SphereGeometry(1, 32, 16), m3(col, { roughness: 1 }));
+            h.scale.set(sx, sy, sx * 0.5);
+            h.position.set(x, -0.4, z);
+            S.add(h);
+          }
+
+          // workshop, front-left: plastered walls, red gable roof, door and window facing you
+          const [wx, , wz] = toW(-0.73, 0, 0.64);
+          const ws = new T.Group();
+          const BW = 1.35, BH = 2.3, BD = 1.4;
+          const walls = new T.Mesh(new T.BoxGeometry(BW, BH, BD), m3(0xbca78d));
+          walls.position.y = BH / 2; walls.castShadow = walls.receiveShadow = true;
+          ws.add(walls);
+          const rs = new T.Shape();
+          rs.moveTo(-BW / 2 - 0.14, 0); rs.lineTo(0, 0.62); rs.lineTo(BW / 2 + 0.14, 0); rs.lineTo(BW / 2 + 0.06, -0.05); rs.lineTo(0, 0.52); rs.lineTo(-BW / 2 - 0.06, -0.05); rs.lineTo(-BW / 2 - 0.14, 0);
+          const roof = new T.Mesh(new T.ExtrudeGeometry(rs, { depth: BD + 0.3, bevelEnabled: false }), m3(0x8c3b2f, { roughness: 0.6 }));
+          roof.position.set(0, BH, -BD / 2 - 0.15); roof.castShadow = true;
+          ws.add(roof);
+          const gs = new T.Shape();
+          gs.moveTo(-BW / 2, 0); gs.lineTo(0, 0.52); gs.lineTo(BW / 2, 0); gs.lineTo(-BW / 2, 0);
+          const gable = new T.Mesh(new T.ShapeGeometry(gs), m3(0xbca78d, { side: T.DoubleSide }));
+          gable.position.set(0, BH, BD / 2 + 0.001);
+          const gable2 = gable.clone(); gable2.position.z = -BD / 2 - 0.001;
+          ws.add(gable, gable2);
+          const door = new T.Mesh(new T.BoxGeometry(0.42, 1.05, 0.04), m3(0x5d4d3c));
+          door.position.set(0.05, 0.525, BD / 2 + 0.02);
+          const knob = new T.Mesh(new T.SphereGeometry(0.025, 10, 8), m3(0xd4b15a, { metalness: 0.6, roughness: 0.3 }));
+          knob.position.set(0.2, 0.52, BD / 2 + 0.05);
+          const win = new T.Mesh(new T.BoxGeometry(0.04, 0.5, 0.55), m3(0x9cc4e4, { roughness: 0.15, metalness: 0.3 }));
+          win.position.set(BW / 2 + 0.02, 1.5, 0.1);
+          const frame = new T.Mesh(new T.BoxGeometry(0.03, 0.58, 0.63), m3(0xeeeae2));
+          frame.position.set(BW / 2 + 0.005, 1.5, 0.1);
+          ws.add(door, knob, frame, win);
+          ws.position.set(wx, 0, wz);
+          S.add(ws);
+          V3.lab.workshop = [wx, 1.8, wz + BD / 2];
+
+          // three trees on the right, as in the drawing
+          for (const [tx, tz, sc] of [[0.8, 0.4, 1.0], [0.92, 0.5, 1.08], [0.74, 0.58, 0.95]]) {
+            const [x, , z] = toW(tx, 0, tz);
+            const tr = new T.Group();
+            const trunk = new T.Mesh(new T.CylinderGeometry(0.09, 0.14, 1.6, 12), m3(0x6b4a2b, { roughness: 0.9 }));
+            trunk.position.y = 0.8; trunk.castShadow = true;
+            tr.add(trunk);
+            const crown = new T.Mesh(new T.SphereGeometry(1, 28, 20), m3(0x3f7d3a, { roughness: 0.95 }));
+            crown.scale.set(0.62, 1.25, 0.62); crown.position.y = 2.25; crown.castShadow = true; crown.receiveShadow = true;
+            const crown2 = new T.Mesh(new T.SphereGeometry(1, 24, 16), m3(0x4c8d43, { roughness: 0.95 }));
+            crown2.scale.set(0.42, 0.75, 0.42); crown2.position.set(-0.18, 2.75, 0.22); crown2.castShadow = true;
+            tr.add(crown, crown2);
+            tr.scale.setScalar(sc);
+            tr.position.set(x, 0, z);
+            S.add(tr);
+          }
+          V3.lab.trees = [toW(0.82, 0, 0.5)[0], 3.95, toW(0.82, 0, 0.5)[2]];
+
+          // mast: a galvanised round pole on a small concrete footing
+          const steel = m3(0xd3d9de, { metalness: 0.15, roughness: 0.4 });
+          const footing = new T.Mesh(new T.CylinderGeometry(0.28, 0.32, 0.08, 24), m3(0xb9b6ad, { roughness: 0.95 }));
+          footing.position.y = 0.04; footing.receiveShadow = footing.castShadow = true;
+          S.add(footing);
+          const pole = new T.Mesh(new T.CylinderGeometry(0.055, 0.07, MAST_H, 20), steel);
+          pole.position.y = MAST_H / 2; pole.castShadow = true;
+          S.add(pole);
+
+          // --- cup anemometer on top of the mast (three cups, like a weather-station sensor) ---
+          const white = m3(0xf2f4f6, { roughness: 0.3 });
+          const grey = m3(0x8a96a0, { metalness: 0.2, roughness: 0.4 });
+          const head = new T.Group();
+          head.position.y = MAST_H;
+          head.scale.setScalar(HEAD);
+          S.add(head);
+          const tube = new T.Mesh(new T.CylinderGeometry(0.006, 0.006, 0.02, 16), grey);
+          tube.position.y = 0.01; head.add(tube);
+          const body = new T.Mesh(new T.CylinderGeometry(0.011, 0.013, 0.045, 32), white);
+          body.position.y = 0.0425; body.castShadow = true; head.add(body);
+          const band = new T.Mesh(new T.CylinderGeometry(0.0135, 0.0135, 0.005, 32), grey);
+          band.position.y = 0.023; head.add(band);
+          const spindle = new T.Mesh(new T.CylinderGeometry(0.003, 0.003, 0.008, 12), grey);
+          spindle.position.y = 0.068; head.add(spindle);
+          const rotor = new T.Group();
+          rotor.position.y = 0.074;
+          head.add(rotor);
+          const hub = new T.Mesh(new T.CylinderGeometry(0.009, 0.011, 0.01, 32), white);
+          hub.castShadow = true; rotor.add(hub);
+          const cap = new T.Mesh(new T.SphereGeometry(0.009, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), white);
+          cap.position.y = 0.005; rotor.add(cap);
+          V3.cups = new T.Group();
+          rotor.add(V3.cups);
+          V3.rotor = rotor;
+          // a faint disc where the cups blur at high speed
+          V3.blur = new T.Mesh(new T.RingGeometry(0.06, 0.1, 64), new T.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, side: T.DoubleSide, depthWrite: false }));
+          V3.blur.rotation.x = -Math.PI / 2;
+          rotor.add(V3.blur);
+          buildCups();
+
+          // --- wind vane on a side arm, as in the drawing ---
+          const sideArm = new T.Mesh(new T.CylinderGeometry(0.025, 0.025, 0.72, 12), steel);
+          sideArm.rotation.z = Math.PI / 2; sideArm.position.set(0.36, VANE_Y, 0); sideArm.castShadow = true;
+          S.add(sideArm);
+          const vbase = new T.Group();
+          vbase.position.set(0.72, VANE_Y, 0);
+          vbase.scale.setScalar(3.4);
+          S.add(vbase);
+          const post = new T.Mesh(new T.CylinderGeometry(0.008, 0.008, 0.1, 12), grey);
+          post.position.y = 0.05; vbase.add(post);
+          const vbody = new T.Mesh(new T.CylinderGeometry(0.018, 0.02, 0.05, 24), white);
+          vbody.position.y = 0.1; vbody.castShadow = true; vbase.add(vbody);
+          const vane = new T.Group();
+          vane.position.y = 0.135;
+          vbase.add(vane);
+          // boom along local +x: the nose (+x) points INTO the wind, the fin trails downwind
+          const boom = new T.Mesh(new T.CylinderGeometry(0.004, 0.004, 0.3, 10), grey);
+          boom.rotation.z = Math.PI / 2; boom.position.x = -0.04; boom.castShadow = true;
+          const piv = new T.Mesh(new T.CylinderGeometry(0.011, 0.011, 0.025, 16), white);
+          const nose = new T.Mesh(new T.ConeGeometry(0.013, 0.05, 20), m3(0xe8590c, { roughness: 0.45 }));
+          nose.rotation.z = -Math.PI / 2; nose.position.x = 0.125; nose.castShadow = true;
+          const fs = new T.Shape();
+          fs.moveTo(0, -0.025); fs.lineTo(-0.1, -0.04); fs.lineTo(-0.1, 0.055); fs.lineTo(0, 0.022); fs.lineTo(0, -0.025);
+          const fin = new T.Mesh(new T.ExtrudeGeometry(fs, { depth: 0.003, bevelEnabled: false }), m3(0x17293b, { roughness: 0.5 }));
+          fin.position.set(-0.09, 0, -0.0015); fin.castShadow = true;
+          vane.add(boom, piv, nose, fin);
+          V3.vane = vane;
+          V3.lab.vane = [0.72, VANE_Y - 0.25, 0];
+          V3.ok = true;
+        }
+
+        // Three shallow cups on arms 120° apart. The rotor turns anticlockwise
+        // seen from above, and each cup's open mouth faces backwards against
+        // its travel: the cup going downwind catches the wind in its mouth, the
+        // one coming back meets it with its round back.
+        function buildCups() {
+          const G = V3.cups;
+          while (G.children.length) { const o = G.children.pop(); o.traverse((n) => n.geometry && n.geometry.dispose()); }
+          const mouthR = ROTORS[st.size].cup / 2;
+          const TH = 0.95; // shallow cap: depth ≈ 0.42 × sphere radius
+          const sr = mouthR / Math.sin(TH);
+          const outer = new T.MeshStandardMaterial({ color: 0xf6f7f9, roughness: 0.3, side: T.FrontSide });
+          const inner = new T.MeshStandardMaterial({ color: 0x56636e, roughness: 0.55, side: T.BackSide });
+          const armMat = new T.MeshStandardMaterial({ color: 0x8a96a0, metalness: 0.2, roughness: 0.4 });
+          for (let i = 0; i < 3; i++) {
+            const pv = new T.Group();
+            pv.rotation.y = (i * 2 * Math.PI) / 3;
+            const len = ARM - 0.008;
+            const arm = new T.Mesh(new T.CylinderGeometry(0.0022, 0.0022, len, 10), armMat);
+            arm.rotation.z = Math.PI / 2; arm.position.x = 0.008 + len / 2; arm.castShadow = true;
+            pv.add(arm);
+            const cup = new T.Group();
+            const geo = new T.SphereGeometry(sr, 36, 12, 0, Math.PI * 2, 0, TH);
+            const o = new T.Mesh(geo, outer); o.castShadow = true;
+            const n = new T.Mesh(geo, inner);
+            const rim = new T.Mesh(new T.TorusGeometry(mouthR, 0.0012, 8, 40), outer);
+            rim.rotation.x = Math.PI / 2; rim.position.y = sr * Math.cos(TH);
+            cup.add(o, n, rim);
+            cup.position.y = -sr; // the cup's round back sits on the end of its arm
+            const holder = new T.Group();
+            holder.add(cup);
+            holder.rotation.x = -Math.PI / 2; // mouth to local +z: backwards, since the rotor carries this cup towards −z
+            holder.position.set(ARM, 0, 0);
+            pv.add(holder);
+            G.add(pv);
+          }
+          V3.blur.geometry.dispose();
+          V3.blur.geometry = new T.RingGeometry(Math.max(0.01, ARM - mouthR), ARM + mouthR, 64);
+        }
+
+        // wind-field point → screen, through the 3D camera
+        function proj3(x, y, z, L) {
+          const [wx, wy, wz] = toW(x, y, z);
+          return projWorld(wx, wy, wz, L);
+        }
+        function projWorld(wx, wy, wz, L) {
+          const v = V3.v.set(wx, wy, wz);
+          const d = v.distanceTo(V3.cam.position);
+          v.project(V3.cam);
+          return { x: ((v.x + 1) / 2) * L.W, y: ((1 - v.y) / 2) * L.H, s: Math.min(1.15, Math.max(0.4, 7.5 / d)) };
+        }
+
+        function render3D(W, H) {
+          const R = V3.R;
+          const sz = R.getSize(new T.Vector2());
+          if (sz.x !== W || sz.y !== H) { R.setSize(W, H, false); V3.cam.aspect = W / Math.max(1, H); V3.cam.updateProjectionMatrix(); }
+          V3.rotor.rotation.y = st.angle; // anticlockwise seen from above
+          V3.vane.rotation.y = Math.PI / 2 - (st.vane * Math.PI) / 180; // nose towards the bearing the wind comes from
+          V3.blur.material.opacity = rpm() > 200 ? Math.min(0.22, (rpm() - 200) / 1200) : 0;
+          R.render(V3.S, V3.cam);
+        }
+
+        // 3D view + the drawing's overlays (wind streaks, arrows, labels, top-view dial)
+        function drawScene3D() {
+          const { w: W, h: H } = fit(scene);
+          const L = { W, H, cx: W * 0.5, hy: H * 0.42 };
+          render3D(W, H);
+          const c = ctx;
+          c.clearRect(0, 0, W, H);
+          const active = st.started && st.site > 0.05;
+          if (active) {
+            const { fx, fz } = flow();
+            c.lineCap = "round";
+            for (const p of parts) {
+              const a = proj3(p.x, p.y, p.z, L);
+              const len = Math.min(0.12, 0.012 * st.site * (p.k || 1));
+              const b = proj3(p.x - fx * len * 1.5, p.y, p.z - fz * len * 1.6, L);
+              // streaks right in front of the camera are kept to a sensible length
+              const dl = Math.hypot(b.x - a.x, b.y - a.y), cap = 10 + 3.2 * st.site;
+              if (dl > cap) { b.x = a.x + ((b.x - a.x) * cap) / dl; b.y = a.y + ((b.y - a.y) * cap) / dl; }
+              c.strokeStyle = `rgba(255,255,255,${(0.25 + 0.45 * Math.min(1, a.s)) * (p.k < 1 ? 0.55 : 1)})`;
+              c.lineWidth = 1 + 1.4 * a.s;
+              c.beginPath(); c.moveTo(b.x, b.y); c.lineTo(a.x, a.y); c.stroke();
+            }
+            drawBigArrows(c, L, proj3);
+          }
+          const lw = projWorld(...V3.lab.workshop, L), lt = projWorld(...V3.lab.trees, L), lv = projWorld(...V3.lab.vane, L);
+          label(c, "WORKSHOP", lw.x, lw.y);
+          label(c, "TREES", lt.x, lt.y);
+          c.font = "700 9px 'Orbitron', sans-serif"; c.fillStyle = "rgba(23,41,59,0.6)"; c.textAlign = "center";
+          c.fillText("VANE", lv.x, lv.y);
+          drawCompass(c, 82, 96, 46);
+          if (st.cup > 0.05) {
+            c.font = "600 11px 'IBM Plex Mono', monospace";
+            c.fillStyle = "rgba(23,41,59,0.6)";
+            c.textAlign = "right";
+            c.fillText("slow-motion view ×¼", W - 12, 20);
+          }
+        }
+
+        if (T) {
+          try { build3D(); } catch (e) { V3.ok = false; console.warn("3D view unavailable, using the drawing", e); }
+        }
+        if (!V3.ok) scene3d.style.display = "none";
+
         /* ---------------- readouts ---------------- */
         const $ = (id) => document.getElementById(id);
         function readouts() {
@@ -1532,7 +2005,13 @@
           const rb = $("rotorBadge"); rb.textContent = rl; rb.style.color = rc;
           $("windNum").innerHTML = st.meas.toFixed(1) + " <small>m/s</small>";
           $("windKmh").textContent = (st.meas * 3.6).toFixed(1) + " km/h";
-          $("siteLine").textContent = "Wind at site " + st.site.toFixed(1) + " m/s · exposure " + Math.round(DIRS[st.dir].exp * 100) + "%";
+          $("siteLine").textContent = "Wind at site " + st.site.toFixed(1) + " m/s · exposure " + Math.round(st.exp * 100) + "%";
+          const live = st.started && st.site > 0.05;
+          $("dirBadge").textContent = live ? point(st.vane) + " · " + Math.round(st.vane) + "°" : "—";
+          const sh = shelterFrom(st.vane);
+          $("dirNote").textContent = !live
+            ? "The vane only turns when the wind blows."
+            : "Wind from the " + POINT_NAMES[point(st.vane)] + (sh ? (sh.name === "workshop" ? " — it crosses the workshop first, so the cups get less of it." : " — it passes the trees first, so it is slowed a little.") : " — open ground, the cups get the full wind.");
           const [cl, cc, cn] = condition();
           const cb = $("condBadge"); cb.textContent = cl; cb.style.color = cc;
           $("condNote").textContent = cn;
@@ -1562,17 +2041,14 @@
         function syncHints() {
           $("windVal").textContent = WIND[st.wind].label;
           $("windHint").textContent = WIND[st.wind].hint;
-          $("dirVal").textContent = DIRS[st.dir].label;
-          $("dirHint").textContent = DIRS[st.dir].hint;
           $("gustVal").textContent = st.gust ? "On" : "Off";
           $("gustHint").textContent = st.gust ? "Every few seconds a sudden burst of wind hits the cups." : "Steady wind with no sudden bursts.";
           $("sizeVal").textContent = ROTORS[st.size].label;
           $("sizeHint").textContent = ROTORS[st.size].hint;
         }
         bindToggle("windToggle", "wind", syncHints);
-        bindToggle("dirToggle", "dir", () => { syncHints(); parts.forEach((p) => spawn(p, true)); });
         bindToggle("gustToggle", "gust", () => { syncHints(); if (st.gust) st.nextGust = st.t + 1.2; });
-        bindToggle("sizeToggle", "size", syncHints);
+        bindToggle("sizeToggle", "size", () => { syncHints(); if (V3.ok) buildCups(); });
 
         // arm radius: changes RPM, spin rate and the drawn arm length (cup speed itself depends only on the wind)
         function setArm(v) {
@@ -1581,6 +2057,7 @@
           $("cvArm").textContent = ARM.toFixed(2);
           $("armDown").disabled = ARM <= ARM_MIN;
           $("armUp").disabled = ARM >= ARM_MAX;
+          if (V3.ok) buildCups();
         }
         $("armDown").addEventListener("click", () => setArm(ARM - 0.01));
         $("armUp").addEventListener("click", () => setArm(ARM + 0.01));
@@ -1600,8 +2077,10 @@
           syncStart();
         });
         $("resetBtn").addEventListener("click", () => {
-          Object.assign(st, { wind: "off", dir: "front", gust: false, size: "medium", running: false, started: false, t: 0, cup: 0, angle: 0, revs: 0, site: 0, eff: 0, meas: 0, gustEv: null, nextGust: 1.2, gustNow: 0, hist: [], sampleT: 0, vane: Math.PI / 2 });
-          const defaults = { windToggle: "off", dirToggle: "front", gustToggle: "off", sizeToggle: "medium" };
+          Object.assign(st, fresh());
+          st.dir = st.vane = st.dirBase;
+          st.exp = exposureAt(st.dir);
+          const defaults = { windToggle: "off", gustToggle: "off", sizeToggle: "medium" };
           for (const [id, v] of Object.entries(defaults)) $(id).querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.v === v));
           setArm(ARM_DEFAULT);
           parts.forEach((p) => spawn(p, true));
