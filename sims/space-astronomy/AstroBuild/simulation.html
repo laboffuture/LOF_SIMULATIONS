@@ -1152,6 +1152,14 @@
           </div>
           <div class="sec">
             <div class="sec-h" style="margin-bottom:8px">Controls</div>
+            <div class="ctlrow" style="margin-bottom:8px">
+              <span class="ctllab">Time</span>
+              <div class="seg panelseg" id="timeSeg">
+                <button type="button" data-v="real">Real speed</button>
+                <button type="button" data-v="x10">10&times;</button>
+                <button type="button" data-v="x72" class="on">72&times;</button>
+              </div>
+            </div>
             <div class="ctlrow">
               <span class="ctllab">Solar Arrays</span>
               <div class="seg panelseg" id="arraySeg">
@@ -1518,7 +1526,8 @@
         checks: {},
         t0: performance.now(),
       };
-      const ORBIT_SECONDS = 78;                    // one 93-minute orbit, sped up
+      const ORBIT_SECONDS = 78;                    // one 93-minute orbit, at the fastest time-lapse
+      const TIME_K = { real: 78 / 5580, x10: 780 / 5580, x72: 1 };   // how fast the orbit runs, against the 78 s time-lapse
       const SHADOW_HALF = (0.45 * TAU) / 2;        // ~45% of each orbit in shadow (doc: ~45 of ~93 min)
       const EARTH_DAY_ORBITS = 16;                 // Earth turns once every ~16 orbits
 
@@ -2609,7 +2618,7 @@
         const outerEnd = { zvezda: -1, harmony: 1, quest: 1, kibo: 1, columbus: 1 }[key];
         if (outerEnd) {
           const e = outerEnd;
-          const lo = capGeo(r, true, key === "kibo" ? KIBO_AL_HOLE : false); lo.translate(e * (L / 2 + 0.01), 0, 0);
+          const lo = capGeo(r, true, key === "kibo" ? KIBO_AL_HOLE : key === "quest"); lo.translate(e * (L / 2 + 0.01), 0, 0);
           const hi = capGeo(r, false, false); hi.translate(e * (L / 2 + 0.01), 0, 0);
           grp.add(new THREE.Mesh(lo, hullMat)); roof.add(new THREE.Mesh(hi, roofMat));
           if (key === "zvezda") {
@@ -2620,8 +2629,16 @@
             P.push({ g: cylAt(0.95, 0.95, 0.35, 20, e * (L / 2 + 1.85), 0, 0, 0, Math.PI / 2), color: 0x9aa3ae });
           } else if (key === "quest") {
             // the crew lock's outer end: a shallow cone, the spacewalk hatch in its frame, a hand wheel and grab bars
-            P.push({ g: cylAt(r * 0.62, r * 0.98, 0.28, 32, e * (L / 2 + 0.14), 0, 0, 0, -e * Math.PI / 2), color: tint(hullCol, 0.94) });
-            P.push({ g: cylAt(0.84, 0.84, 0.14, 28, e * (L / 2 + 0.33), HATCH_Y, 0, 0, Math.PI / 2), color: 0x9aa3ae });
+            { const cg = new THREE.CylinderGeometry(r * 0.62, r * 0.98, 0.28, 32, 1, true); cg.rotateZ(-e * Math.PI / 2); cg.translate(e * (L / 2 + 0.14), 0, 0); P.push({ g: cg, color: tint(hullCol, 0.94) }); }
+            // the hatchway runs right through the end: a lined square tunnel from the crew lock out to the hatch ring,
+            // and a plate across the cone's mouth with a round hole the size of the hatch
+            { const sh = new THREE.Shape(); rrPath(sh, 0, HATCH_Y, HATCH_H + 0.06, HATCH_H + 0.06, 0.2); const ho = new THREE.Path(); rrPath(ho, 0, HATCH_Y, HATCH_H, HATCH_H, 0.17); sh.holes.push(ho);
+              const tg = new THREE.ExtrudeGeometry(sh, { depth: 0.31, bevelEnabled: false, curveSegments: 6 }); tg.rotateY(Math.PI / 2); tg.translate(e * (L / 2 - 0.03), 0, 0); P.push({ g: tg, color: 0xb9c0c9 });
+              const pl = new THREE.Shape(); pl.absarc(0, HATCH_Y, r * 0.64, 0, TAU, false); const ph = new THREE.Path(); ph.absarc(0, HATCH_Y, 0.64, 0, TAU, true); pl.holes.push(ph);
+              const pg = new THREE.ShapeGeometry(pl, 28); pg.rotateY(Math.PI / 2); pg.translate(e * (L / 2 + 0.275), 0, 0); P.push({ g: pg, color: tint(hullCol, 0.9) }); }
+            { const sh = new THREE.Shape(); sh.absarc(0, 0, 0.84, 0, TAU, false); const ho = new THREE.Path(); ho.absarc(0, 0, 0.64, 0, TAU, true); sh.holes.push(ho);
+              const rg = new THREE.ExtrudeGeometry(sh, { depth: 0.14, bevelEnabled: false, curveSegments: 28 }); rg.rotateY(Math.PI / 2); rg.translate(e * (L / 2 + 0.33) - 0.07, HATCH_Y, 0);
+              P.push({ g: rg, color: 0x9aa3ae }); }
             for (let i = 0; i < 12; i++) { const an = (i / 12) * TAU; P.push({ g: boxAt(0.05, 0.05, 0.05, e * (L / 2 + 0.41), HATCH_Y + 0.77 * Math.cos(an), 0.77 * Math.sin(an)), color: 0x6c7480 }); }
             {
               // the hatch itself, on its hinge so it can swing open for a spacewalk; behind it, the dark opening
@@ -3378,12 +3395,12 @@
           }
           // the neck ring the helmet locks onto (part of the suit, so it stays when the helmet comes off)
           head.add(new THREE.Mesh((() => { const t = new THREE.TorusGeometry(0.15, 0.03, 10, 28); t.rotateX(Math.PI / 2); t.translate(0, 0.04, 0); return t; })(), std(0xc9ced6, { rough: 0.4, metal: 0.3 })));
-          // the safety tether's ring, on a bracket low on the back of the backpack
-          const br = new THREE.Mesh(rboxAt(0.07, 0.05, 0.03, 0.17, 0.04, -0.455, 0.008), std(0x9aa3ae, { rough: 0.4, metal: 0.5 }));
+          // the safety tether's ring, on a bracket at the waist on the left side (the tether's hook clips on here)
+          const br = new THREE.Mesh(rboxAt(0.04, 0.05, 0.07, -0.25, -0.17, 0.07, 0.008), std(0x9aa3ae, { rough: 0.4, metal: 0.5 }));
           bones.chest.add(br);
           const ring = new THREE.Mesh(new THREE.TorusGeometry(0.026, 0.0065, 8, 18), std(0xb8bec7, { rough: 0.3, metal: 0.7 }));
-          ring.rotation.y = Math.PI / 2; ring.position.set(0.17, 0.04, -0.492); bones.chest.add(ring);
-          tetherPt = new THREE.Object3D(); tetherPt.position.set(0.17, 0.04, -0.51); bones.chest.add(tetherPt);
+          ring.rotation.y = Math.PI / 2; ring.position.set(-0.282, -0.17, 0.07); bones.chest.add(ring);
+          tetherPt = new THREE.Object3D(); tetherPt.position.set(-0.292, -0.17, 0.07); bones.chest.add(tetherPt);
         }
         if (suit && !worn) {
           const visor = new THREE.Mesh(new THREE.SphereGeometry(0.15, 28, 18, -1.0, 2.0, 0.65, 1.25), std(0xd9a441, { rough: 0.12, metal: 0.85 }));
@@ -3795,8 +3812,10 @@
           // (each with a grab handle, a gold fastener in the middle for a gloved hand and a connector panel)
           for (let i = 0; i < 4; i++) {
             const z = s * (Math.min(z0, z1) * s + 2 + i * 3.4), x = TRUSS_X + (i % 2 ? 0.5 : -0.4);
-            P.push({ g: rboxAt(1.1, 0.7, 1.4, x, TRUSS_Y - 1.75, z, 0.05), color: [0xe4e7ea, 0xcfd4da, 0xd9c9a3, 0xe4e7ea][i] });
             P.push({ g: boxAt(0.9, 0.05, 1.2, x, TRUSS_Y - 1.38, z), color: 0x8f98a3 });
+            // (the one where the spacewalk's power-box job is: that box is its own model, swapped by hand)
+            if (s > 0 && i === 1) continue;
+            P.push({ g: rboxAt(1.1, 0.7, 1.4, x, TRUSS_Y - 1.75, z, 0.05), color: [0xe4e7ea, 0xcfd4da, 0xd9c9a3, 0xe4e7ea][i] });
             P.push({ g: rboxAt(0.05, 0.05, 0.7, x - 0.57, TRUSS_Y - 1.62, z, 0.02), color: 0xd9a441 });
             P.push({ g: boxAt(0.04, 0.04, 0.04, x - 0.56, TRUSS_Y - 1.62, z - 0.33), color: 0xb8893a }, { g: boxAt(0.04, 0.04, 0.04, x - 0.56, TRUSS_Y - 1.62, z + 0.33), color: 0xb8893a });
             P.push({ g: new THREE.CylinderGeometry(0.05, 0.05, 0.03, 10).rotateZ(Math.PI / 2).translate(x - 0.56, TRUSS_Y - 1.86, z), color: 0xc9a24a });
@@ -5399,7 +5418,7 @@
       }
 
       /* ================= THE PLAYER'S ASTRONAUT ================= */
-      const player = makeAstronaut({ shirt: 0xff7a2f, skin: 0xe5b48f, hair: 0x3a2a1e, cap: 0x2fb8c9, zz: true });
+      const player = makeAstronaut({ shirt: 0xff7a2f, skin: 0xe5b48f, hair: 0x3a2a1e, zz: true });
       PLAYER_ENV = measurePoses(player);
       player.root.visible = false;
       station.add(player.root);
@@ -5434,7 +5453,7 @@
         const mine = lookParts(player, true);
         if (!PLAYER_LOOK.m) PLAYER_LOOK.m = mine.map((o) => o.geometry);
         if (!PLAYER_LOOK.f) {
-          const F = makeAstronaut({ shirt: 0xff7a2f, skin: 0xd8a07c, hair: 0x2b1a12, cap: 0x2fb8c9, zz: true, female: true, style: "pony", eyes: 0x3b2a1c });
+          const F = makeAstronaut({ shirt: 0xff7a2f, skin: 0xd8a07c, hair: 0x2b1a12, zz: true, female: true, style: "pony", eyes: 0x3b2a1c });
           PLAYER_LOOK.f = lookParts(F, false).map((o) => o.geometry);
         }
         const G = PLAYER_LOOK[k];
@@ -6422,7 +6441,7 @@
       function setCam(m, keepView) {
         CAM.mode = m;
         if (!keepView) CAM.pitch = m === "eyes" ? -0.1 : 0.2;
-        if (m !== "eyes") CAM.zoom = 1;
+        CAM.zoom = 1; CAM.zaim = null;
         document.querySelectorAll("#camSeg button").forEach((b) => b.classList.toggle("on", b.dataset.v === m));
         CAM.snap = true;
       }
@@ -6448,39 +6467,55 @@
       $("stage").appendChild(zoomTag);
       function showZoom() {
         let h;
-        if (CAM.mode === "eyes") h = (S.eva ? "Helmet view" : "Your eyes") + " · zoom " + (CAM.zoom || 1).toFixed(1) + "×" + ((CAM.zoom || 1) <= 1.01 ? " <small>scroll out to step back</small>" : "");
+        if (CAM.mode === "eyes") h = (S.eva ? "Helmet view" : "Your eyes") + " · zoom " + (CAM.zoom || 1).toFixed(1) + "×" + ((CAM.zoom || 1) <= 1.01 ? " <small>(Chase view: the Camera buttons)</small>" : "");
+        else if ((CAM.zoom || 1) > 1.001) h = "Zoom " + CAM.zoom.toFixed(1) + "× <small>on the spot you pointed at · scroll out to come back</small>";
         else {
           const want = S.eva ? CAM.evaDistT : CAM.distT, got = S.eva ? CAM.evaD : CAM.d;
-          h = "Camera " + want.toFixed(1) + " m behind" + (got != null && got < want - 0.35 ? " <small>(" + (S.eva ? "the station" : "the walls") + " hold it at " + got.toFixed(1) + " m)</small>" : (S.eva ? want <= ZOOM.eMin + 0.01 : want <= ZOOM.dMin + 0.01) ? " <small>scroll in for " + (S.eva ? "helmet view" : "your eyes") + "</small>" : "");
+          h = "Camera " + want.toFixed(1) + " m behind" + (got != null && got < want - 0.35 ? " <small>(" + (S.eva ? "the station" : "the walls") + " hold it at " + got.toFixed(1) + " m)</small>" : (S.eva ? want <= ZOOM.eMin + 0.01 : want <= ZOOM.dMin + 0.01) ? " <small>scroll in to zoom on a spot</small>" : "");
         }
         zoomTag.innerHTML = h;
         zoomTag.classList.add("show");
         clearTimeout(showZoom.t);
         showZoom.t = setTimeout(() => zoomTag.classList.remove("show"), 1400);
       }
-      function zoomBy(k) {
-        if (CAM.mode === "eyes") {
-          if (k < 1 && (CAM.zoom || 1) <= 1.001) { setCam("behind", true); if (S.eva) CAM.evaDistT = ZOOM.eMin; else CAM.distT = ZOOM.dMin; showZoom(); return; }
+      // where the pointer is: the first thing under it (or a point 8 m out along that line)
+      const _zRay = new THREE.Raycaster(), _zNdc = new THREE.Vector2();
+      function zoomAimAt(cx, cy) {
+        const r = renderer.domElement.getBoundingClientRect();
+        _zNdc.set(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1);
+        camera.updateMatrixWorld(); _zRay.setFromCamera(_zNdc, camera);
+        const vis = (o) => { for (let q = o; q; q = q.parent) if (!q.visible) return false; return true; };
+        const hits = _zRay.intersectObject(station, true).filter((h) => h.object.isMesh && !h.object.isSkinnedMesh && h.object.material && h.object.material.visible !== false && !h.object.material.transparent && h.distance > 0.3 && vis(h.object));
+        return hits.length ? hits[0].point.clone() : _zRay.ray.at(8, V3());
+      }
+      function zoomBy(k, cx, cy) {
+        const lim = S.eva ? CAM.evaDistT <= ZOOM.eMin + 0.001 : CAM.distT <= ZOOM.dMin + 0.001;
+        if (CAM.mode === "eyes" || (k > 1 && lim) || (CAM.zoom || 1) > 1.001) {
+          // the lens: in on the spot under the pointer (first person stays a separate choice: the Camera buttons)
+          if ((CAM.zoom || 1) <= 1.001 && k > 1 && cx != null) CAM.zaim = zoomAimAt(cx, cy);
           CAM.zoom = clamp((CAM.zoom || 1) * k, 1, ZOOM.zMax);
-        } else if (S.eva) {
-          if (k > 1 && CAM.evaDistT <= ZOOM.eMin + 0.001) { setCam("eyes", true); CAM.zoom = 1; showZoom(); return; }
-          CAM.evaDistT = clamp(CAM.evaDistT / k, ZOOM.eMin, ZOOM.eMax);
-        } else {
-          if (k > 1 && CAM.distT <= ZOOM.dMin + 0.001) { setCam("eyes", true); CAM.zoom = 1; showZoom(); return; }
-          CAM.distT = clamp(CAM.distT / k, ZOOM.dMin, ZOOM.dMax);
-        }
+          if (CAM.zoom <= 1.001) { CAM.zoom = 1; CAM.zaim = null; }
+        } else if (S.eva) CAM.evaDistT = clamp(CAM.evaDistT / k, ZOOM.eMin, ZOOM.eMax);
+        else CAM.distT = clamp(CAM.distT / k, ZOOM.dMin, ZOOM.dMax);
         showZoom();
+      }
+      // with the lens zoomed in on a spot, the view turns towards it (eased in as the zoom grows)
+      function zoomAim(base) {
+        if (!CAM.zaim || (CAM.zoom || 1) <= 1.001) return base;
+        return base.lerp(CAM.zaim, clamp(((CAM.zoom || 1) - 1) / 0.6, 0, 1));
       }
       renderer.domElement.addEventListener("wheel", (e) => {
         if (!S.exploring) return;
         e.preventDefault();
         if (S.egress) return;
         const dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
-        zoomBy(clamp(Math.exp(-dy * 0.0016), 0.8, 1.25));
+        zoomBy(clamp(Math.exp(-dy * 0.0016), 0.8, 1.25), e.clientX, e.clientY);
       }, { passive: false });
       // the field of view follows the lens zoom (and eases back to normal behind you)
       function updateFov(dt) {
-        const want = CAM.mode === "eyes" ? (2 * Math.atan(Math.tan((FOV_ASTRO * Math.PI) / 360) / (CAM.zoom || 1)) * 180) / Math.PI : FOV_ASTRO;
+        // (moving off again brings a zoomed lens back out, so you are never steering half blind)
+        if (CAM.mode !== "eyes" && (CAM.zoom || 1) > 1 && (S.eva ? S.eva.vel.length() > 0.15 || S.eva.turning : PL.moving || PL.turning)) { CAM.zoom = Math.max(1, CAM.zoom - dt * 3); if (CAM.zoom <= 1.001) { CAM.zoom = 1; CAM.zaim = null; } }
+        const want = (2 * Math.atan(Math.tan((FOV_ASTRO * Math.PI) / 360) / (CAM.zoom || 1)) * 180) / Math.PI;
         if (Math.abs(camera.fov - want) > 0.01) { camera.fov += (want - camera.fov) * ease1(10, dt); if (Math.abs(camera.fov - want) < 0.02) camera.fov = want; camera.updateProjectionMatrix(); }
       }
       const _eye = new THREE.Vector3(), _want = new THREE.Vector3(), _look = new THREE.Vector3();
@@ -6655,7 +6690,7 @@
         const ln = _ct.length(), wl = clamp((ln - 0.35) / 0.6, 0, 1);
         if (ln > 1e-4) _ct.multiplyScalar(wl / ln); else _ct.set(0, 0, 0);
         _ct.addScaledVector(_cu, -(1 - wl));
-        camera.lookAt(_ct.add(camera.position));
+        camera.lookAt(zoomAim(_ct.add(camera.position)));
         // too close to see past yourself? you fade, rather than vanish
         setPlayerOpacity(clamp((pd - 0.3) / 0.2, 0, 1));   // solid unless the lens is right at you
         hideCrewAtLens();
@@ -6720,6 +6755,7 @@
       const promptEl = (() => { const el = document.createElement("div"); el.id = "actPrompt"; el.className = "actprompt"; $("tagLayer").appendChild(el); return el; })();
       let near = null;
       function findNear() {
+        if (S.egress || S.ingress) return null;
         if (S.eva) return evaNear();
         if (PL.transit) return null;
         if (PL.act) return PL.act.task ? { kind: "task", pos: PL.pos.clone().add(V3(0, 1.1, 0)), label: "Next step" } : { kind: "stop", pos: PL.pos.clone().add(V3(0, 1.1, 0)), label: "Stop" };
@@ -9835,7 +9871,7 @@
       }
       $("goLiveBtn").addEventListener("click", goLive);
       $("backBuildBtn").addEventListener("click", backToBuild);
-      $("evaBtn").addEventListener("click", () => { if (S.eva) endEVA(true); else startEVA(); });
+      $("evaBtn").addEventListener("click", () => { if (S.eva) startIngress(); else startEVA(); });
       $("buildResetBtn").addEventListener("click", () => {
         S.placed = new Set(["zarya"]);
         S.armed = null; S.drag = null; S.snap = null;
@@ -9890,9 +9926,12 @@
           camera.fov = FOV_ASTRO; camera.near = 0.04; camera.updateProjectionMatrix();
           controls.enabled = false;
           updateMoveCap();
+          // (as an astronaut the clock runs at real speed, unless you picked a time-lapse yourself)
+          if (!S.timeUser) setTimeK("real", true);
           showPane("live");
           onEnterModule(m);
         } else {
+          if (!S.timeUser) setTimeK("x72", true);
           hideFact();
           player.head.visible = true;
           pen.g.visible = false; pen.catchT = null;
@@ -10081,9 +10120,10 @@
       let wasShadow = false;
       function updateLive(dt, tNow) {
         const prev = S.phase;
-        S.phase += (TAU / ORBIT_SECONDS) * dt;
+        const odt = dt * TIME_K[S.timeK || "x72"];
+        S.phase += (TAU / ORBIT_SECONDS) * odt;
         if (S.phase >= TAU) { S.phase -= TAU; S.orbits++; if (S.orbits - S.liveOrbit0 >= 1) tick("orbit"); }
-        S.earthSpin += (TAU / (ORBIT_SECONDS * EARTH_DAY_ORBITS)) * dt;
+        S.earthSpin += (TAU / (ORBIT_SECONDS * EARTH_DAY_ORBITS)) * odt;
         const th = S.phase;
         S.inShadow = Math.abs(wrapPi(th - Math.PI)) < SHADOW_HALF;
         S.lit += ((S.inShadow ? 0 : 1) - S.lit) * Math.min(1, dt * 2.2);
@@ -10119,7 +10159,7 @@
         $("clockVal").innerHTML = Math.floor(min) + " <small>of 93 min</small>";
         $("clockMark").style.left = (S.phase / TAU) * 100 + "%";
         $("orbitCount").textContent = "Orbit " + (S.orbits - S.liveOrbit0 + 1);
-        $("clockSub").textContent = "Gold = sunlight, blue = Earth's shadow. Sunrises seen: " + (S.sunrises || 0) + ". One real orbit takes 93 minutes; here it takes 78 seconds.";
+        $("clockSub").textContent = "Gold = sunlight, blue = Earth's shadow. Sunrises seen: " + (S.sunrises || 0) + ". One real orbit takes 93 minutes" + ((S.timeK || "x72") === "real" ? ": time runs at real speed now." : "; at " + ((S.timeK || "x72") === "x10" ? "10\u00d7 it takes 9 min 18 s." : "72\u00d7 it takes 78 seconds."));
 
         // Earth below the station: the ground slides backward as the station flies
         earthMain.group.quaternion.setFromAxisAngle(V3(0, 0, 1), th).multiply(_q.setFromAxisAngle(V3(1, 0, 0), 0.9));
@@ -10172,8 +10212,8 @@
       /* =================================================================
          SPACEWALK — out through Quest's crew lock, tethered, to fix three faults
          ================================================================= */
-      const EVA_ANCHOR = V3(0, HATCH_Y - 0.66, 8.25);   // the tether hook on Quest's outer hatch
-      const EVA_TETHER = 22;                     // metres of safety tether
+      const EVA_ANCHOR = V3(1.0, HATCH_Y + 0.2, 8.11);   // the tether reel's hook, on the gold grab bar beside Quest's outer hatch
+      const EVA_TETHER = 26;                     // metres of safety tether (85 ft, as on the real reel)
       const evaFig = makeAstronaut({ shirt: 0xf4f4f2, pants: 0xf4f4f2, suit: true, stripe: 0xff7a2f,
         faces: [{ skin: 0xe5b48f, hair: 0x3a2a1e }, { skin: 0xd8a07c, hair: 0x2b1a12, female: true, eyes: 0x3b2a1c }] });
       evaFig.root.visible = false;
@@ -10185,7 +10225,7 @@
       EVA_CYL.push(
         { k: "zarya", ax: 0, c: V3(-14.55, 0, -2.4), h: 1.1, r: 0.52 }, { k: "zarya", ax: 0, c: V3(-14.55, 0, 2.4), h: 1.1, r: 0.52 },
         { k: "zvezda", ax: 0, c: V3(-30.5, 0, 0), h: 0.6, r: 2.0 }, { k: "harmony", ax: 0, c: V3(19.55, 0, 0), h: 1.1, r: 1.18 },
-        { k: "columbus", ax: 2, c: V3(14.85, 0, 9.4), h: 0.32, r: 2.2 }, { k: "quest", ax: 2, c: V3(0, 0, 7.98), h: 0.26, r: 2.02 }, { k: "quest", ax: 2, c: V3(0, HATCH_Y, 8.3), h: 0.07, r: 0.3 });
+        { k: "columbus", ax: 2, c: V3(14.85, 0, 9.4), h: 0.32, r: 2.2 }, { k: "quest", ax: 2, c: V3(0, 0, 7.98), h: 0.26, r: 2.02 });
       const EVA_BOX = [];
       const ebox = (k, x0, x1, y0, y1, z0, z1, rz) => EVA_BOX.push({ k, c: V3((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), e: V3((x1 - x0) / 2, (y1 - y0) / 2, (z1 - z0) / 2), rz: rz || 0 });
       ebox("s0", TRUSS_X - 1.42, TRUSS_X + 1.45, TRUSS_Y - 1.42, TRUSS_Y + 1.5, -6.7, 6.7);
@@ -10202,6 +10242,8 @@
         for (let i = 0; i < 3; i++) { const z = s * (12.8 + i * 3.25); ebox(key, TRUSS_X - 10.7, TRUSS_X - 1.1, TRUSS_Y - 0.68, TRUSS_Y - 0.52, z - 1.56, z + 1.56, 0.18); }
         ebox(key, TRUSS_X - 2.1, TRUSS_X + 2.1, TRUSS_Y - 2.1, TRUSS_Y + 2.1, s * 29 - 0.34, s * 29 + 0.34);
       }
+      // (the power-box job: a box clamped on a stowage bracket either side of its slot)
+      for (const dz of [-1.75, 1.75]) ebox("struss", TRUSS_X - 0.08, TRUSS_X + 1.08, TRUSS_Y - 2.13, TRUSS_Y - 1.35, 12.1 + dz - 0.73, 12.1 + dz + 0.73);
       const EVA_CAP = [];   // the arm and the grab bars by the hatch: filled in when the walk starts
       // the outer hatch, once it has swung open: a disc on its hinge (kept in step with the door every frame)
       const EVA_DOOR = { c: V3(), n: V3(), on: false };
@@ -10278,95 +10320,222 @@
       const _ep = V3(), _en = V3();
       function evaClear(p) { let m = 9; for (const [dy, r] of EVA_BODY) m = Math.min(m, evaSDF(_ep.set(p.x, p.y + dy, p.z), _en) - r); return m; }
 
-      // three faults to fix (station frame)
+      // three faults to fix, each at a real work site. Where the job needs both hands a foot restraint (APFR) is
+      // plugged in beside it, so you work with your boots held; elsewhere one glove holds a handrail. The power tool
+      // rides on the front of your suit, spares wait bagged or clamped, and whatever comes off goes into a bag or
+      // onto a clamp: nothing is ever left floating. (Each site has its own frame at T.p, not rotated, in the
+      // station frame; site.pos is where your hips go, yaw the way you face, pitch how far you lean in.)
       const EVA_TASKS = [
-        { id: "cam", name: "broken camera", short: "Camera", where: "on the centre truss, above Destiny",
-          p: V3(TRUSS_X - 1.62, TRUSS_Y + 0.55, -3.0), stand: V3(TRUSS_X - 2.42, TRUSS_Y + 0.42, -2.78),
-          done: "Camera working again. Cameras on the truss let the team on the ground watch every spacewalk, docking and robot-arm move." },
+        { id: "cam", name: "broken camera", short: "Camera", where: "on the side of the centre truss, above Destiny",
+          p: V3(TRUSS_X - 1.87, TRUSS_Y - 0.4, -3.35), site: { pos: V3(-0.5, -0.23, 0), yaw: Math.PI / 2, pitch: 0, feet: true, boom: [V3(0.45, -1.0, 0)] },
+          view: { t: V3(-0.3, -0.05, 0.05), dir: V3(0.1, 0.45, 0.89), d: 2.3 },
+          done: "Camera working again. The old one stays zipped in its bag, which comes back inside with you. Cameras on the truss let the team on the ground watch every spacewalk, docking and robot-arm move." },
         { id: "pwr", name: "failed power box", short: "Power box", where: "under the starboard (right-hand) truss",
-          p: V3(TRUSS_X + 0.5, TRUSS_Y - 2.16, 12.1), stand: V3(TRUSS_X - 0.62, TRUSS_Y - 2.2, 12.1),
-          done: "New power box in. Boxes like this are called ORUs (Orbital Replacement Units): they are built to be swapped by a gloved hand in one go, and the broken one goes home to be repaired." },
+          p: V3(TRUSS_X + 0.5, TRUSS_Y - 2.16, 12.1), site: { pos: V3(-0.98, -0.1, 0), yaw: Math.PI / 2, pitch: 0, feet: false },
+          view: { t: V3(0.2, 0.25, 0), follow: true, dir: V3(-0.7, 0.35, 0.62), d: 2.8 },
+          done: "New power box in, and the failed one is clamped to the stowage bracket beside it until the robot arm takes it home on a supply ship. Boxes like this are called ORUs (Orbital Replacement Units): built to be swapped by gloved hands." },
         { id: "con", name: "loose cable connector", short: "Connector", where: "on the side of Destiny, the US lab",
-          p: V3(9.0, 0.72, -2.1), stand: V3(9.0, 0.6, -2.74),
-          done: "Connector tight again. Gloves are thick and stiff, so every bolt and plug outside is made big enough to grab, and every tool is tethered so it can't float away." },
+          p: V3(9.0, 0.72, -2.1), site: { pos: V3(0, -0.19, -0.6), yaw: 0, pitch: 0.35, feet: true, boom: [V3(0, -1.0, -0.12)] },
+          view: { t: V3(0.05, -0.05, -0.3), dir: V3(0.9, 0.3, -0.3), d: 1.9 },
+          done: "Connector locked in again. Gloves are thick and stiff, so every bolt and plug outside is made big enough to grab, and every tool is tethered so it can't float away." },
       ];
       const evaGroup = new THREE.Group();
       evaGroup.visible = false;
       station.add(evaGroup);
+      const evaMesh = (g, c, o) => { const m = new THREE.Mesh(g, std(c, Object.assign({ fresh: true }, o || {}))); m.castShadow = true; m.receiveShadow = true; return m; };
+      // a bar (a strap, a boom) from a to b
+      function barBetween(a, b, r, c, o) {
+        const d = new THREE.Vector3().subVectors(b, a), g = new THREE.CylinderGeometry(r, r, d.length(), 8);
+        g.applyMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(new THREE.Quaternion().setFromUnitVectors(V3(0, 1, 0), d.clone().normalize())));
+        g.translate((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2);
+        return evaMesh(g, c, o);
+      }
+      const _sq = new THREE.Quaternion(), _se = new THREE.Euler();
+      function siteQuat(yaw, pitch, out) { return (out || _sq).setFromEuler(_se.set(pitch, yaw, 0, "YXZ")); }
+      // the camera (old and new are the same model): a base flange with one captive bolt on an ear, the body,
+      // the lens looking along -z, and a gold grab handle on the back (the side you work from)
+      function makeEvaCam(dead) {
+        const cg = new THREE.Group();
+        cg.add(evaMesh(rboxAt(0.28, 0.02, 0.5, 0, -0.122, 0, 0.006), 0x9aa3b2, { metal: 0.4, rough: 0.4 }));
+        const body = evaMesh(rboxAt(0.28, 0.2, 0.24, 0, -0.01, 0, 0.03), dead ? 0xb9b6ad : 0xf6f7f9, { rough: 0.5 });
+        cg.add(body);
+        cg.add(evaMesh(cylAt(0.07, 0.08, 0.1, 16, 0, -0.01, -0.16, Math.PI / 2), 0x3d4450, { rough: 0.35, metal: 0.4 }));
+        const lens = new THREE.Mesh(new THREE.CircleGeometry(0.058, 18), new THREE.MeshBasicMaterial({ color: dead ? 0x14181f : 0x4fb8ff }));
+        lens.position.set(0, -0.01, -0.212); lens.rotation.y = Math.PI; cg.add(lens);
+        cg.add(evaMesh(boxAt(0.03, 0.03, 0.17, -0.18, 0.0, 0), 0xd9a441));
+        for (const z of [-0.07, 0.07]) cg.add(evaMesh(boxAt(0.045, 0.025, 0.025, -0.155, 0.0, z), 0xb8893a));
+        const bolt = evaMesh(cylAt(0.022, 0.022, 0.05, 8, 0, 0, 0), 0x9aa3b2, { metal: 0.6, rough: 0.3 });
+        bolt.position.set(-0.05, -0.11, -0.2); cg.add(bolt);
+        cg.userData = { body, lens, bolt };
+        return cg;
+      }
+      // a power box (ORU): two handles and the bolt that holds it, on the side you work from
+      function makeOru(c) {
+        const b = new THREE.Group();
+        b.add(evaMesh(rboxAt(1.12, 0.72, 1.42, 0, 0.41, 0, 0.05), c, { rough: 0.7 }));
+        for (const z of [-0.3, 0.3]) {
+          b.add(evaMesh(rboxAt(0.035, 0.36, 0.035, -0.625, 0.4, z, 0.012), 0xd9a441));
+          for (const y of [0.24, 0.56]) b.add(evaMesh(boxAt(0.07, 0.035, 0.035, -0.59, y, z), 0xb8893a));
+        }
+        const bolt = evaMesh(cylAt(0.03, 0.03, 0.05, 8, 0, 0, 0, 0, Math.PI / 2), 0x9aa3b2, { metal: 0.6, rough: 0.3 });
+        bolt.position.set(-0.585, 0.3, -0.55); b.add(bolt);
+        b.add(evaMesh(rboxAt(0.02, 0.16, 0.22, -0.565, 0.58, -0.52, 0.01), 0x3d434c));
+        b.userData = { bolt };
+        return b;
+      }
+      // a soft bag with one pocket and a flap, strapped on beside the job
+      function makeBag(g, at, sz) {
+        const bag = new THREE.Group(); bag.position.copy(at); g.add(bag);
+        const BM = 0xeeeae0, w = 0.56, d = 0.34, h = 0.28;
+        bag.add(evaMesh(boxAt(w, 0.02, d, 0, -h / 2, 0), BM, { rough: 0.9 }));
+        for (const [bw, bd, x, z] of [[w, 0.02, 0, -d / 2], [w, 0.02, 0, d / 2], [0.02, d, -w / 2, 0], [0.02, d, w / 2, 0]]) bag.add(evaMesh(boxAt(bw, h, bd, x, 0, z), BM, { rough: 0.9 }));
+        // the flap hinges on the outer long edge and folds back open
+        const flap = new THREE.Group(); flap.position.set(0, h / 2, sz * d / 2); bag.add(flap);
+        flap.add(evaMesh(boxAt(w, 0.015, d, 0, 0.008, -sz * d / 2), 0xdcd6c8, { rough: 0.9 }));
+        flap.userData.sz = sz;
+        g.add(barBetween(V3(at.x + 0.2, at.y - 0.1, at.z - sz * 0.17), V3(-0.05, -0.15, at.z * 0.5), 0.008, 0x3d434c));
+        return { bag, flap };
+      }
       {
         const ledG = new THREE.SphereGeometry(0.028, 10, 8);
-        const mk = (g, c, o) => { const m = new THREE.Mesh(g, std(c, Object.assign({ fresh: true }, o || {}))); m.castShadow = true; m.receiveShadow = true; return m; };
         for (const T of EVA_TASKS) {
           const g = new THREE.Group();
           g.position.copy(T.p);
           T.led = new THREE.Mesh(ledG, new THREE.MeshBasicMaterial({ color: 0xff3b30 }));
           if (T.id === "cam") {
-            // a pan-tilt camera on a bracket, looking back along the station; two bolts hold it on
-            g.add(mk(rboxAt(0.36, 0.1, 0.22, 0.2, -0.2, 0, 0.02), 0xc9ced6));
-            g.add(mk(cylAt(0.035, 0.035, 0.2, 8, 0.05, -0.12, 0), 0x8f98a3));
-            T.cg = new THREE.Group(); g.add(T.cg);
-            T.body = mk(rboxAt(0.38, 0.24, 0.26, -0.02, 0.06, 0, 0.04), 0xe9ebee, { rough: 0.5 });
-            T.cg.add(T.body);
-            T.cg.add(mk(cylAt(0.075, 0.085, 0.14, 16, -0.26, 0.06, 0, 0, Math.PI / 2), 0x3d4450, { rough: 0.35, metal: 0.4 }));
-            T.lens = new THREE.Mesh(new THREE.CircleGeometry(0.062, 18), new THREE.MeshBasicMaterial({ color: 0x14181f }));
-            T.lens.position.set(-0.335, 0.06, 0); T.lens.rotation.y = -Math.PI / 2;
-            T.cg.add(T.lens);
-            T.bolts = [-0.075, 0.075].map((z) => { const b = mk(cylAt(0.024, 0.024, 0.035, 6, 0, 0, 0), 0x9aa3b2, { metal: 0.6, rough: 0.3 }); b.position.set(0.12, -0.13, z); g.add(b); return b; });
-            T.led.position.set(0.0, 0.2, 0.09);
-            T.cg.add(T.led);
+            // the mounting plate on an arm out from the truss; the camera's flange sits on it, held by one bolt
+            g.add(evaMesh(boxAt(0.28, 0.07, 0.07, 0.31, -0.16, 0), 0xaeb6c2, { metal: 0.5, rough: 0.4 }));
+            g.add(evaMesh(boxAt(0.04, 0.3, 0.24, 0.47, -0.16, 0), 0xaeb6c2, { metal: 0.5, rough: 0.4 }));
+            g.add(evaMesh(rboxAt(0.34, 0.035, 0.56, 0, -0.15, 0, 0.01), 0xc9ced6, { metal: 0.4, rough: 0.4 }));
+            T.cg = makeEvaCam(true); g.add(T.cg);
+            T.cg2 = makeEvaCam(false); g.add(T.cg2);
+            // two bags, one either side of you: the empty one for the old camera, the other with the new one
+            T.bagA = makeBag(g, V3(-0.3, -0.2, -0.4), -1); T.bagB = makeBag(g, V3(-0.3, -0.2, 0.4), 1);
+            T.mount = V3(0, 0, 0);
+            T.pocketA = V3(-0.3, -0.198, -0.4); T.pocketB = V3(-0.3, -0.198, 0.4);
+            T.led.position.set(0.06, 0.11, 0.08);
           } else if (T.id === "pwr") {
-            // the dead box, hanging under the truss: scorched grey, a red fault light, a handle and its bolt on the
-            // side facing you; the new box waits clipped to the truss beside it
-            const box = (c, lit) => {
-              const b = new THREE.Group();
-              const body = mk(rboxAt(1.12, 0.72, 1.42, 0, 0.41, 0, 0.05), c, { rough: 0.7 }); b.add(body);
-              const handle = mk(boxAt(0.05, 0.05, 0.46, -0.6, 0.16, 0), 0xd9534f); b.add(handle);
-              for (const z of [-0.2, 0.2]) b.add(mk(boxAt(0.05, 0.05, 0.05, -0.585, 0.16, z), 0x8f98a3));
-              const bolt = mk(cylAt(0.03, 0.03, 0.04, 6, -0.575, 0.42, 0, 0, Math.PI / 2), 0x9aa3b2, { metal: 0.6, rough: 0.3 }); b.add(bolt);
-              b.userData = { body, handle, bolt };
-              return b;
-            };
-            T.box = box(0x7e858f); g.add(T.box);
-            T.box2 = box(0xf1f3f5); g.add(T.box2);
-            T.body = T.box.userData.body; T.handle = T.box.userData.handle;
+            // the dead box in its slot under the truss; the spare waits clamped on a stowage bracket on one side,
+            // and the empty bracket on the other side is where the dead one goes. A handrail runs along under the truss
+            T.box = makeOru(0x7e858f); g.add(T.box);
+            T.box2 = makeOru(0xf1f3f5); g.add(T.box2);
+            T.stows = [V3(0, 0, 1.75), V3(0, 0, -1.75)];
+            T.jaws = T.stows.map((s) => {
+              g.add(evaMesh(boxAt(0.9, 0.05, 1.2, s.x, 0.79, s.z), 0x8f98a3, { metal: 0.4, rough: 0.45 }));
+              return [-1, 1].map((sz) => {
+                const j = new THREE.Group(); j.position.set(s.x, 0.77, s.z + sz * 0.745);
+                j.add(evaMesh(boxAt(0.6, 0.24, 0.035, 0, -0.12, 0), 0x6c7480, { metal: 0.5, rough: 0.4 }));
+                j.add(evaMesh(cylAt(0.025, 0.025, 0.62, 8, 0, 0, 0, 0, Math.PI / 2), 0x8f98a3, { metal: 0.5, rough: 0.4 }));
+                j.userData.sz = sz; g.add(j); return j;
+              });
+            });
+            g.add(barBetween(V3(-0.76, 0.68, -2.55), V3(-0.76, 0.68, 2.55), 0.019, 0xd9a441));
+            for (const z of [-2.45, -0.9, 0.9, 2.45]) g.add(evaMesh(boxAt(0.035, 0.1, 0.035, -0.76, 0.74, z), 0xb8893a));
+            T.rail = { x: -0.76, y: 0.68 };
             T.led.position.set(-0.575, 0.62, 0.45);
-            T.slotOut = V3(0, -0.55, 0); T.stowA = V3(0, -0.62, 1.75); T.stowB = V3(0, -0.62, -1.75);
           } else {
-            // a connector plate on the hull, with its cable floating loose
-            g.add(mk(rboxAt(0.36, 0.26, 0.05, 0, 0, 0.0, 0.015), 0xb7bec8));
-            const curve = new THREE.CatmullRomCurve3([V3(0, 0, -0.04), V3(0.1, -0.12, -0.25), V3(0.32, -0.28, -0.42), V3(0.55, -0.22, -0.5)]);
-            T.cable = mk(new THREE.TubeGeometry(curve, 20, 0.022, 6, false), 0x2b2f36);
+            // a connector plate on the hull, with its cable floating loose; a handrail beside it
+            g.add(evaMesh(rboxAt(0.36, 0.26, 0.05, 0, 0, 0.0, 0.015), 0xb7bec8));
+            T.cable = evaMesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([V3(0, 0, -0.04), V3(0.1, -0.12, -0.25)]), 20, 0.022, 6, false), 0x2b2f36);
             g.add(T.cable);
-            T.plug = mk(cylAt(0.045, 0.045, 0.12, 10, 0, 0, 0, Math.PI / 2), 0xf2c14e);
-            T.plug.add(mk(cylAt(0.052, 0.052, 0.03, 10, 0, 0, 0.045, Math.PI / 2), 0x8f98a3, { metal: 0.5 }));
-            T.plugHome = V3(0.55, -0.22, -0.5); T.socket = V3(0.06, 0.02, -0.085); T.anchor = V3(-0.14, -0.1, -0.03);
+            T.plug = evaMesh(cylAt(0.045, 0.045, 0.12, 10, 0, 0, 0, Math.PI / 2), 0xf2c14e);
+            T.collar = evaMesh(cylAt(0.054, 0.054, 0.03, 10, 0, 0, 0.045, Math.PI / 2), 0x8f98a3, { metal: 0.5 });
+            T.collar.add(evaMesh(boxAt(0.024, 0.03, 0.03, 0.06, 0, 0.045), 0x5b6470));
+            T.plug.add(T.collar);
+            T.plugHome = V3(0.3, -0.2, -0.3); T.socket = V3(0.06, 0.02, -0.085); T.ready = V3(0.06, 0.02, -0.21); T.anchor = V3(-0.14, -0.1, -0.03);
             T.plug.position.copy(T.plugHome);
             g.add(T.plug);
-            g.add(mk(cylAt(0.05, 0.05, 0.03, 12, T.socket.x, T.socket.y, -0.035, Math.PI / 2), 0x5b6470));
-            const curve2 = new THREE.CatmullRomCurve3([V3(0, 0, -0.04), V3(0.02, -0.02, -0.08), V3(0.05, -0.08, -0.1), V3(0.2, -0.35, -0.08)]);
-            T.cable2 = mk(new THREE.TubeGeometry(curve2, 12, 0.022, 6, false), 0x2b2f36);
-            T.cable2.visible = false;
-            g.add(T.cable2);
+            g.add(evaMesh(cylAt(0.05, 0.05, 0.03, 12, T.socket.x, T.socket.y, -0.035, Math.PI / 2), 0x5b6470));
+            g.add(barBetween(V3(-0.46, 0.0, -0.08), V3(-0.2, 0.0, -0.08), 0.019, 0xd9a441));
+            for (const x of [-0.44, -0.22]) g.add(evaMesh(boxAt(0.035, 0.035, 0.08, x, 0.0, -0.04), 0xb8893a));
+            T.rail = V3(-0.28, 0.0, -0.08);
             T.led.position.set(-0.12, 0.08, -0.04);
           }
+          // the foot restraint: boot plates on a turntable, a post, and a boom to a socket on the structure
+          if (T.site.feet) {
+            const q = siteQuat(T.site.yaw, T.site.pitch, new THREE.Quaternion());
+            const sole = T.site.pos.clone().add(V3(0, -0.715, 0).applyQuaternion(q)), up = V3(0, 1, 0).applyQuaternion(q);
+            const pf = new THREE.Group(); pf.position.copy(sole); pf.quaternion.copy(q); g.add(pf);
+            for (const sx of [-1, 1]) pf.add(evaMesh(rboxAt(0.12, 0.03, 0.32, sx * 0.085, -0.015, 0.03, 0.01), 0x8f98a3, { metal: 0.4, rough: 0.5 }));
+            for (const sx of [-1, 1]) pf.add(evaMesh(boxAt(0.12, 0.05, 0.04, sx * 0.085, 0.02, 0.12), 0xd9a441));
+            pf.add(evaMesh(cylAt(0.16, 0.16, 0.04, 20, 0, -0.05, 0), 0x6c7480, { metal: 0.5, rough: 0.4 }));
+            const post = sole.clone().addScaledVector(up, -0.2);
+            g.add(barBetween(sole.clone().addScaledVector(up, -0.06), post, 0.035, 0xaeb6c2, { metal: 0.5, rough: 0.4 }));
+            let a = post;
+            for (const b of T.site.boom) { g.add(barBetween(a, b, 0.032, 0xaeb6c2, { metal: 0.5, rough: 0.4 })); a = b; }
+            g.add(evaMesh(cylAt(0.06, 0.06, 0.08, 12, a.x, a.y, a.z), 0x6c7480));
+          }
           g.add(T.led);
-          // a soft pulsing ring that marks the job (seen through anything, so you can find it)
+          // a soft pulsing ring on the spot to go to (seen through anything, so you can find it)
           T.ring = new THREE.Sprite(new THREE.SpriteMaterial({ map: ringTex(), color: 0xffb547, transparent: true, depthTest: false, depthWrite: false, opacity: 0.7 }));
           T.ring.scale.setScalar(0.8);
           T.ring.renderOrder = 5;
+          T.ring.position.copy(T.site.pos).add(V3(0, 0.15, 0));
           g.add(T.ring);
           T.g = g;
           evaGroup.add(g);
-          // a label that follows it (and sticks to the screen edge when it is out of view)
           T.tag = document.createElement("div");
           T.tag.className = "evatag";
           $("tagLayer").appendChild(T.tag);
         }
-        // the hook on the hatch
-        const hook = mk(new THREE.TorusGeometry(0.07, 0.016, 6, 14), 0xc9ced6, { metal: 0.6, rough: 0.35 });
+        // the tether reel's hook, round the gold grab bar beside the hatch (moved to whichever ring you clip it to)
+        const hook = evaMesh(new THREE.TorusGeometry(0.05, 0.012, 8, 16), 0xc9ced6, { metal: 0.6, rough: 0.35 });
+        hook.add(evaMesh(rboxAt(0.07, 0.09, 0.05, 0.085, 0, 0, 0.015), 0x6c7480, { metal: 0.4, rough: 0.45 }));
         hook.position.copy(EVA_ANCHOR); hook.rotation.x = Math.PI / 2;
         evaGroup.add(hook);
         evaGroup.userData.hook = hook;
+      }
+      // where else you can clip your tether: rings on short handrails along the top of each module and on the truss
+      // (real spacewalkers move their hook along as they go, clipping the new one before unclipping the old)
+      // tether rings: Quest's reel by the hatch, then one on a handrail along the side of each module (on whichever
+      // side is clear, chosen when you go out) and on the face of each truss: you float beside it, ring in reach
+      const EVA_HOOKS = [{ id: "quest", name: "Quest's hatch", p: EVA_ANCHOR.clone(), rail: null, body: null }];
+      function hookPlace(H, c) {
+        H.p = c.p.clone(); H.n = c.n.clone();
+        H.rail = [H.p.clone().addScaledVector(H.along, -0.35), H.p.clone().addScaledVector(H.along, 0.35)];
+        H.body = H.p.clone().addScaledVector(H.n, 0.45);
+        const g = H.g; while (g.children.length) g.remove(g.children[0]);
+        g.add(barBetween(H.rail[0], H.rail[1], 0.019, 0xd9a441));
+        for (const e of H.rail) g.add(barBetween(e, e.clone().addScaledVector(H.n, -0.11), 0.014, 0xb8893a));
+        const ring = evaMesh(new THREE.TorusGeometry(0.04, 0.009, 6, 14), 0xff9f1c, { metal: 0.4, rough: 0.4 });
+        ring.position.copy(H.p); ring.lookAt(H.p.clone().add(H.along)); g.add(ring);
+      }
+      {
+        const add = (id, name, along, cands, k) => {
+          const H = { id, name, along, cands, k, g: new THREE.Group() };
+          evaGroup.add(H.g); hookPlace(H, cands[0]); EVA_HOOKS.push(H);
+        };
+        for (const k of ["zvezda", "zarya", "unity", "destiny", "harmony", "kibo", "columbus"]) {
+          const m = COMP[k]; if (!m || !m.r) continue;
+          const c = V3(...m.c), along = m.axis === "x" ? V3(1, 0, 0) : V3(0, 0, 1);
+          if (k === "destiny") c.x -= 1.8;
+          // (on the gold handrail a little below the side of the hull, either side)
+          const R = m.r + 0.11, a = 1.95, cands = [];
+          for (const sd of [1, -1]) {
+            const side = m.axis === "x" ? V3(0, 0, sd) : V3(sd, 0, 0);
+            const n = side.clone().multiplyScalar(Math.sin(a)).add(V3(0, Math.cos(a), 0));
+            cands.push({ p: c.clone().addScaledVector(n, R), n });
+          }
+          add(k, m.name, along, cands, k);
+        }
+        add("struss", "the starboard truss", V3(0, 0, 1), [{ p: V3(TRUSS_X - 1.5, TRUSS_Y - 1.0, 9.5), n: V3(-1, 0, 0) }], "struss");
+        add("ptruss", "the port truss", V3(0, 0, 1), [{ p: V3(TRUSS_X - 1.5, TRUSS_Y - 1.0, -9.5), n: V3(-1, 0, 0) }], "ptruss");
+      }
+      // each module's ring goes on the side with room to float beside it (not where another module is)
+      function hookSides() {
+        EVA_HOOKS[0].body = OUT_SPOT.clone();
+        for (const H of EVA_HOOKS) {
+          if (!H.cands) continue;
+          H.g.visible = !H.k || S.placed.has(H.k);
+          if (H.cands.length < 2) continue;
+          let best = null, bs = -1e9;
+          for (const c of H.cands) {
+            const b = c.p.clone().addScaledVector(c.n, 0.45);
+            let sc = 1e9; for (const [dy, r] of EVA_BODY) sc = Math.min(sc, evaSDF(V3(b.x, b.y + dy, b.z), V3()) - r);
+            if (sc > bs + 0.05) { bs = sc; best = c; }
+          }
+          hookPlace(H, best);
+        }
       }
       function ringTex() {
         if (ringTex.t) return ringTex.t;
@@ -10378,11 +10547,11 @@
         return ringTex.t;
       }
       // the safety tether: a real rope (a chain of points that keeps its shape from frame to frame), floating in
-      // loose curves with no gravity, bending round anything it touches; drawn as one smooth tube
-      const ROPE_N = 64, ROPE_R = 0.014, ROPE_S = 6;
+      // loose curves with no gravity, bending round anything it touches; drawn as one smooth tube through its points
+      const ROPE_N = 96, ROPE_R = 0.012, ROPE_S = 6, ROPE_SUB = 3, ROPE_M = (ROPE_N - 1) * ROPE_SUB + 1;
       const tether = (() => {
-        const pos = new Float32Array(ROPE_N * ROPE_S * 3), nor = new Float32Array(ROPE_N * ROPE_S * 3), idx = [];
-        for (let i = 0; i + 1 < ROPE_N; i++) for (let j = 0; j < ROPE_S; j++) {
+        const pos = new Float32Array(ROPE_M * ROPE_S * 3), nor = new Float32Array(ROPE_M * ROPE_S * 3), idx = [];
+        for (let i = 0; i + 1 < ROPE_M; i++) for (let j = 0; j < ROPE_S; j++) {
           const a = i * ROPE_S + j, b = i * ROPE_S + ((j + 1) % ROPE_S), c = a + ROPE_S, d = b + ROPE_S;
           idx.push(a, c, b, b, c, d);
         }
@@ -10397,7 +10566,7 @@
       station.add(tether);
       const _tm = new THREE.Matrix4(), _tq = new THREE.Quaternion(), _ts = V3(), _ta = V3(), _tb = V3(), _tc = V3(), _td = V3(), _t1 = V3(), _t2 = V3(), _tsc = V3(), _tmid = V3(), _tlc = V3();
       function lineClear(a, b, rad) {
-        const L = a.distanceTo(b), n = Math.max(2, Math.ceil(L / 0.35));
+        const L = a.distanceTo(b), n = Math.max(2, Math.ceil(L / 0.3));
         for (let i = 1; i < n; i++) if (evaSDF(_tlc.lerpVectors(a, b, i / n), _en) < rad) return false;
         return true;
       }
@@ -10406,23 +10575,15 @@
         for (let i = 1; i < E.chain.length; i++) L += E.chain[i - 1].distanceTo(E.chain[i]);
         return L + E.chain[E.chain.length - 1].distanceTo(to);
       }
+      // the line the tether has to follow: the hook, the corners it is wrapped round, then you. A corner that is no
+      // longer needed (the straight line past it is clear) drops out, so it never keeps a detour you have undone
       function tetherChain(E, waist) {
         const ch = E.chain;
         while (ch.length > 1 && lineClear(ch[ch.length - 2], waist, 0.06)) ch.pop();
-        if (!lineClear(ch[ch.length - 1], waist, 0.03) && E.lastWaist && ch.length < 8) ch.push(E.lastWaist.clone());
+        for (let i = 1; i < ch.length - 1; ) { if (lineClear(ch[i - 1], ch[i + 1], 0.06)) ch.splice(i, 1); else i++; }
+        if (!lineClear(ch[ch.length - 1], waist, 0.03) && E.lastWaist && ch.length < 14) ch.push(E.lastWaist.clone());
         E.lastWaist = (E.lastWaist || V3()).copy(waist);
         return tetherLen(E, waist);
-      }
-      function updateTether(E, waist) {
-        const ch = E.chain;
-        // unwrap when the line no longer needs the last corner; wrap round a corner it now meets
-        while (ch.length > 1 && lineClear(ch[ch.length - 2], waist, 0.06)) ch.pop();
-        if (!lineClear(ch[ch.length - 1], waist, 0.03) && E.lastWaist && ch.length < 8) ch.push(E.lastWaist.clone());
-        E.lastWaist = (E.lastWaist || V3()).copy(waist);
-        const used = tetherLen(E, waist);
-        ropeStep(E, waist, used);
-        ropeDraw(E.rope);
-        return used;
       }
       // lay a fresh rope along the tether's path (the hook, any corners, then the waist)
       function ropeInit(E, waist) {
@@ -10436,13 +10597,13 @@
           const p = pts[k - 1].clone().lerp(pts[k], f);
           P.push(p); Q.push(p.clone());
         }
-        E.rope = { P, Q, L: tot * 1.05 + 0.4, w: waist.clone() };
+        E.rope = { P, Q, L: tot * 1.08 + 0.5, w: waist.clone() };
       }
       const _rn = V3(), _rd = V3();
       // the spacewalker's own body, so the rope drapes round the suit and never through it: the backpack (with
       // the jet pack under it) and the torso in the chest's own frame, the helmet, and a capsule down each arm and
       // leg; read from the figure once a frame
-      const RB = { m: null, inv: new THREE.Matrix4(), mid: V3(), head: V3(), back: V3(), caps: [] };
+      const RB = { m: null, inv: new THREE.Matrix4(), mid: V3(), head: V3(), back: V3(), out: V3(), caps: [] };
       for (let i = 0; i < 8; i++) RB.caps.push({ a: V3(), b: V3(), r: 0 });
       function ropeBody() {
         const F = evaFig;
@@ -10450,6 +10611,8 @@
         RB.mid.set(0, 0.05, -0.1).applyMatrix4(RB.m);
         F.helmet.getWorldPosition(RB.head);
         RB.back.set(0, 0, -1).transformDirection(RB.m);
+        // (the ring is low on your side: the line leaves it outwards and a little down and forward)
+        RB.out.set(-0.85, -0.35, 0.3).normalize().transformDirection(RB.m);
         let k = 0;
         const cap = (o1, o2, r, ext) => {
           const C = RB.caps[k++]; o1.getWorldPosition(C.a); o2.getWorldPosition(C.b); C.r = r;
@@ -10502,15 +10665,19 @@
         if (d < m) { P[i].addScaledVector(_rn, m - d); Q[i].addScaledVector(_rn, (m - d) * 0.8); }
         return d;
       }
-      const _rmid = V3();
-      function ropeStep(E, waist, used) {
+      const _rmid = V3(), _rsm = V3();
+      // one frame of the rope. Its end at the hook is P[0], the end at your waist ring P[n-1] ("end": where that
+      // end is, which is your hand while you clip it on)
+      function ropeStep(E, end, used) {
+        const waist = end;
         // a fresh rope at the start, or if you were moved in one go (a reset, or a long frame)
         if (!E.rope || E.rope.w.distanceTo(waist) > 0.8) ropeInit(E, waist);
         E.rope.w.copy(waist);
         const R = E.rope, P = R.P, Q = R.Q, n = ROPE_N;
-        // the rope pays out from a reel: a little slack beyond the path it has to follow, never past its full length
-        const want = Math.min(EVA_TETHER + 0.6, used * 1.06 + 0.45);
-        R.L += clamp(want - R.L, -1.5 * 0.05, 3 * 0.05);
+        // the rope pays out from its reel at the hook: always some slack beyond the path it has to follow (so it
+        // floats in loose curves and never jerks you), never past its full length
+        const want = Math.min(EVA_TETHER + 0.4, used * 1.1 + 0.9);
+        R.L += clamp(want - R.L, -0.9 * 0.05, 3 * 0.05);
         const seg = R.L / (n - 1), t = E.t;
         evaDoorSync();
         ropeBody();
@@ -10527,7 +10694,9 @@
             p.z += 0.00012 * Math.cos(t * 0.33 + i * 0.31);
           }
           P[0].copy(E.chain[0]); P[n - 1].copy(waist);
-          // (which points are anywhere near the station this step: only those need checking on every pass)
+          // a webbing line is a little stiff: each point eases towards the middle of its neighbours, so the
+          // rope bends in smooth curves instead of kinking at points
+          for (let i = 1; i < n - 1; i++) { _rsm.addVectors(P[i - 1], P[i + 1]).multiplyScalar(0.5); P[i].lerp(_rsm, 0.12); }
           for (let i = 1; i < n - 1; i++) far[i] = evaSDF(P[i], _rn);
           for (let it = 0; it < 14; it++) {
             for (let i = 0; i < n - 1; i++) {
@@ -10540,14 +10709,9 @@
               const wa = i === 0 ? 0 : i + 1 === n - 1 ? 1 : 0.5, wb = i + 1 === n - 1 ? 0 : i === 0 ? 1 : 0.5;
               a.addScaledVector(_rd, diff * wa); b.addScaledVector(_rd, -diff * wb);
             }
-            // it leaves the ring on the backpack outwards, not back into the pack
-            {
-              const a = P[n - 2];
-              _rd.copy(waist).addScaledVector(RB.back, Math.min(seg, 0.14));
-              a.lerp(_rd, 0.55);
-            }
-            // never through the suit, and never through the station: every pass for the points touching it, every
-            // other pass (and the last) for those merely near it
+            // it leaves the ring at your side outwards, not back across you
+            { const a = P[n - 2]; _rd.copy(waist).addScaledVector(RB.out, Math.min(seg, 0.12)); a.lerp(_rd, 0.55); }
+            // never through the suit, and never through the station
             const stn = it % 2 === 1 || it === 13;
             for (let i = 1; i < n - 1; i++) {
               const mv = ropeBodyPush(P[i]);
@@ -10566,14 +10730,28 @@
           }
         }
       }
-      // the tube: rings round each point, turned smoothly along the rope (no twisting)
+      // the tube: a smooth curve through the rope's points (three rings per piece), turned smoothly along the
+      // rope (no twisting)
       const _rT = V3(), _rN = V3(), _rB = V3(), _rU = V3(0, 1, 0);
+      const ROPE_C = []; for (let i = 0; i < ROPE_M; i++) ROPE_C.push(V3());
       function ropeDraw(R) {
-        const P = R.P, pos = tether.geometry.attributes.position.array, nor = tether.geometry.attributes.normal.array;
+        const P = R.P, C = ROPE_C, pos = tether.geometry.attributes.position.array, nor = tether.geometry.attributes.normal.array;
+        for (let i = 0; i < ROPE_N - 1; i++) {
+          const p0 = P[Math.max(0, i - 1)], p1 = P[i], p2 = P[i + 1], p3 = P[Math.min(ROPE_N - 1, i + 2)];
+          for (let s = 0; s < ROPE_SUB; s++) {
+            const u = s / ROPE_SUB, u2 = u * u, u3 = u2 * u, o = C[i * ROPE_SUB + s];
+            o.set(0, 0, 0)
+              .addScaledVector(p0, -0.5 * u3 + u2 - 0.5 * u)
+              .addScaledVector(p1, 1.5 * u3 - 2.5 * u2 + 1)
+              .addScaledVector(p2, -1.5 * u3 + 2 * u2 + 0.5 * u)
+              .addScaledVector(p3, 0.5 * u3 - 0.5 * u2);
+          }
+        }
+        C[ROPE_M - 1].copy(P[ROPE_N - 1]);
         _rN.set(0, 0, 0);
-        for (let i = 0; i < ROPE_N; i++) {
-          _rT.subVectors(P[Math.min(ROPE_N - 1, i + 1)], P[Math.max(0, i - 1)]);
-          if (_rT.lengthSq() < 1e-10) _rT.set(1, 0, 0); _rT.normalize();
+        for (let i = 0; i < ROPE_M; i++) {
+          _rT.subVectors(C[Math.min(ROPE_M - 1, i + 1)], C[Math.max(0, i - 1)]);
+          if (_rT.lengthSq() < 1e-12) _rT.set(1, 0, 0); _rT.normalize();
           if (i === 0 || _rN.lengthSq() < 1e-6) { _rN.crossVectors(_rT, Math.abs(_rT.y) < 0.9 ? _rU : _rB.set(1, 0, 0)); }
           _rN.addScaledVector(_rT, -_rN.dot(_rT));
           if (_rN.lengthSq() < 1e-8) _rN.crossVectors(_rT, _rU);
@@ -10583,13 +10761,21 @@
             const an = (j / ROPE_S) * TAU, c = Math.cos(an), sn = Math.sin(an), o = (i * ROPE_S + j) * 3;
             const nx = _rN.x * c + _rB.x * sn, ny = _rN.y * c + _rB.y * sn, nz = _rN.z * c + _rB.z * sn;
             nor[o] = nx; nor[o + 1] = ny; nor[o + 2] = nz;
-            pos[o] = P[i].x + nx * ROPE_R; pos[o + 1] = P[i].y + ny * ROPE_R; pos[o + 2] = P[i].z + nz * ROPE_R;
+            pos[o] = C[i].x + nx * ROPE_R; pos[o + 1] = C[i].y + ny * ROPE_R; pos[o + 2] = C[i].z + nz * ROPE_R;
           }
         }
         tether.geometry.attributes.position.needsUpdate = true;
         tether.geometry.attributes.normal.needsUpdate = true;
       }
-
+      // move the tether's hook (and reel) to a ring: the rope starts again from there
+      function setHook(E, H) {
+        E.hookId = H.id; E.chain = [H.p.clone()]; E.rope = null; E.lastWaist = null;
+        const hk = evaGroup.userData.hook;
+        hk.position.copy(H.p);
+        // (the hook's ring goes round the rail it hangs on)
+        if (H.rail) hk.quaternion.setFromUnitVectors(V3(0, 0, 1), _tb.subVectors(H.rail[1], H.rail[0]).normalize());
+        else hk.rotation.set(Math.PI / 2, 0, 0);
+      }
 
       /* ---- getting out: suit up, pre-breathe, the crew lock, depress, the hatch, the tether, out ---- */
       (() => {
@@ -10644,26 +10830,129 @@
       $("stage").appendChild(helmetHud);
       const EG_STEPS = ["Suit on", "Helmet on", "Pre-breathe", "Crew lock", "Depress", "Hatch & tether"];
       const EG = [
-        { t: 0, s: 0, cap: "First the cooling underwear (cool water runs through thin tubes, or you would overheat), then the suit's lower half." },
-        { t: 2.0, s: 0, cap: "The hard upper half hangs on the wall: you float up into it from below, arms first." },
-        { t: 3.0, s: 1, cap: "Gloves on, then the helmet. It locks onto the neck ring with a click, and the suit is airtight." },
-        { t: 5.2, s: 2, cap: "Breathe pure oxygen to wash nitrogen out of your blood (hours, in real life). Otherwise, in the low-pressure suit it would fizz out like a shaken drink: \"the bends\"." },
-        { t: 7.0, s: 3, cap: "Push off from the wall and float head first through the hatchway into the crew lock, the small room between the station and space." },
-        { t: 10.3, s: 3, cap: "The hatch behind you swings shut and is sealed, so the rest of the station keeps its air." },
-        { t: 11.3, s: 4, cap: "Depress: pumps take the air back into the station to save it, a pause at 5 psi to check for leaks, then a valve vents the last of it to space." },
-        { t: 14.5, s: 5, cap: "Vacuum outside and in. The outer hatch swings open, and out you go, hand over hand." },
-        { t: 20.6, s: 5, cap: "Clip your safety tether to the ring beside the hatch. Its reel pays out behind you as you go, up to 22 m." },
-        { t: 22.0, s: 6, cap: "You are outside, 400 km above the Earth. Over to you!" },
+        { t: 0, s: 0, cap: "Your suit hangs on the wall. Unhook it and float it out into the room. Under it goes the cooling underwear: cool water runs through thin tubes, or you would overheat." },
+        { t: 1.1, s: 0, cap: "Into the suit from below: legs into the lower half, then up into the hard upper half, arms in." },
+        { t: 2.7, s: 1, cap: "Gloves on, then the helmet: up over your head and down onto the neck ring, where it locks with a click. The suit is airtight." },
+        { t: 5.6, s: 2, cap: "Breathe pure oxygen to wash nitrogen out of your blood (hours, in real life). Otherwise, in the low-pressure suit it would fizz out like a shaken drink: \"the bends\"." },
+        { t: 7.0, s: 3, cap: "Push off and float head first through the hatchway into the crew lock, the small room between the station and space." },
+        { t: 10.4, s: 3, cap: "The hatch behind you swings shut and is sealed, so the rest of the station keeps its air." },
+        { t: 11.4, s: 4, cap: "Depress: pumps take the air back into the station to save it, a pause at 5 psi to check for leaks, then a valve vents the last of it to space." },
+        { t: 14.0, s: 5, cap: "Vacuum outside and in. Unlock the outer hatch and pull it open: it swings in, into the crew lock. Then push open the thermal cover outside it, and out you go, head first." },
+        { t: 21.6, s: 5, cap: "Your safety tether's reel hangs on the gold bar beside the hatch: take its hook and clip it to the ring at your waist. It pays out up to " + EVA_TETHER + " m (85 ft) as you go." },
+        { t: 24.1, s: 6, cap: "You are outside, 400 km above the Earth. Over to you!" },
       ];
-      const EG_END = 23.4, EG_DIPS = [2.55, 8.0, 14.5];
+      const EG_END = 25.2, EG_DIPS = [2.6, 8.7, 19.7];
+      const IG_STEPS = ["Unclip", "Crew lock", "Hatch shut", "Repress", "Inside", "Suit off"];
+      const IG = [
+        { t: 0, s: 0, cap: "Back at the hatch. Unclip the tether from your waist ring and hook it back on its reel by the hatch." },
+        { t: 2.8, s: 1, cap: "Head first in through the hatch into the crew lock." },
+        { t: 7.6, s: 2, cap: "Turn round, pull the thermal cover shut, then swing the outer hatch closed and lock it airtight." },
+        { t: 14.4, s: 3, cap: "Repress: air flows back in from the station until the crew lock is at cabin pressure again, 14.7 psi." },
+        { t: 16.6, s: 4, cap: "Open the inner hatch and float back into the equipment lock." },
+        { t: 21.0, s: 5, cap: "Helmet off and out of the suit. It goes back on its wall mount to be dried out and checked." },
+      ];
+      const IG_END = 26.0, IG_DIPS = [5.3, 18.8, 23.3];
       // the hatch between the equipment lock and the crew lock: shut for the whole walk (the crew lock is in vacuum)
       const QLOCK = PASS.find((P) => P.a === "quest" && P.b === "quest");
       function qlockOpen(on, instant) { if (!QLOCK) return; QLOCK.doors.forEach((h) => h.setOpen(on, instant)); if (instant) refreshDoorObst(); }
-      const _egA = V3(), _egB = V3(), _egC = V3(), _egT = V3();
+      const _egA = V3(), _egB = V3(), _egC = V3(), _egT = V3(), _egN = V3(), _egQ = new THREE.Quaternion();
+      // your suit on its wall mount, and the spot out in the room where you put it on (clear of the wall)
+      const SUW = { p: null, ry: 0 };
+      function suitHome() { const R = PIECES.quest.suitA[1].root; if (!SUW.p) { SUW.p = R.position.clone(); SUW.ry = R.rotation.y; } return SUW; }
+      function suitSpot() { const W = suitHome(); return W.p.clone().add(V3(Math.sin(W.ry), 0, Math.cos(W.ry)).multiplyScalar(0.42)); }
+      const OUT_SPOT = V3(0.62, -0.15, 8.62);
+      // the outer hatch itself: it closes the end of the crew lock and swings in, into it (outside it, at the end of
+      // a short hatchway, is a thermal cover that swings out). Its handle, and how far it is open (radians)
+      const QHATCH = { H: null, hc: null, hl: null, hr: null, n: null };
+      function qHatch(a) {
+        if (!QHATCH.H) {
+          const s = SEALED.find((x) => x.m === "quest"); QHATCH.H = s && s.h;
+          if (!QHATCH.H) return null;
+          const P = QHATCH.H.pivot; P.rotation.y = 0; P.updateWorldMatrix(true, false);
+          const w = (x, z) => P.worldToLocal(station.localToWorld(V3(x, HATCH_Y, z)));
+          QHATCH.hc = w(0, 7.58); QHATCH.hl = w(-0.1, 7.58); QHATCH.hr = w(0.1, 7.58); QHATCH.n = w(0, 7.68).sub(QHATCH.hc).normalize();
+          // (its free edge, where you hold it to swing it: two grips, one above the other)
+          const w2 = (x, y, z) => P.worldToLocal(station.localToWorld(V3(x, y, z)));
+          QHATCH.eHi = w2(0.57, HATCH_Y + 0.24, 7.6); QHATCH.eLo = w2(0.57, HATCH_Y + 0.0, 7.6); QHATCH.eMid = w2(0.57, HATCH_Y + 0.12, 7.6);
+        }
+        const H = QHATCH.H;
+        if (a != null) { H.ang = H.want = 0; H.pivot.rotation.y = -H.fold * a; H.pivot.updateWorldMatrix(true, false); }
+        return H;
+      }
+      // where you float to swing the outer hatch, open a (radians): beyond its free edge, just out of its sweep, a
+      // little ahead of it, facing the edge you hold. The leaf turns on its hinge without ever touching you
+      const _lbH = V3(), _lbE = V3();
+      function leafDirAt(a) {
+        const P = QHATCH.H.pivot, r = P.rotation.y;
+        P.rotation.y = -QHATCH.H.fold * a; P.updateWorldMatrix(true, false);
+        station.worldToLocal(P.getWorldPosition(_lbH));
+        const d = station.worldToLocal(P.localToWorld(_lbE.copy(QHATCH.eMid))).sub(_lbH); d.y = 0; const len = d.length(); d.normalize();
+        P.rotation.y = r; P.updateWorldMatrix(true, false);
+        return { d: d.clone(), len, h: _lbH.clone() };
+      }
+      function leafBody(a) {
+        if (!qHatch()) return { p: V3(0.3, -0.3, 6.3), yaw: 0 };
+        const A = leafDirAt(a), B = leafDirAt(a + 0.26);
+        const p = B.h.clone().addScaledVector(B.d, A.len + 0.24); p.y = -0.2;
+        const hand = A.h.clone().addScaledVector(A.d, A.len - 0.02);
+        return { p, yaw: Math.atan2(hand.x - p.x, hand.z - p.z) };
+      }
+      function hatchEdgeHands() {
+        const H = qHatch(); if (!H) return;
+        const P = H.pivot;
+        P.getWorldPosition(_lbH);
+        const m = P.localToWorld(_lbE.copy(QHATCH.eMid)), n = _lbH.clone().sub(m); n.y = 0; n.normalize();
+        evaGripW(0, P.localToWorld(QHATCH.eLo.clone()), n, 1.0);
+        evaGripW(1, P.localToWorld(QHATCH.eHi.clone()), n, 1.0);
+      }
+  // just outside the hatch, by the gold bar the tether reel hangs on
+      const wrapA = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+      // the body's path through each sequence: where the hips are, which way you face and lean, and the pose
+      function egKeys() {
+        const S1 = suitSpot(), sy = suitHome().ry, L0 = leafBody(0), L1 = leafBody(1.15);
+        return [
+          { t: 2.6, p: S1, yaw: sy, pitch: 0, pose: "stand" }, { t: 6.9, p: S1, yaw: sy, pitch: 0, pose: "press" },
+          { t: 8.2, p: V3(0.05, -0.39, 4.25), yaw: 0, pitch: 1.45, pose: "evaFly" }, { t: 10.1, p: V3(0.15, -0.39, 6.2), yaw: 0, pitch: 1.45, pose: "evaFly" },
+          { t: 11.0, p: V3(0.3, -0.25, 6.35), yaw: 0, pitch: 0, pose: "float" }, { t: 13.4, p: V3(0.3, -0.25, 6.35), yaw: 0, pitch: 0, pose: "press" },
+          // (the outer hatch opens inwards: hold its free edge and swing it in, keeping just ahead of it and out of its way)
+          { t: 14.2, p: L0.p, yaw: L0.yaw, pitch: 0.2, pose: "reach" }, { t: 15.6, p: L1.p, yaw: L1.yaw, pitch: 0.2, pose: "reach" },
+          { t: 16.0, p: L1.p.clone().add(V3(0.1, 0, -0.35)), yaw: L1.yaw, pitch: 0, pose: "float" }, { t: 16.6, p: V3(0.3, -0.22, 6.0), yaw: 0, pitch: 0, pose: "float" },
+          // (then head first into the hatchway, arms ahead to the thermal cover at its far end)
+          { t: 17.6, p: V3(0.05, -0.32, 7.45), yaw: 0, pitch: 1.45, pose: "reach" }, { t: 18.6, p: V3(0.05, -0.32, 7.45), yaw: 0, pitch: 1.45, pose: "float" },
+          { t: 20.4, p: V3(0.1, -0.39, 9.45), yaw: 0, pitch: 1.45, pose: "evaFly" },
+          { t: 21.7, p: V3(0.12, -0.2, 9.45), yaw: -Math.PI, pitch: 0.25, pose: "float" }, { t: 22.7, p: OUT_SPOT, yaw: -Math.PI, pitch: 0.4, pose: "float" },
+          { t: 99, p: OUT_SPOT, yaw: -Math.PI, pitch: 0.4, pose: "float" },
+        ];
+      }
+      function igKeys(G) {
+        const S1 = suitSpot(), sy = suitHome().ry, y0 = Math.PI + wrapA(G.y0 - Math.PI), L0 = leafBody(0), L1 = leafBody(1.15);
+        return [
+          { t: 0, p: G.p0, yaw: y0, pitch: G.pt0, pose: "float" }, { t: 1.4, p: OUT_SPOT, yaw: Math.PI, pitch: 0.4, pose: "float" },
+          { t: 2.8, p: OUT_SPOT, yaw: Math.PI, pitch: 0.4, pose: "float" },
+          { t: 4.3, p: V3(0.1, -0.39, 9.5), yaw: Math.PI, pitch: 1.45, pose: "evaFly" }, { t: 6.6, p: V3(0.2, -0.39, 6.8), yaw: Math.PI, pitch: 1.45, pose: "evaFly" },
+          { t: 7.5, p: V3(0.45, -0.25, 6.3), yaw: Math.PI, pitch: 0, pose: "float" }, { t: 8.4, p: V3(0.45, -0.25, 6.3), yaw: 0, pitch: 0, pose: "float" },
+          { t: 9.2, p: V3(0.05, -0.32, 7.45), yaw: 0, pitch: 1.45, pose: "reach" }, { t: 10.8, p: V3(0.05, -0.32, 7.45), yaw: 0, pitch: 1.45, pose: "reach" },
+          { t: 11.6, p: V3(0.2, -0.22, 5.95), yaw: 0, pitch: 0, pose: "float" }, { t: 12.4, p: L1.p, yaw: L1.yaw, pitch: 0.2, pose: "reach" },
+          { t: 13.8, p: L0.p, yaw: L0.yaw, pitch: 0.2, pose: "reach" }, { t: 14.4, p: V3(0.3, -0.25, 6.35), yaw: 0, pitch: 0, pose: "press" },
+          { t: 16.6, p: V3(0.3, -0.25, 6.35), yaw: 0, pitch: 0, pose: "press" }, { t: 17.4, p: V3(0.3, -0.25, 6.2), yaw: Math.PI, pitch: 0, pose: "float" },
+          { t: 18.2, p: V3(0.15, -0.39, 6.0), yaw: Math.PI, pitch: 1.45, pose: "evaFly" }, { t: 20.0, p: V3(0, -0.39, 4.6), yaw: Math.PI, pitch: 1.45, pose: "evaFly" },
+          { t: 21.0, p: S1, yaw: Math.PI + wrapA(sy - Math.PI), pitch: 0, pose: "stand" },
+          { t: 99, p: S1, yaw: Math.PI + wrapA(sy - Math.PI), pitch: 0, pose: "stand" },
+        ];
+      }
+      const _trk = { p: V3(), yaw: 0, pitch: 0, pose: "float" };
+      function trackAt(K, t) {
+        let i = 0;
+        while (i < K.length - 2 && t >= K[i + 1].t) i++;
+        const a = K[i], b = K[i + 1], k = ease(clamp((t - a.t) / Math.max(1e-6, b.t - a.t), 0, 1));
+        _trk.p.lerpVectors(a.p, b.p, k); _trk.yaw = lerp(a.yaw, b.yaw, k); _trk.pitch = lerp(a.pitch, b.pitch, k);
+        _trk.pose = k >= 1 ? b.pose : a.pose;
+        return _trk;
+      }
       function renderEgress() {
-        const G = S.egress, row = G.row;
-        let h = '<div class="eh"><span class="et">Spacewalk prep</span><ol>';
-        EG_STEPS.forEach((x, i) => { h += '<li class="' + (i < row.s ? "done" : i === row.s ? "now" : "") + '">' + x + "</li>"; });
+        const G = S.egress, row = G.row, steps = G.back ? IG_STEPS : EG_STEPS;
+        let h = '<div class="eh"><span class="et">' + (G.back ? "Coming back in" : "Spacewalk prep") + '</span><ol>';
+        steps.forEach((x, i) => { h += '<li class="' + (i < row.s ? "done" : i === row.s ? "now" : "") + '">' + x + "</li>"; });
         h += '</ol><button type="button" id="egSkip">Skip &#9656;</button></div><div class="ec">' + row.cap + '</div><div id="egGauge"><b id="egP">14.7 psi</b><div class="gt"><i id="egPi"></i></div><small id="egPs"></small></div><div class="eb"><i id="egBar"></i></div>';
         egCard.innerHTML = h;
         egCard.classList.add("show");
@@ -10674,27 +10963,55 @@
         if (PL.act) endActivity();
         hideFact();
         KEYS.clear();
-        S.egress = { t: 0, row: null, out: false, swapped: false, cam: null };
+        S.egress = { t: 0, row: null, out: false, swapped: false, cam: null, keys: egKeys() };
         $("moveRow").style.display = "none";
         playerBlob.visible = false;
         evaFig.setFace(S.female ? 1 : 0);
-        evaFig.helmet.position.set(0, 0.175 + 0.55, 0.012); evaFig.helmet.rotation.x = -0.35; evaFig.visor.rotation.x = -1.05;
+        evaFig.visor.rotation.x = -1.05;
         S.egress.row = EG[0]; renderEgress();
         egHud(true);
         PL.mod = "quest"; setPhaseTag();
-        setHint("<b>Getting ready.</b> Real crews take most of a day over this; here it takes about 20 seconds. Press <b>Skip</b> (or <b>Esc</b>) to go straight out.");
+        setHint("<b>Getting ready.</b> Real crews take most of a day over this; here it takes about 25 seconds. Press <b>Skip</b> (or <b>Esc</b>) to go straight out.");
         refreshEvaUI();
       }
-      function egressSkip() { if (S.egress) { S.egress.skipped = true; egressFinish(); } }
+      // back in through the hatch (from the hatch itself, or from anywhere with the button: then you are taken
+      // back to the hatch first, as if you had made your way back along the handrails)
+      function startIngress() {
+        const E = S.eva;
+        if (!E || S.egress) return;
+        if (E.rep) evaRepLeave();
+        KEYS.clear();
+        const far = E.pos.distanceTo(OUT_SPOT) > 2.6 || evaClear(E.pos) < 0.02;
+        if (far) { E.pos.copy(OUT_SPOT); E.yaw = Math.PI; E.att.p = 0.4; E.att.r = 0; }
+        if (E.hookId !== "quest") setHook(E, EVA_HOOKS[0]);
+        E.vel.set(0, 0, 0); E.hold = [null, null];
+        S.egress = { t: 0, back: true, row: IG[0], out: true, swapped: true, cam: null, far, p0: E.pos.clone(), y0: E.yaw, pt0: E.att.p };
+        S.egress.keys = igKeys(S.egress);
+        taskCard.classList.remove("show");
+        for (const T of EVA_TASKS) T.tag.style.display = "none";
+        helmetHud.classList.remove("show");
+        renderEgress();
+        egHud(true);
+        refreshEvaUI();
+        if (far) setHint("You make your way back along the handrails, moving your tether hook from ring to ring, to Quest's hatch.");
+      }
+      function egressSkip() { const G = S.egress; if (!G) return; G.skipped = true; if (G.back) ingressFinish(); else egressFinish(); }
       // the map and the touch pad step aside while the cinematic plays
       function egHud(on) { $("miniWrap").classList.toggle("show", !on && S.exploring); $("pad").classList.toggle("show", !on && S.exploring); $("hintbar").style.visibility = on ? "hidden" : ""; }
+      function suitReset() {
+        const W = suitHome(), R = PIECES.quest.suitA[1].root;
+        R.position.copy(W.p); R.rotation.y = W.ry;
+        evaFig.helmet.position.set(0, 0.175, 0.012); evaFig.helmet.rotation.x = 0;
+        PIECES.quest.props.questDoor.ang = 0;
+        qHatch(0);
+      }
       function egressCancel() {
         const G = S.egress; if (!G) return;
         S.egress = null;
         egCard.classList.remove("show"); egDip.style.opacity = 0;
         egHud(false);
-        evaFig.helmet.position.set(0, 0.175, 0.012); evaFig.helmet.rotation.x = 0;
-        if (!G.out) { evaFig.root.visible = false; setPlayerOpacity(1); player.root.visible = S.exploring; qlockOpen(true, true); }
+        suitReset();
+        if (!G.out || G.inside) { evaFig.root.visible = false; setPlayerOpacity(1); player.root.visible = S.exploring; qlockOpen(true, true); }
         refreshEvaUI();
       }
       // a cinematic camera that glides between shots
@@ -10714,11 +11031,59 @@
         const R = evaFig.root;
         R.position.copy(pos); R.rotation.set(0, yaw, 0); if (pitch) R.rotateX(pitch);
         animateAstronaut(evaFig, pose, t, dt, 0);
+        R.updateMatrixWorld(true);
       }
+      // the helmet between your hands (k 0) and locked on (k 1): up in front of you in an arc, over your head, then
+      // straight down onto the neck ring; both gloves on its sides the whole way
+      function helmetAt(k) {
+        const R = evaFig.root, H = evaFig.helmet;
+        R.getWorldQuaternion(_egQ); R.getWorldPosition(_egA);
+        let W;
+        if (k < 0.7) { const th = (Math.PI / 2) * ease(k / 0.7); W = _egB.set(0, 0.355 + 0.45 * Math.sin(th), 0.45 * Math.cos(th)).applyQuaternion(_egQ).add(_egA); }
+        else {
+          const fin = evaFig.head.localToWorld(_egC.set(0, 0.175, 0.012));
+          W = _egB.set(0, 0.805, 0).applyQuaternion(_egQ).add(_egA).lerp(fin, ease((k - 0.7) / 0.3));
+        }
+        H.position.copy(evaFig.head.worldToLocal(_egT.copy(W)));
+        H.rotation.x = -0.3 * (1 - ease(k));
+        if (k < 0.999) for (let i = 0; i < 2; i++) {
+          const sx = i === 0 ? 1 : -1;
+          evaGripW(i, _egT.set(sx * 0.215, 0, 0).applyQuaternion(_egQ).add(W), _egN.set(-sx, 0, 0).applyQuaternion(_egQ), 0.35);
+        }
+      }
+      // the outer hatch: its handle, on the inside (world)
+      function doorHandle(out, n) {
+        const D = PIECES.quest.props.questDoor;
+        D.door.rotation.y = -D.e * D.ang; D.door.updateMatrixWorld(true);
+        D.door.localToWorld(out.set(0, 0, -0.7));
+        n.set(1, 0, 0).transformDirection(D.door.matrixWorld);
+        return out.addScaledVector(n, -0.09);
+      }
+      function doorHands(push) {
+        doorHandle(_egC, _egN);
+        evaFig.root.getWorldQuaternion(_egQ);
+        for (let i = 0; i < 2; i++) evaGripW(i, _egT.set(i === 0 ? 0.11 : -0.11, 0.02, 0).applyQuaternion(_egQ).add(_egC), push ? _egN : _egN.clone().negate(), push ? 0.2 : 1.1);
+      }
+      // the pressure gauge on the card
+      function egGauge(t, t0, down) {
+        const gg = $("egGauge"); if (!gg) return;
+        const on = t >= t0 && t < t0 + 3.4; gg.classList.toggle("show", on);
+        if (!on) return;
+        const u = t - t0;
+        let p, s;
+        if (down) { p = u < 1.3 ? lerp(14.7, 5.0, ease(u / 1.3)) : u < 1.9 ? 5.0 : lerp(5.0, 0, ease(clamp((u - 1.9) / 1.1, 0, 1))); s = u < 1.3 ? "pumping air back in" : u < 1.9 ? "holding: leak check" : p > 0.05 ? "venting to space" : "vacuum"; }
+        else { p = lerp(0, 14.7, ease(clamp(u / 2.2, 0, 1))); s = p < 14.6 ? "air flowing back in" : "cabin pressure"; }
+        $("egP").textContent = p.toFixed(1) + " psi";
+        $("egPi").style.left = "calc(" + (100 - (p / 14.7) * 100).toFixed(1) + "% - 1px)";
+        $("egPs").textContent = s;
+      }
+      const CAM_SUIT = (S1) => [V3(S1.x - 0.65, 0.3, S1.z - 1.2), V3(S1.x, 0.05, S1.z)];
+      const CAM_LOCK = V3(0.72, 0.5, 5.8), CAM_OUT = V3(2.5, 0.9, 10.9);
       function updateEgress(dt) {
         const G = S.egress;
         G.t += dt; PL.t += dt;
         KEYS.clear();
+        if (G.back) { updateIngress(dt); return; }
         const t = G.t;
         let row = EG[0];
         for (const r of EG) if (t >= r.t) row = r;
@@ -10727,105 +11092,153 @@
         let dip = 0;
         for (const ts of EG_DIPS) dip = Math.max(dip, 1 - Math.abs(t - ts) / 0.38);
         egDip.style.opacity = clamp(dip, 0, 1).toFixed(3);
-        const SU = PIECES.quest.suitA[1].root, sp = SU.position, sy = SU.rotation.y;
+        const SU = PIECES.quest.suitA[1].root, W = suitHome(), S1 = suitSpot();
         const snap = G.lastT == null || EG_DIPS.some((ts) => (G.lastT < ts) !== (t < ts));
         G.lastT = t;
-        if (t < 14.5) {
+        EK.want[0] = EK.want[1] = false;
+        if (t < 19.7) {
           // ---- inside Quest ----
           PL.mod = "quest";
           for (const c of CREW) if (moduleAt(c.a.root.position) === "quest") c.a.root.visible = false;
-          if (t < 2.55) {
-            // you, in front of the suit on the wall, then up into it
-            const k = clamp((t - 1.9) / 0.65, 0, 1);
-            _egA.set(sp.x - 0.57, -0.25, sp.z).lerp(_egB.set(sp.x - 0.12, sp.y, sp.z), ease(k));
-            player.root.visible = true; player.root.position.copy(_egA); player.root.rotation.set(0, sy + Math.PI, 0);
-            animateAstronaut(player, k > 0 ? "rise" : "suit", PL.t, dt, 0);
+          if (t < 2.6) {
+            // the suit comes off its wall mount out into the room, then you go up into it from below
+            SU.position.lerpVectors(W.p, S1, ease(clamp(t / 1.0, 0, 1)));
+            const k = ease(clamp((t - 1.1) / 1.4, 0, 1));
+            _egA.set(S1.x, S1.y - 0.62 * (1 - k), S1.z);
+            player.root.visible = t > 1.0; player.root.position.copy(_egA); player.root.rotation.set(0, W.ry, 0);
+            animateAstronaut(player, "rise", PL.t, dt, 0);
             setPlayerOpacity(1 - 0.85 * k);
             evaFig.root.visible = false;
-            PL.pos.copy(_egA);
-            egCam(dt, _egB.set(sp.x - 1.3, 0.3, sp.z + 0.75), _egT.set(sp.x - 0.2, 0.0, sp.z), 1.2, snap);
-          } else if (t < 7) {
-            // the suit is on you now: gloves, then the helmet comes down and locks; the checks
-            if (!G.swapped) { G.swapped = true; setPlayerOpacity(1); }
-            player.root.visible = false;
-            evaFig.root.visible = true;
-            const hk = ease(clamp((t - 3.3) / 1.7, 0, 1));
-            evaFig.helmet.position.y = 0.175 + 0.55 * (1 - hk); evaFig.helmet.rotation.x = -0.35 * (1 - hk);
-            egPose(sp, sy, 0, t < 3.3 ? "glove" : t < 5.1 ? "rise" : "press", dt, PL.t);
-            PL.pos.copy(sp);
-            // (from the far end of the equipment lock, clear of the other suit: the whole body, the gloves going
-            // on, the helmet coming down onto the neck ring)
-            egCam(dt, _egB.set(sp.x - 0.72 - 0.08 * clamp((t - 2.55) / 4, 0, 1), 0.42, 2.78), _egT.set(sp.x, 0.08 + 0.1 * clamp((t - 3.0) / 2, 0, 1), sp.z), 1.2, snap);
+            PL.pos.copy(S1);
+            const C = CAM_SUIT(S1);
+            egCam(dt, _egB.copy(C[0]), _egT.copy(C[1]).add(V3(0, -0.15, 0)), 1.2, snap);
           } else {
-            // head first through the hatchway into the crew lock, then the air is pumped out
-            evaFig.helmet.position.y = 0.175; evaFig.helmet.rotation.x = 0;
-            // push off from the suit wall, turn head first down the module, glide through the hatchway, then
-            // straighten up in the crew lock, clear of the inner hatch, and face the depress panel
-            const a = ease(clamp((t - 7.0) / 1.0, 0, 1)), b = ease(clamp((t - 8.0) / 2.0, 0, 1)), c = ease(clamp((t - 10.0) / 0.8, 0, 1));
-            let yaw, pitch, pose;
-            if (t < 8) { _egA.copy(sp).lerp(_egB.set(0, -0.22, 4.55), a); yaw = sy * (1 - a); pitch = 1.1 * a; pose = "push"; }
-            else if (t < 10) { _egA.set(0, -0.22, 4.55).lerp(_egB.set(0, -0.22, 6.3), b); yaw = 0; pitch = 1.1; pose = "evaFly"; }
-            else { _egA.set(0, -0.22, 6.3).lerp(_egB.set(-0.2, -0.2, 6.62), c); yaw = -0.4 * c; pitch = 1.1 * (1 - c); pose = t < 11.4 ? "float" : "press"; }
-            egPose(_egA, yaw, pitch, pose, dt, PL.t);
-            PL.pos.copy(_egA);
-            // the inner hatch swings shut behind you once you are clear of it
-            if (t >= 10.5 && !G.shut) { G.shut = true; qlockOpen(false); }
-            evaFig.root.updateMatrixWorld(true);
-            evaFig.chest.getWorldPosition(_egT);
-            if (t < 8) {
-              // (from the back of the equipment lock, the camera drifts round to watch you push off for the hatchway)
-              egCam(dt, _egB.set(0.45, 0.5, 2.7), _egT, 1.1, snap);
-            } else {
-              // (from the far corner of the crew lock: you come through the hatchway towards us, the hatch shuts
-              // behind you, then you turn to work the depress panel)
-              egCam(dt, _egB.set(0.78 - 0.06 * c, 0.62 - 0.12 * c, 7.45), _egT, 1.6, snap);
-            }
-            // the pressure falling
-            const gg = $("egGauge");
-            if (gg) {
-              gg.classList.toggle("show", t >= 11.3);
-              const p = t < 11.3 ? 14.7 : t < 12.6 ? lerp(14.7, 5.0, ease((t - 11.3) / 1.3)) : t < 13.2 ? 5.0 : lerp(5.0, 0, ease(clamp((t - 13.2) / 1.2, 0, 1)));
-              $("egP").textContent = p.toFixed(1) + " psi";
-              $("egPi").style.left = "calc(" + (100 - (p / 14.7) * 100).toFixed(1) + "% - 1px)";
-              $("egPs").textContent = t < 12.6 ? "pumping air back in" : t < 13.2 ? "holding: leak check" : p > 0.05 ? "venting to space" : "vacuum";
-            }
+            if (!G.swapped) { G.swapped = true; setPlayerOpacity(1); player.root.visible = false; evaFig.root.visible = true; SU.position.copy(W.p); }
+            const tr = trackAt(G.keys, t);
+            const la = 1.15 * ease(clamp((t - 14.3) / 1.2, 0, 1));
+            if (t > 14.2 && t < 15.6) { const L = leafBody(la); tr.p.copy(L.p); tr.yaw = L.yaw; }
+            egPose(tr.p, tr.yaw, tr.pitch, tr.pose, dt, PL.t);
+            PL.pos.copy(tr.p);
+            // the helmet: in your hands, up over your head and on (then it stays locked on)
+            helmetAt(clamp((t - 3.2) / 2.4, 0, 1));
+            // the inner hatch swings shut behind you once you are through
+            if (t >= 11.0 && !G.shut) { G.shut = true; qlockOpen(false); }
+            // the outer hatch: pull it in towards you, then let it swing on; then push the thermal cover open
+            qHatch(la);
+            if (t >= 14.0 && t < 15.6) hatchEdgeHands();
+            const D = PIECES.quest.props.questDoor;
+            D.ang = 1.9 * ease(clamp((t - 17.7) / 1.5, 0, 1));
+            if (t >= 17.4 && t < 18.1) doorHands(true);
+            egGauge(t, 11.2, true);
+            evaFig.chest.getWorldPosition(_egT); station.worldToLocal(_egT);
+            if (t < 7) { const C = CAM_SUIT(S1); egCam(dt, _egB.copy(C[0]), _egC.copy(C[1]).lerp(_egT, 0.5), 1.2, snap); }
+            else if (t < 8.7) egCam(dt, _egB.set(0.55, 0.45, 3.0), _egT, 1.1, snap);
+            else egCam(dt, _egB.copy(CAM_LOCK), t < 13.4 ? _egT : _egC.set(0, -0.25, 7.6).lerp(_egT, 0.5), 1.4, snap);
           }
+          evaHandsApply(dt);
           astroLight.position.copy(PL.pos).add(_egT.set(0, 0.9, 0));
         } else {
-          // ---- outside: the hatch opens and you climb out ----
+          // ---- outside: out of the hatch, turn round, clip on ----
           if (!G.out) {
             G.out = true;
             beginEVA();
             tether.visible = false;
-            S.eva.pos.set(0, -0.25, 6.85);
           }
           const E = S.eva;
           E.t += dt;
-          const D = PIECES.quest.props.questDoor;
-          D.ang = 1.9 * ease(clamp((t - 14.7) / 1.4, 0, 1));
-          let yaw = 0, pitch = 1.35, pose = "climb";
-          if (t < 15.8) _egA.set(0, -0.25, 6.85).lerp(_egB.set(0, -0.25, 7.45), ease(clamp((t - 15.1) / 0.7, 0, 1)));
-          else if (t < 19) _egA.set(0, -0.25, 7.45).lerp(_egB.set(0, -0.25, 9.0), ease((t - 15.8) / 3.2));
-          else if (t < 20.6) { const k = ease((t - 19) / 1.6); _egA.set(0, -0.25, 9.0).lerp(_egB.set(0, HATCH_Y + 0.2, 9.3), k); pitch = 1.35 * (1 - k); yaw = Math.PI * k; pose = "reach"; }
-          else { _egA.set(0, HATCH_Y + 0.2, 9.3); pitch = 0; yaw = Math.PI; pose = t < 22 ? "reach" : "float"; }
-          E.pos.copy(_egA); E.yaw = yaw;
-          egPose(_egA, yaw, pitch, pose, dt, E.t);
-          if (t >= 21.0) {
-            if (!tether.visible) { tether.visible = true; E.chain = [EVA_ANCHOR.clone()]; E.rope = null; E.lastWaist = null; G.clipT = t; }
-            const hk = evaGroup.userData.hook, fl = Math.max(0, 1 - (t - G.clipT) / 1.4);
-            if (hk && hk.material.emissive) hk.material.emissive.setRGB(fl, fl * 0.7, fl * 0.28);
-            evaFig.root.updateMatrixWorld(true);
-            evaFig.tetherPt.getWorldPosition(_egT);
-            ropeStep(E, _egT, tetherLen(E, _egT)); ropeDraw(E.rope);
-          }
+          PIECES.quest.props.questDoor.ang = 1.9;
+          const tr = trackAt(G.keys, t);
+          E.pos.copy(tr.p); E.yaw = tr.yaw; E.att.p = tr.pitch; E.att.r = 0;
+          egPose(tr.p, tr.yaw, tr.pitch, tr.pose, dt, E.t);
+          clipHands(E, t - 22.7, true);
+          evaHandsApply(dt);
           evaVisor(dt);
-          const k = ease(clamp((t - 14.5) / 9, 0, 1));
-          evaFig.root.updateMatrixWorld(true);
-          evaFig.chest.getWorldPosition(_egT);
-          egCam(dt, _egB.set(2.9 - 0.6 * k, 0.95 - 0.2 * k, 11.8 + 0.4 * k), _egC.set(0, -0.3, 8.3).lerp(_egT, ease(clamp((t - 16.0) / 3.5, 0, 1))), 1.3, snap);
+          evaFig.chest.getWorldPosition(_egT); station.worldToLocal(_egT);
+          egCam(dt, _egB.copy(CAM_OUT), _egC.set(0, -0.3, 8.6).lerp(_egT, ease(clamp((t - 20.0) / 2.5, 0, 1))), 1.3, snap);
           astroLight.position.copy(E.pos).add(_egT.set(Math.sin(E.yaw) * 0.6, 0.5, Math.cos(E.yaw) * 0.6));
         }
+        updatePrompt();
         if (t >= EG_END) egressFinish();
+      }
+      // clipping the tether on (on: true) or off at the hatch, u seconds in: the glove nearest the bar takes the
+      // hook end off the reel and brings it to the ring at your waist (or back), the rope following the glove
+      const _chk = V3(), _chW = V3();
+      function clipHands(E, u, on) {
+        if (u < 0 || (!on && u > 1.45)) return;
+        const hand = 1, bar = _chk.set(EVA_ANCHOR.x, EVA_ANCHOR.y + 0.22, EVA_ANCHOR.z + 0.04);
+        evaFig.tetherPt.getWorldPosition(_chW); station.worldToLocal(_chW);
+        const hookP = EVA_ANCHOR;
+        // (on: 0-0.5 reach to the reel, 0.5-1.2 bring the hook to the waist, clipped at 1.2, then hold the bar;
+        //  off: 0-0.5 to the waist ring, 0.5-1.2 back to the reel, then hold the bar)
+        const a = on ? hookP : _chW, b = on ? _chW : hookP;
+        let p, rope = null;
+        if (u < 0.5) { p = _egA.copy(a); rope = on ? null : _chW; }
+        else if (u < 1.2) { p = _egA.lerpVectors(a, b, ease((u - 0.5) / 0.7)); rope = p; }
+        else { p = bar; rope = on ? _chW : null; }
+        evaGrip(hand, p, { curl: u < 1.2 ? 0.9 : 1.2 });
+        if (on && u >= 0.5 && !tether.visible) { tether.visible = true; E.chain = [EVA_ANCHOR.clone()]; E.rope = null; E.lastWaist = null; }
+        if (!on && u >= 1.2 && tether.visible) tether.visible = false;
+        if (tether.visible && rope) { ropeStep(E, rope, tetherLen(E, rope)); ropeDraw(E.rope); }
+      }
+      function updateIngress(dt) {
+        const G = S.egress, t = G.t;
+        let row = IG[0];
+        for (const r of IG) if (t >= r.t) row = r;
+        if (row !== G.row) { G.row = row; renderEgress(); }
+        const bar = $("egBar"); if (bar) bar.style.width = Math.min(100, (t / IG_END) * 100).toFixed(1) + "%";
+        let dip = G.far ? clamp(1 - t / 0.5, 0, 1) : 0;
+        for (const ts of IG_DIPS) dip = Math.max(dip, 1 - Math.abs(t - ts) / 0.38);
+        egDip.style.opacity = clamp(dip, 0, 1).toFixed(3);
+        const SU = PIECES.quest.suitA[1].root, W = suitHome(), S1 = suitSpot();
+        const snap = G.lastT == null || IG_DIPS.some((ts) => (G.lastT < ts) !== (t < ts));
+        G.lastT = t;
+        EK.want[0] = EK.want[1] = false;
+        const D = PIECES.quest.props.questDoor;
+        // the outer hatch swings to on its hinge; you catch it, pull it shut and lock it
+        D.ang = t < 8.4 ? 1.9 : t < 9.6 ? lerp(1.9, 0.12, ease((t - 8.4) / 1.2)) : lerp(0.12, 0, ease(clamp((t - 9.6) / 0.6, 0, 1)));
+        const la = 1.15 * (1 - ease(clamp((t - 12.5) / 1.2, 0, 1)));
+        qHatch(la);
+        if (!G.inside && t >= 10.8) {
+          // the outer hatch is shut and locked: from here on you are indoors again
+          G.inside = true;
+          evaStow();
+        }
+        const E = S.eva;
+        if (E) E.t += dt;
+        const tr = trackAt(G.keys, t);
+        if (t > 12.4 && t < 13.8) { const L = leafBody(la); tr.p.copy(L.p); tr.yaw = L.yaw; }
+        if (t < 23.3) {
+          if (E) { E.pos.copy(tr.p); E.yaw = tr.yaw; E.att.p = tr.pitch; E.att.r = 0; }
+          egPose(tr.p, tr.yaw, tr.pitch, tr.pose, dt, PL.t);
+          PL.pos.copy(tr.p);
+          if (E) clipHands(E, t - 1.4, false);
+          if (t >= 9.6 && t < 10.8) doorHands(false);
+          if (t >= 12.3 && t < 13.8) hatchEdgeHands();
+          if (t >= 16.8 && !G.open) { G.open = true; qlockOpen(true); }
+          // helmet off: the same way it went on, backwards
+          helmetAt(1 - clamp((t - 20.9) / 2.2, 0, 1));
+          if (t >= 18.8) for (const c of CREW) if (moduleAt(c.a.root.position) === "quest") c.a.root.visible = false;
+        } else {
+          // out of the suit: you sink out of it, and it goes back on its wall mount
+          if (G.swapped) { G.swapped = false; evaFig.root.visible = false; suitReset(); SU.position.copy(S1); player.root.visible = true; }
+          const k = ease(clamp((t - 23.4) / 1.2, 0, 1));
+          player.root.position.set(S1.x, S1.y - 0.62 * k, S1.z); player.root.rotation.set(0, W.ry, 0);
+          animateAstronaut(player, "sink", PL.t, dt, 0);
+          setPlayerOpacity(0.15 + 0.85 * k);
+          SU.position.lerpVectors(S1, W.p, ease(clamp((t - 24.7) / 1.0, 0, 1)));
+          PL.pos.copy(player.root.position);
+          for (const c of CREW) if (moduleAt(c.a.root.position) === "quest") c.a.root.visible = false;
+        }
+        egGauge(t, 14.4, false);
+        evaHandsApply(dt);
+        if (E) evaVisor(dt);
+        evaFig.chest.getWorldPosition(_egT); station.worldToLocal(_egT);
+        if (t < 5.3) egCam(dt, _egB.copy(CAM_OUT), _egC.set(0, -0.3, 8.6).lerp(_egT, 0.6), 1.3, snap);
+        else if (t < 18.8) egCam(dt, _egB.copy(CAM_LOCK), t > 8.6 && t < 14.0 ? _egC.set(0, -0.25, 7.6).lerp(_egT, 0.5) : _egT, 1.4, snap);
+        else { const C = CAM_SUIT(S1); egCam(dt, _egB.copy(C[0]), _egC.copy(C[1]).lerp(_egT, 0.5), 1.2, snap); }
+        astroLight.position.copy(PL.pos).add(_egA.set(0, 0.9, 0));
+        updatePrompt();
+        if (t >= IG_END) ingressFinish();
       }
       function egressFinish() {
         const G = S.egress;
@@ -10834,19 +11247,45 @@
         S.egress = null;
         egCard.classList.remove("show"); egDip.style.opacity = 0;
         const E = S.eva;
-        E.pos.set(0, HATCH_Y + 0.2, 9.3); E.yaw = Math.PI; E.vel.set(0, 0, 0);
+        E.pos.copy(OUT_SPOT); E.yaw = Math.PI; E.vel.set(0, 0, 0); E.att.p = 0.4; E.att.r = 0;
         evaFig.helmet.position.set(0, 0.175, 0.012); evaFig.helmet.rotation.x = 0;
         setPlayerOpacity(1); player.root.visible = false;
+        PIECES.quest.suitA[1].root.position.copy(suitHome().p);
         egHud(false);
         PIECES.quest.props.questDoor.ang = 1.9;
+        qHatch(1.15);
         qlockOpen(false, true);
-        { const hk = evaGroup.userData.hook; if (hk && hk.material.emissive) hk.material.emissive.setRGB(0, 0, 0); }
+        setHook(E, EVA_HOOKS[0]);
         tether.visible = true;
-        E.chain = [EVA_ANCHOR.clone()]; E.rope = null; E.lastWaist = null;
         E.blend = G.skipped ? null : { p: camera.position.clone(), q: camera.quaternion.clone(), t: 0 };
         CAM.yaw = E.yaw; CAM.pitch = 0.32; CAM.snap = true; CAM.evaD = null;
         refreshEvaUI();
-        setHint("<b>Spacewalk!</b> You are clipped to the station by a " + EVA_TETHER + " m safety tether. Fly to the glowing rings and press <b>F</b> to fix each fault. <b>W</b>/<b>S</b> move, <b>A</b>/<b>D</b> turn (<b>Shift</b> to sidestep), <b>E</b>/<b>Q</b> up/down, <b>Space</b> to stop. <b>Drag</b> to look round, <b>scroll</b> to zoom (in past the closest for the helmet view), and follow the &#9728; tag to find the Sun.");
+        setHint("<b>Spacewalk!</b> You are clipped to the station by a " + EVA_TETHER + " m safety tether. Fly to the glowing rings and press <b>F</b> to fix each fault. To reach further, move your tether hook to an orange ring on any module (<b>F</b> beside it). <b>W</b>/<b>S</b> move, <b>A</b>/<b>D</b> turn (<b>Shift</b> to sidestep), <b>E</b>/<b>Q</b> up/down, <b>Space</b> to stop. <b>Drag</b> to look round, <b>scroll</b> to zoom.");
+      }
+      function ingressFinish() {
+        const G = S.egress;
+        if (!G) return;
+        if (S.eva) evaStow();
+        S.egress = null;
+        egCard.classList.remove("show"); egDip.style.opacity = 0;
+        egHud(false);
+        suitReset();
+        qlockOpen(true, true);
+        evaFig.root.visible = false;
+        setPlayerOpacity(1);
+        const S1 = suitSpot();
+        PL.pos.set(S1.x, -0.25, S1.z); PL.vel.set(0, 0, 0); PL.mod = "quest"; PL.yaw = suitHome().ry;
+        PL.feet = floorAt("quest", PL.pos);
+        if (S.moveMode === "walk") PL.pos.y = PL.feet + HIP;
+        player.root.visible = true; player.root.position.copy(PL.pos);
+        for (const c of CREW) c.a.root.visible = true;
+        $("moveRow").style.display = "flex";
+        CAM.yaw = PL.yaw; CAM.pitch = CAM.mode === "eyes" ? -0.1 : 0.12; CAM.snap = true;
+        camera.near = 0.04; camera.updateProjectionMatrix();
+        refreshEvaUI();
+        setPhaseTag();
+        const n = EVA_TASKS.filter((T) => S.evaDone[T.id]).length;
+        setHint(n >= 3 ? "Back inside, and all three faults are fixed. Mission complete!" : "Back inside Quest. You can go back out any time (" + n + " of 3 faults fixed).");
       }
       /* ---- the Sun outside: a tag that points the way (tap it to look), and lens flare when it is in view ---- */
       const sunTag = document.createElement("div");
@@ -10916,9 +11355,12 @@
           el.style.top = (y + (cy - y) * f * 2).toFixed(1) + "px";
         }
       }
+      let HOLD_OBJS = [];
       function beginEVA() {
-        const E = S.eva = { pos: V3(0, HATCH_Y + 0.2, 9.3), vel: V3(), yaw: Math.PI, t: 0, rep: null, chain: [EVA_ANCHOR.clone()], lastWaist: null, warnT: 0, saw: {}, att: { p: 0, r: 0 }, idleT: 0 };
+        const E = S.eva = { pos: OUT_SPOT.clone(), vel: V3(), yaw: Math.PI, t: 0, rep: null, chain: [EVA_ANCHOR.clone()], lastWaist: null, warnT: 0, saw: {}, att: { p: 0.4, r: 0 }, idleT: 0, hookId: "quest", hold: [null, null], holdT: 0, clipA: null };
         if (!S.evaDone) S.evaDone = {};
+        if (!S.evaProg) S.evaProg = {};
+        hookSides();
         // the arm parks while someone is outside
         EVA_CAP.length = 0;
         const ch = PIECES.arm.group.children, wp = (o) => o.getWorldPosition(V3());
@@ -10926,12 +11368,14 @@
         if (ch[6].visible) EVA_CAP.push({ a: wp(ch[6]), b: wp(ch[6]), r: 1.15 });
         // the two gold grab bars either side of the outer hatch
         { const e = PIECES.quest.props.questDoor.e, x = e * (COMP.quest.L / 2 + 0.36);
-          for (const s of [-1, 1]) EVA_CAP.push({ a: toWorld("quest", x, HATCH_Y - 0.6, s), b: toWorld("quest", x, HATCH_Y + 0.6, s), r: 0.055 }); }
+          for (const s of [-1, 1]) EVA_CAP.push({ a: toWorld("quest", x, HATCH_Y - 0.6, s), b: toWorld("quest", x, HATCH_Y + 0.6, s), r: 0.04 }); }
+        HOLD_OBJS = ALL_KEYS.filter((k) => S.placed.has(k) && PIECES[k] && PIECES[k].group).map((k) => PIECES[k].group);
         KEYS.clear();
         player.root.visible = playerBlob.visible = false;
         evaFig.setFace(S.female ? 1 : 0);
         evaFig.root.visible = true;
         evaGroup.visible = tether.visible = true;
+        setHook(E, EVA_HOOKS[0]);
         for (const T of EVA_TASKS) setTaskLook(T);
         $("moveRow").style.display = "none";
         CAM.yaw = E.yaw; CAM.pitch = 0.32; CAM.snap = true; CAM.evaD = null;
@@ -10941,290 +11385,551 @@
         setPhaseTag();
         return E;
       }
-      function endEVA(back) {
-        if (S.egress) egressCancel();
-        if (!S.eva) return;
-        if (S.eva.rep) evaRepStop();
+      // everything outside put away (you are back in the crew lock with the hatch shut, or the walk was cut short)
+      function evaStow() {
+        const E = S.eva;
+        if (!E) return;
+        if (E.rep) evaRepLeave(true);
         S.eva = null;
-        PIECES.quest.props.questDoor.ang = 0;
-        qlockOpen(true, true);   // (the crew lock is filled with air again first)
         helmetHud.classList.remove("show");
         sunFxHide();
         taskCard.classList.remove("show");
-        evaFig.root.visible = false;
         evaGroup.visible = tether.visible = false;
+        PGT.g.visible = false;
         for (const T of EVA_TASKS) T.tag.style.display = "none";
         refreshEvaUI();
-        if (back) {
-          const all = EVA_TASKS.every((T) => S.evaDone[T.id]);
-          toggleExplore(true, "quest");
-          setHint(all ? "Back inside, and all three faults are fixed. Mission complete! In real life the crew lock is filled with air again before the inner hatch is opened." : "Back inside Quest. The crew lock is filled with air again before the inner hatch opens. You can go back out any time (" + EVA_TASKS.filter((T) => S.evaDone[T.id]).length + " of 3 faults fixed).");
+        setPhaseTag();
+      }
+      function endEVA() {
+        if (S.egress) egressCancel();
+        if (!S.eva) return;
+        evaStow();
+        PIECES.quest.props.questDoor.ang = 0;
+        qlockOpen(true, true);   // (the crew lock is filled with air again first)
+        evaFig.root.visible = false;
+        suitReset();
+        refreshEvaUI();
+      }
+      /* ---- hands outside: the gloves go onto what they work on (a two-bone reach, eased in and out) ---- */
+      const EK = { w: [0, 0], cur: [V3(), V3()], prev: [V3(), V3()], pt: [V3(), V3()], want: [false, false], pn: [V3(), V3()], hasPn: [false, false], cv: [null, null] };
+      const _ekP = V3(), _ekN = V3();
+      // a glove somewhere this frame (station frame): o.n the way the palm faces, o.curl how far the fingers close
+      function evaGrip(i, p, o) {
+        station.updateWorldMatrix(true, false);
+        evaGripW(i, station.localToWorld(_ekP.copy(p)), o && o.n ? _ekN.copy(o.n).transformDirection(station.matrixWorld) : null, o && o.curl != null ? o.curl : 0.6);
+      }
+      function evaGripW(i, p, n, curl) {
+        EK.want[i] = true; EK.pt[i].copy(p);
+        EK.hasPn[i] = !!n; if (n) EK.pn[i].copy(n).normalize();
+        EK.cv[i] = curl == null ? 0.6 : curl;
+      }
+      function evaHandsApply(dt) {
+        const a = evaFig;
+        if (!a.curlOv) a.curlOv = [null, null];
+        for (let i = 0; i < 2; i++) {
+          const w0 = EK.w[i];
+          EK.w[i] += ((EK.want[i] ? 1 : 0) - EK.w[i]) * Math.min(1, dt * (EK.want[i] ? 6 : 4));
+          if (EK.w[i] < 0.004 && !EK.want[i]) EK.w[i] = 0;
+          if (EK.want[i]) {
+            // (the glove glides to a new hold, but once it is on something it stays on it as it moves)
+            if (w0 < 0.02 || (EK.cur[i].distanceTo(EK.prev[i]) < 0.012 && EK.pt[i].distanceTo(EK.prev[i]) < 0.2)) EK.cur[i].copy(EK.pt[i]);
+            else EK.cur[i].lerp(EK.pt[i], Math.min(1, dt * 9));
+            EK.prev[i].copy(EK.pt[i]);
+          }
+          if (EK.w[i] > 0) solveArm(a, i, EK.cur[i], ease(Math.min(1, EK.w[i])), null, 0.15, EK.hasPn[i] ? EK.pn[i] : null);
+          a.curlOv[i] = EK.w[i] > 0.35 && EK.want[i] ? EK.cv[i] : null;
+          EK.want[i] = false;
         }
       }
+      /* ---- the power tool: a pistol-grip driver (tethered, like every tool outside), carried on the front of
+         the suit; for a bolt it comes off its mount in your glove, its socket goes onto the bolt along the bolt's
+         own line and spins, then it goes back on its mount ---- */
+      const PGT = (() => {
+        const g = new THREE.Group(), M = (c, o) => std(c, Object.assign({ rough: 0.45 }, o || {}));
+        const add = (geo, c, o) => { const m = new THREE.Mesh(geo, M(c, o)); m.castShadow = true; g.add(m); return m; };
+        add(rboxAt(0.045, 0.15, 0.055, 0, -0.03, 0, 0.016), 0x3a4250);
+        add(rboxAt(0.07, 0.075, 0.2, 0, 0.07, 0.05, 0.024), 0xd8dce2);
+        add(rboxAt(0.05, 0.02, 0.05, 0, 0.115, 0.0, 0.008), 0xf2c14e);
+        const sock = add(cylAt(0.016, 0.016, 0.1, 8, 0, 0, 0, Math.PI / 2), 0xb8bec7, { metal: 0.7, rough: 0.25 });
+        sock.position.set(0, 0.07, 0.2);
+        g.visible = false;
+        station.add(g);
+        return { g, sock };
+      })();
+      const PGT_PALM = V3(0, -0.02, -0.048);
+      const pgtHolster = new THREE.Object3D(); pgtHolster.position.set(-0.03, -0.16, 0.39); pgtHolster.rotation.x = Math.PI / 2; evaFig.chest.add(pgtHolster);
+      const _gq = new THREE.Quaternion(), _gq2 = new THREE.Quaternion(), _gp = V3(), _gp2 = V3(), _gm = new THREE.Matrix4(), _gx = V3(), _gy = V3(), _gz = V3();
+      // the tool on its mount (k 0) or on a bolt (k 1: B = { tip, ax into the bolt, up }, station frame), or between
+      function pgtPose(B, k, spin) {
+        station.updateWorldMatrix(true, false);
+        pgtHolster.updateWorldMatrix(true, false);
+        pgtHolster.getWorldPosition(_gp); station.worldToLocal(_gp);
+        pgtHolster.getWorldQuaternion(_gq); station.getWorldQuaternion(_gq2); _gq.premultiply(_gq2.invert());
+        if (B && k > 0) {
+          _gz.copy(B.ax).normalize(); _gy.copy(B.up).normalize(); _gx.crossVectors(_gy, _gz);
+          _gm.makeBasis(_gx, _gy, _gz); _gq2.setFromRotationMatrix(_gm);
+          _gp2.copy(B.tip).addScaledVector(_gz, -0.25).addScaledVector(_gy, -0.07);
+          const e = ease(k);
+          // (backed off along the bolt's line before it goes on, so the socket meets the bolt straight)
+          _gp2.addScaledVector(_gz, -0.06 * (1 - clamp((k - 0.6) / 0.4, 0, 1)));
+          _gp.lerp(_gp2, e); _gq.slerp(_gq2, e);
+        }
+        PGT.g.position.copy(_gp); PGT.g.quaternion.copy(_gq);
+        PGT.sock.rotation.z = spin || 0;
+        PGT.g.visible = evaFig.root.visible;
+        PGT.g.updateMatrixWorld(true);
+      }
+      // the glove round the tool's grip
+      function pgtHand() {
+        const w = PGT.g.localToWorld(_gp.copy(PGT_PALM));
+        _gz.set(0, 0, 1).transformDirection(PGT.g.matrixWorld);
+        evaGripW(0, w, _gz, 1.15);
+      }
+      // a bolt's head (station frame): where its socket goes and which way
+      const _bw = V3();
+      function boltSpec(bolt, ax, up) {
+        bolt.getWorldPosition(_bw); station.worldToLocal(_bw);
+        return { tip: _bw.clone().addScaledVector(ax, -0.025), ax, up };
+      }
+      // one bolt step: 0-0.22 the tool comes off its mount onto the bolt, 0.22-0.8 it turns the bolt, 0.8-1 back
+      // on its mount; the glove holds it all the way. Returns how far the bolt has turned (0-1)
+      function toolStep(B, k) {
+        const reach = k < 0.22 ? k / 0.22 : k < 0.8 ? 1 : 1 - (k - 0.8) / 0.2;
+        const turn = clamp((k - 0.22) / 0.58, 0, 1);
+        pgtPose(B, reach, turn * 46);
+        pgtHand();
+        return turn;
+      }
+      const sitePt = (T, v, out) => (out || V3()).copy(v).add(T.p);
+      const lerpE = (o, a, b, k) => o.lerpVectors(a, b, ease(clamp(k, 0, 1)));
+      // a path through way points (each { p, y: yaw }), u from 0 to 1, eased between points
+      function pathAt(pts, u, outP) {
+        const n = pts.length - 1, f = clamp(u, 0, 1) * n, i = Math.min(n - 1, Math.floor(f)), k = ease(f - i);
+        outP.lerpVectors(pts[i].p, pts[i + 1].p, k);
+        return lerp(pts[i].y, pts[i + 1].y, k);
+      }
+      // where a glove goes on a handrail (axis a to b, station frame): the palm round it from your shoulder's side
+      function railHand(i, a, b, along) {
+        evaFig.arms[i].sh.getWorldPosition(_hs); station.worldToLocal(_hs);
+        _hd.subVectors(b, a); const L = _hd.length(); _hd.divideScalar(L);
+        const t = along != null ? along : clamp(_hn.subVectors(_hs, a).dot(_hd), 0, L);
+        const p = a.clone().addScaledVector(_hd, t), n = _hn.subVectors(p, _hs).normalize();
+        evaGrip(i, p.addScaledVector(n, -0.036), { n, curl: 1.25 });
+      }
+      const _hs = V3(), _hd = V3(), _hn = V3();
+      // the flap of a bag (a: 0 shut, 1 open), and the glove on its free edge
+      function flapAt(F, a, hand) {
+        // (a velcro flap: peeled back to stand up, out of the way, and it stays where it is put)
+        F.flap.rotation.x = F.flap.userData.sz * 1.45 * ease(clamp(a, 0, 1));
+        if (hand == null) return;
+        F.flap.updateWorldMatrix(true, false);
+        const p = F.flap.localToWorld(V3(0, 0.025, -F.flap.userData.sz * 0.22));
+        evaGripW(hand, p, _hn.set(0, -1, 0).transformDirection(F.flap.matrixWorld), 0.5);
+      }
+      // the glove on the camera's grab handle
+      function camHand(i, cg) {
+        cg.updateWorldMatrix(true, false);
+        evaGripW(i, cg.localToWorld(V3(-0.218, 0, 0)), _hn.set(1, 0, 0).transformDirection(cg.matrixWorld), 1.2);
+      }
+      // a glove on one of a power box's handles (s: -1 or 1)
+      function oruHand(i, box, s) {
+        box.updateWorldMatrix(true, false);
+        evaGripW(i, box.localToWorld(V3(-0.665, 0.4, s * 0.3)), _hn.set(1, 0, 0).transformDirection(box.matrixWorld), 1.2);
+      }
+      const CAM_PATH = (T, pocket, s) => [{ p: V3(), y: 0 }, { p: V3(0, 0.12, 0), y: 0 }, { p: V3(0, 0.12, s * 0.5), y: 0 }, { p: V3(pocket.x, 0.1, pocket.z), y: -s * Math.PI / 2 }, { p: pocket.clone(), y: -s * Math.PI / 2 }];
+      function camPose(cg, pts, u) { cg.rotation.y = pathAt(pts, u, cg.position); }
+      const camBolt = (cg) => boltSpec(cg.userData.bolt, V3(0, -1, 0), V3(1, 0, 0));
+      const oruBolt = (box) => boltSpec(box.userData.bolt, V3(1, 0, 0), V3(0, 1, 0));
+      function jawsAt(J, open) { for (const j of J) j.rotation.x = -j.userData.sz * 1.1 * ease(clamp(open, 0, 1)); }
+      // the plug and its cable
+      const plugHand = (T) => evaGrip(0, sitePt(T, T.plug.position).add(V3(0, 0.068, 0)), { n: V3(0, -1, 0), curl: 0.95 });
+      // the steps of each job. run(T, k) sets where the parts are (from scratch, so any step can be replayed);
+      // hands(T, k) puts the gloves (and the tool) on them; body(T, k) is where your hips are, from the site's spot
+      const EVA_STEPS = {
+        cam: [
+          { label: "Undo the camera's bolt", help: "One hand holds the camera by its handle; the power tool undoes its bolt. The bolt is captive: it stays in the camera, so nothing floats off.", dur: 3.2, tool: true,
+            run(T, k) { const b = T.cg.userData.bolt; b.position.y = -0.11 + 0.025 * k; b.rotation.y = -k * 12; },
+            hands(T, k) { camHand(1, T.cg); const t = toolStep(camBolt(T.cg), k); this.run(T, t); } },
+          { label: "Bag the old camera", help: "Open the bag on your side, lift the camera off its plate and zip it in.", dur: 4.6,
+            run(T, k) { this.prev(T); camPose(T.cg, CAM_PATH(T, T.pocketA, -1), (k - 0.16) / 0.66); flapAt(T.bagA, k < 0.5 ? k / 0.14 : 1 - (k - 0.84) / 0.14); },
+            prev(T) { const b = T.cg.userData.bolt; b.position.y = -0.085; b.rotation.y = -12; },
+            hands(T, k) {
+              this.run(T, k);
+              if (k < 0.15) flapAt(T.bagA, k / 0.14, 0); else if (k < 0.84) camHand(0, T.cg); else flapAt(T.bagA, 1 - (k - 0.84) / 0.14, 0);
+              evaGrip(1, sitePt(T, V3(-0.205, -0.15, 0.18)), { n: V3(1, 0, 0), curl: 1.0 });
+            } },
+          { label: "Fit the new camera", help: "Take the new camera from the other bag and sit it on the plate; guide pins line it up.", dur: 4.6,
+            run(T, k) { camPose(T.cg2, CAM_PATH(T, T.pocketB, 1).reverse(), (k - 0.16) / 0.66); flapAt(T.bagB, k < 0.5 ? k / 0.14 : 1 - (k - 0.84) / 0.14); },
+            hands(T, k) {
+              this.run(T, k);
+              if (k < 0.15) flapAt(T.bagB, k / 0.14, 1); else if (k < 0.84) camHand(1, T.cg2); else flapAt(T.bagB, 1 - (k - 0.84) / 0.14, 1);
+              pgtPose(null, 0); pgtHand();
+            } },
+          { label: "Tighten the bolt", help: "Hold the new camera steady and drive its bolt home. Its light comes on: the picture is back.", dur: 3.0, tool: true,
+            run(T, k) { const b = T.cg2.userData.bolt; b.position.y = -0.085 - 0.025 * k; b.rotation.y = 12 - k * 12; T.lens.material.color.setHex(k > 0.95 ? 0x4fb8ff : 0x14181f); },
+            hands(T, k) { camHand(1, T.cg2); const t = toolStep(camBolt(T.cg2), k); this.run(T, t); } },
+        ],
+        pwr: [
+          { label: "Undo the box's bolt", help: "One glove on the handrail, the power tool on the bolt that holds the box in its slot.", dur: 3.2, tool: true,
+            run(T, k) { const b = T.box.userData.bolt; b.position.x = -0.585 - 0.025 * k; b.rotation.x = k * 12; },
+            hands(T, k) { const t = toolStep(oruBolt(T.box), k); this.run(T, t); pwrRail(T, 1); } },
+          { label: "Pull it out and clamp it", help: "Both hands on its handles: slide it out of its slot, take it along to the empty stowage bracket and push it in until the clamps snap shut.", dur: 6.0,
+            body(T, k) { return V3(-0.32 * (ease(clamp((k - 0.12) / 0.18, 0, 1)) - ease(clamp((k - 0.8) / 0.14, 0, 1))), 0, 1.75 * ease(clamp((k - 0.3) / 0.5, 0, 1))); },
+            run(T, k) { const B = this.body(T, k); T.box.position.set(B.x, 0, B.z); T.box.userData.bolt.position.x = -0.61; jawsAt(T.jaws[0], 1 - clamp((k - 0.94) / 0.06, 0, 1)); },
+            hands(T, k) { this.run(T, k); oruHand(0, T.box, -1); oruHand(1, T.box, 1); } },
+          { label: "Unclamp the new box and slide it in", help: "Along the handrail to the spare, open its clamps, then the same moves the other way: into the empty slot until it clicks home.", dur: 9.0,
+            body(T, k) {
+              const z = 1.75 - 3.5 * ease(clamp(k / 0.3, 0, 1)), zz = -1.75 * (1 - ease(clamp((k - 0.5) / 0.35, 0, 1)));
+              // (up a little to go along the handrail over the boxes, hand over hand, then back down to work)
+              const up = 0.13 * (ease(clamp(k / 0.04, 0, 1)) - ease(clamp((k - 0.3) / 0.05, 0, 1)));
+              return V3(-0.32 * (ease(clamp((k - 0.4) / 0.1, 0, 1)) - ease(clamp((k - 0.85) / 0.13, 0, 1))), up, k < 0.5 ? z : zz);
+            },
+            run(T, k) {
+              const B = this.body(T, k);
+              T.box2.position.set(k < 0.4 ? 0 : B.x, 0, k < 0.4 ? -1.75 : B.z);
+              jawsAt(T.jaws[1], clamp((k - 0.32) / 0.08, 0, 1));
+              T.box2.userData.bolt.position.x = -0.61;
+            },
+            hands(T, k) {
+              this.run(T, k);
+              if (k < 0.32) {
+                // hand over hand along the rail: the leading glove grabs ahead, holds while you pass, grabs again
+                const s = 3.5 * ease(clamp(k / 0.3, 0, 1)), j = Math.floor(s / 0.4);
+                railHand(1, V3(-0.76, 0.68, -2.55).add(T.p), V3(-0.76, 0.68, 2.55).add(T.p), 2.55 + 1.75 - Math.min(3.5, j * 0.4 + 0.25));
+                pgtPose(null, 0); pgtHand();
+              } else { oruHand(0, T.box2, -1); oruHand(1, T.box2, 1); }
+            } },
+          { label: "Tighten the bolt", help: "Drive the bolt home: the box's connectors mate as it pulls in, and its light comes on.", dur: 3.2, tool: true,
+            run(T, k) { const b = T.box2.userData.bolt; b.position.x = -0.61 + 0.025 * k; b.rotation.x = 12 - 12 * k; },
+            hands(T, k) { const t = toolStep(oruBolt(T.box2), k); this.run(T, t); pwrRail(T, 1); } },
+        ],
+        con: [
+          { label: "Catch the loose cable", help: "Its plug is floating on the end of the cable: catch it and bring it up to the socket.", dur: 2.8,
+            run(T, k) { lerpE(T.plug.position, T.plugHome, T.ready, (k - 0.35) / 0.65); conCable(T); },
+            hands(T, k) { this.run(T, k); plugHand(T); conRail(T); } },
+          { label: "Push the plug in", help: "Line it up and push it straight in.", dur: 2.2,
+            run(T, k) { lerpE(T.plug.position, T.ready, T.socket, k); conCable(T); },
+            hands(T, k) { this.run(T, k); plugHand(T); conRail(T); } },
+          { label: "Turn the locking collar", help: "A quarter turn locks it, so it can't shake loose again.", dur: 2.4,
+            run(T, k) { T.plug.position.copy(T.socket); conCable(T); T.collar.rotation.z = -(Math.PI / 2) * ease(clamp((k - 0.15) / 0.7, 0, 1)); },
+            hands(T, k) {
+              this.run(T, k);
+              const a = Math.PI / 2 + T.collar.rotation.z, c = sitePt(T, T.socket).add(V3(0, 0, 0.03));
+              evaGrip(0, c.clone().add(V3(Math.cos(a) * 0.085, Math.sin(a) * 0.085, -0.012)), { n: V3(-Math.cos(a), -Math.sin(a), 0), curl: 0.9 });
+              conRail(T);
+            } },
+        ],
+      };
+      // the free glove at the power box: on the handrail beside you
+      function pwrRail(T, i) { const E = S.eva; railHand(i, V3(-0.76, 0.68, -2.55).add(T.p), V3(-0.76, 0.68, 2.55).add(T.p)); }
+      function conRail(T) { railHand(1, V3(-0.46, 0, -0.08).add(T.p), V3(-0.2, 0, -0.08).add(T.p)); }
+      // the gloves between steps (n: the next step), and where you are
+      function restHands(T, n) {
+        if (T.id === "cam") {
+          if (n <= 1) camHand(1, T.cg); else if (n === 2) evaGrip(1, sitePt(T, V3(-0.205, -0.15, 0.18)), { n: V3(1, 0, 0), curl: 1.0 }); else camHand(1, T.cg2);
+          pgtPose(null, 0); pgtHand();
+        } else if (T.id === "pwr") { pwrRail(T, 1); pgtPose(null, 0); }
+        else { conRail(T); pgtPose(null, 0); }
+      }
+      function bodyAt(T, n) { const s = EVA_STEPS[T.id][n]; return s && s.body ? s.body(T, 0) : V3(); }
+      // how the parts of a job look: from new, then every step done so far replayed to its end
       function setTaskLook(T) {
-        const done = !!S.evaDone[T.id];
+        const done = !!S.evaDone[T.id], n = done ? 99 : (S.evaProg && S.evaProg[T.id]) || 0, st = EVA_STEPS[T.id];
         T.led.material.color.setHex(done ? 0x3ddc84 : 0xff3b30);
         T.ring.visible = !done;
         if (T.id === "cam") {
-          T.lens.material.color.setHex(done ? 0x4fb8ff : 0x14181f); T.body.material.color.setHex(done ? 0xf6f7f9 : 0xb9b6ad);
-          T.cg.position.set(0, 0, 0); T.cg.scale.setScalar(1); T.cg.visible = true;
-          T.bolts.forEach((b) => { b.position.y = -0.13; b.rotation.y = 0; });
+          T.cg.position.set(0, 0, 0); T.cg.rotation.set(0, 0, 0); T.cg.userData.bolt.position.y = -0.11; T.cg.userData.bolt.rotation.y = 0;
+          T.cg2.position.copy(T.pocketB); T.cg2.rotation.set(0, -Math.PI / 2, 0); T.cg2.userData.bolt.position.y = -0.085; T.cg2.userData.bolt.rotation.y = 12;
+          T.lens = T.cg2.userData.lens; T.lens.material.color.setHex(0x14181f);
+          flapAt(T.bagA, 0); flapAt(T.bagB, 0);
+          (n >= 3 ? T.cg2 : T.cg).add(T.led);
+          T.led.position.set(0.06, 0.11, 0.08);
         }
         if (T.id === "pwr") {
-          T.box.position.copy(done ? T.stowA : V3()); T.box2.position.copy(done ? V3() : T.stowB);
-          T.box.userData.handle.material.color.setHex(0x8f98a3); T.box2.userData.handle.material.color.setHex(0x8f98a3);
-          (done ? T.box2 : T.box).userData.handle.material.color.setHex(done ? 0x8f98a3 : 0xd9534f);
-          for (const b of [T.box, T.box2]) { b.userData.bolt.position.x = -0.575; b.userData.bolt.rotation.x = 0; }
-          (done ? T.box2 : T.box).add(T.led);
+          T.box.position.set(0, 0, 0); T.box2.position.copy(T.stows[1]);
+          for (const b of [T.box, T.box2]) { b.userData.bolt.position.x = -0.585; b.userData.bolt.rotation.x = 0; }
+          T.box2.userData.bolt.position.x = -0.61;
+          jawsAt(T.jaws[0], 1); jawsAt(T.jaws[1], 0);
+          (n >= 3 ? T.box2 : T.box).add(T.led);
         }
         if (T.id === "con") {
-          T.plug.visible = true; T.cable2.visible = false;
-          T.plug.position.copy(done ? T.socket : T.plugHome); T.plug.rotation.set(0, 0, done ? Math.PI / 2 : 0);
+          T.plug.position.copy(T.plugHome); T.collar.rotation.z = 0;
           conCable(T);
         }
+        for (let i = 0; i < Math.min(n, st.length); i++) st[i].run(T, 1);
+        if (done) T.led.material.color.setHex(0x3ddc84);
       }
       // the cable follows its plug: from the clamp on the plate, a soft sag, to the back of the plug
       function conCable(T) {
-        const P = T.plug.position, A = T.anchor, mid = V3((A.x + P.x) / 2, Math.min(A.y, P.y) - 0.12 - 0.15 * A.distanceTo(P), (A.z + P.z) / 2 - 0.05);
-        const curve = new THREE.CatmullRomCurve3([A.clone(), V3(A.x, A.y - 0.04, A.z - 0.06), mid, V3(P.x, P.y - 0.02, P.z + 0.0)]);
+        const P = T.plug.position, A = T.anchor, mid = V3((A.x + P.x) / 2, Math.min(A.y, P.y) - 0.1 - 0.12 * A.distanceTo(P), (A.z + P.z) / 2 - 0.04);
+        const curve = new THREE.CatmullRomCurve3([A.clone(), V3(A.x, A.y - 0.04, A.z - 0.06), mid, V3(P.x, P.y - 0.01, P.z - 0.07), V3(P.x, P.y, P.z - 0.06)]);
         if (T.cable.geometry) T.cable.geometry.dispose();
         T.cable.geometry = new THREE.TubeGeometry(curve, 20, 0.022, 6, false);
       }
-      // a pistol-grip power tool (tethered, like every tool outside), held in the right glove
-      const PGT = (() => {
-        const g = new THREE.Group(), M = (c, o) => std(c, Object.assign({ rough: 0.45 }, o || {}));
-        g.add(new THREE.Mesh(rboxAt(0.06, 0.16, 0.07, 0, -0.02, 0, 0.02), M(0x3a4250)));
-        g.add(new THREE.Mesh(rboxAt(0.07, 0.07, 0.22, 0, 0.07, 0.07, 0.025), M(0xd8dce2)));
-        const sock = new THREE.Mesh(cylAt(0.016, 0.016, 0.12, 8, 0, 0.07, 0.24, Math.PI / 2), M(0xb8bec7, { metal: 0.7, rough: 0.25 }));
-        g.add(sock);
-        g.add(new THREE.Mesh(cylAt(0.006, 0.006, 0.25, 5, 0, -0.14, -0.05, 0.4), M(0xe9e4d4)));
-        g.position.set(0, -0.12, 0.02); g.rotation.set(-1.45, 0, 0);
-        g.visible = false;
-        evaFig.arms[0].wr.add(g);
-        return { g, sock };
-      })();
-      const _eh = V3(), _eh2 = V3();
-      // a glove's palm (or between the two), in a fault's own frame
-      function evaHands(T, out, one) {
-        evaFig.arms[0].wr.updateWorldMatrix(true, false); evaFig.arms[0].wr.localToWorld(out.set(0, -0.085, 0.03));
-        if (!one) { evaFig.arms[1].wr.updateWorldMatrix(true, false); evaFig.arms[1].wr.localToWorld(_eh2.set(0, -0.085, 0.03)); out.add(_eh2).multiplyScalar(0.5); }
-        return T.g.worldToLocal(out);
-      }
-      function evaHip(T, out) { evaFig.body.updateWorldMatrix(true, false); evaFig.body.localToWorld(out.set(0.22, 0.05, 0.05)); return T.g.worldToLocal(out); }
-      const lerpE = (o, a, b, k, lift) => { const e = ease(clamp(k, 0, 1)); o.lerpVectors(a, b, e); if (lift) o.y += Math.sin(Math.PI * e) * lift; };
-      const EVA_STEPS = {
-        cam: [
-          { label: "Loosen the two bolts", pose: "tool", tool: true, dur: 2.6,
-            run(T, k) { T.bolts.forEach((b) => { b.rotation.y = -k * 14; b.position.y = -0.13 + 0.025 * k; }); } },
-          { label: "Swap in the new camera", pose: "hold", dur: 4.2,
-            help: "The old camera goes into the bag on your hip; the new one comes out and goes onto the bracket.",
-            start(T) { T.d = { from: T.cg.position.clone() }; },
-            run(T, k) {
-              const H = evaHands(T, _eh), hip = evaHip(T, V3());
-              if (k < 0.3) { lerpE(T.cg.position, T.d.from, H, k / 0.3, 0.05); }
-              else if (k < 0.45) { lerpE(T.cg.position, H, hip, (k - 0.3) / 0.15); T.cg.scale.setScalar(1 - 0.85 * ease((k - 0.3) / 0.15)); }
-              else if (k < 0.6) { if (!T.d.swapped) { T.d.swapped = true; T.body.material.color.setHex(0xf6f7f9); } lerpE(T.cg.position, hip, H, (k - 0.45) / 0.15); T.cg.scale.setScalar(0.15 + 0.85 * ease((k - 0.45) / 0.15)); }
-              else { T.cg.scale.setScalar(1); lerpE(T.cg.position, H, V3(0, 0, 0), (k - 0.6) / 0.4, 0.05); }
-            } },
-          { label: "Tighten the bolts", pose: "tool", tool: true, dur: 2.4,
-            run(T, k) { T.bolts.forEach((b) => { b.rotation.y = -(1 - k) * 14; b.position.y = -0.105 - 0.025 * k; }); if (k > 0.9) T.lens.material.color.setHex(0x4fb8ff); } },
-        ],
-        pwr: [
-          { label: "Undo the bolt", pose: "tool", tool: true, dur: 2.6,
-            run(T, k) { const b = T.box.userData.bolt; b.rotation.x = k * 16; b.position.x = -0.575 - 0.035 * k; } },
-          { label: "Pull the old box out", pose: "hold", dur: 4.2,
-            help: "It slides down out of its slot, then you push it gently over to the stowage spot beside it.",
-            run(T, k) { if (k < 0.4) lerpE(T.box.position, V3(), T.slotOut, k / 0.4); else lerpE(T.box.position, T.slotOut, T.stowA, (k - 0.4) / 0.6); } },
-          { label: "Slide the new box in", pose: "hold", dur: 4.2,
-            help: "The new box was clipped to the truss beside the slot. Bring it under the slot and slide it up until it clicks in.",
-            run(T, k) { if (k < 0.6) lerpE(T.box2.position, T.stowB, T.slotOut, k / 0.6); else lerpE(T.box2.position, T.slotOut, V3(), (k - 0.6) / 0.4); },
-            end(T) { T.box2.add(T.led); T.box2.userData.bolt.position.x = -0.61; } },
-          { label: "Tighten the bolt", pose: "tool", tool: true, dur: 2.4,
-            run(T, k) { const b = T.box2.userData.bolt; b.rotation.x = -k * 16; b.position.x = -0.61 + 0.035 * k; } },
-        ],
-        con: [
-          { label: "Catch the loose cable", pose: "reach", dur: 2.2,
-            start(T) { T.d = { from: T.plug.position.clone() }; },
-            run(T, k) { lerpE(T.plug.position, T.d.from, evaHands(T, _eh, true), k, 0.04); conCable(T); } },
-          { label: "Push the plug into its socket", pose: "hold", dur: 2.4,
-            start(T) { T.d = { from: T.plug.position.clone() }; },
-            run(T, k) { lerpE(T.plug.position, T.d.from, T.socket, k, 0.02); conCable(T); } },
-          { label: "Lock the collar", pose: "press", dur: 1.6,
-            help: "A quarter turn locks it, so it can't shake loose again.",
-            run(T, k) { T.plug.rotation.z = (Math.PI / 2) * ease(k); } },
-        ],
-      };
       function renderEvaCard() {
         const E = S.eva, R = E && E.rep;
         if (!R) { taskCard.classList.remove("show"); return; }
-        const T = R.T, steps = EVA_STEPS[T.id], s0 = steps[R.i];
+        const T = R.T, steps = EVA_STEPS[T.id], s0 = steps[Math.min(R.i, steps.length - 1)];
         taskCard.style.setProperty("--tc", "#ffb547");
         let h = '<div class="th"><b>Fix the ' + T.name + '</b><span>Spacewalk</span></div><ol>';
         steps.forEach((x, i) => { h += '<li class="' + (i < R.i ? "done" : i === R.i ? "now" : "") + '">' + x.label + "</li>"; });
-        h += '</ol><div class="tn">' + (s0.help || "Hold still at the work site: your safety tether and a foot restraint keep you in place.") + '</div><div class="tb"><i id="taskBar"></i></div>';
-        h += R.phase === "wait" ? '<div class="ta"><kbd>F</kbd>' + s0.label + "</div>" : '<div class="ta">Working…</div>';
-        h += '<div class="tx">Step ' + (R.i + 1) + " of " + steps.length + ". Moving stops the repair.</div>";
+        h += '</ol><div class="tn">' + (R.phase === "move" ? (T.site.feet ? "Getting into place: boots into the foot restraint, so both hands are free." : "Getting into place, one glove on the handrail.") : s0.help) + '</div><div class="tb"><i id="taskBar"></i></div>';
+        h += R.phase === "wait" ? '<div class="ta"><kbd>F</kbd>' + s0.label + "</div>" : '<div class="ta">' + (R.phase === "move" ? "Moving into place…" : "Working…") + "</div>";
+        h += '<div class="tx">Step ' + (R.i + 1) + " of " + steps.length + ". Move away between steps and the job waits, just as you left it.</div>";
         taskCard.innerHTML = h;
         taskCard.classList.add("show");
       }
-      function evaRepStop(msg) {
+      // leave the work site (between steps): the job stays as it is, to carry on later
+      function evaRepLeave(quiet) {
         const E = S.eva; if (!E || !E.rep) return;
-        const T = E.rep.T; E.rep = null; PGT.g.visible = false;
+        const T = E.rep.T;
+        E.rep = null;
         setTaskLook(T); renderEvaCard();
-        if (msg) setHint(msg, true);
+        E.vel.set(0, 0, 0);
+        E.blend = { p: camera.position.clone(), q: camera.quaternion.clone(), t: 0 };
+        CAM.yaw = E.yaw; CAM.snap = true; CAM.evaD = null;
+        if (!quiet) setHint("You moved away from the " + T.name + ". The job waits just as you left it: come back and press <b>F</b> to carry on.", true);
       }
       function refreshEvaUI() {
         const b = $("evaBtn");
         if (b) { b.innerHTML = S.eva ? "&#8617; End spacewalk (back inside)" : "&#128752; Go on a spacewalk"; b.style.display = S.exploring && !S.egress ? "block" : "none"; }
         renderChecklist();
       }
-      const _ev = V3(), _ef = V3(), _er = V3();
+      // holding on: floating still beside the station, a glove takes the nearest handrail, or else the hull
+      const _hr = new THREE.Raycaster(), _hq = V3(), _hs2 = V3(), _hW = V3(), _hInv = new THREE.Matrix4();
+      function holdFind(i) {
+        evaFig.arms[i].sh.getWorldPosition(_hW);
+        station.updateWorldMatrix(true, false);
+        const sL = station.worldToLocal(_hs2.copy(_hW));
+        let best = null, bd = 0.46;
+        for (const H of EVA_HOOKS) {
+          const a = H.rail ? H.rail[0] : _hq.set(EVA_ANCHOR.x, -0.78, EVA_ANCHOR.z), b = H.rail ? H.rail[1] : V3(EVA_ANCHOR.x, 0.3, EVA_ANCHOR.z);
+          _hd.subVectors(b, a); const L = _hd.length(); _hd.divideScalar(L);
+          const t = clamp(_hn.subVectors(sL, a).dot(_hd), 0, L), p = a.clone().addScaledVector(_hd, t), d = p.distanceTo(sL);
+          if (d < bd) { bd = d; const n = p.clone().sub(sL).normalize(); best = { p: p.addScaledVector(n, -0.036), n, curl: 1.25 }; }
+        }
+        if (best) return best;
+        const d = evaSDF(sL, _hn);
+        if (d > 0.7) return null;
+        _hr.camera = camera; _hr.near = 0; _hr.far = 0.6;
+        _hd.copy(_hn).negate().transformDirection(station.matrixWorld);
+        _hr.set(_hW, _hd);
+        const hit = _hr.intersectObjects(HOLD_OBJS, true).find((h) => h.object.isMesh && h.object.visible && h.object.material && h.object.material.visible !== false && !(h.object.material.transparent && h.object.material.opacity < 0.5));
+        if (!hit) return null;
+        _hInv.copy(station.matrixWorld).invert();
+        const n = hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld) : _hd.clone().negate();
+        if (n.dot(_hd) > 0) n.negate();
+        const p = hit.point.clone().addScaledVector(n, 0.035).applyMatrix4(_hInv);
+        n.transformDirection(_hInv);
+        return { p, n: n.negate(), curl: 0.3 };
+      }
+      const _ev = V3(), _ef = V3(), _er = V3(), _eq = new THREE.Quaternion();
       function updateEVA(dt) {
         const E = S.eva;
         E.t += dt;
         PL.t += dt;
-        // input, relative to where the camera looks
+        // input: A / D turn you (with Shift: a sidestep), W / S push forward and back the way you face, E / Q up and down
         const fwd = (KEYS.has("KeyW") ? 1 : 0) - (KEYS.has("KeyS") ? 1 : 0), side = (KEYS.has("KeyD") ? 1 : 0) - (KEYS.has("KeyA") ? 1 : 0), vert = (KEYS.has("KeyE") ? 1 : 0) - (KEYS.has("KeyQ") ? 1 : 0);
-        // A / D turn you (with Shift: a sidestep along the rail), W / S push forward and back the way you face
         const shift = KEYS.has("Shift"), str = shift ? 0 : side, strafe = shift ? side : 0;
-        E.turning = !!str && !E.rep;
-        if (E.turning) E.yaw -= str * 1.5 * dt;
-        _ef.set(Math.sin(E.yaw), 0, Math.cos(E.yaw));
-        _ev.set(0, 0, 0).addScaledVector(_ef, fwd * (fwd < 0 ? 0.6 : 1));
-        _ev.x -= Math.cos(E.yaw) * strafe * 0.7; _ev.z += Math.sin(E.yaw) * strafe * 0.7;
-        _ev.y = vert;
-        const input = _ev.lengthSq() > 0.01;
-        if (input && E.rep) evaRepStop("Repair stopped (you moved away). Press <b>F</b> by the fault to start again.");
-        if (input) {
-          _ev.normalize();
-          // small, steady pushes (like a hand on a rail): speed builds slowly and is capped
-          E.vel.addScaledVector(_ev, 0.9 * dt);
-          const v = E.vel.length();
-          if (v > 1.25) E.vel.multiplyScalar(1.25 / v);
-        } else {
-          // let go: your suit's little thrusters (like the real SAFER) hold you steady
-          E.vel.multiplyScalar(Math.exp(-1.3 * dt));
-        }
-        // Space: grab hold and stop
-        if (KEYS.has("Brake")) E.vel.multiplyScalar(Math.exp(-5 * dt));
-        if (E.rep) {
-          // hold position at the work site and face it
-          _ev.subVectors(E.rep.T.stand, E.pos);
-          if (_ev.length() > 0.05 && evaClear(_t3.copy(E.pos).addScaledVector(_ev, Math.min(1, dt * 1.5))) > 0.01) E.vel.copy(_ev).multiplyScalar(1.2).clampLength(0, 0.5);
-          else E.vel.multiplyScalar(0.8);
-        }
-        E.pos.addScaledVector(E.vel, dt);
-        // never into the station: push back out and lose the speed that was heading in
-        for (let it = 0; it < 3; it++) {
-          let hit = false;
-          for (const [dy, r] of EVA_BODY) {
-            const d = evaSDF(_ep.set(E.pos.x, E.pos.y + dy, E.pos.z), _en);
-            if (d < r) { E.pos.addScaledVector(_en, r - d); const vn = E.vel.dot(_en); if (vn < 0) E.vel.addScaledVector(_en, -vn * 1.1); E.vel.multiplyScalar(0.96); hit = true; }
-          }
-          if (!hit) break;
-        }
-        // the tether: you cannot float further than its length
-        // (the line runs to the ring on your backpack: where it was a moment ago, carried along with you)
-        _ev.copy(E.pos); if (E.tpOff) _ev.add(E.tpOff); else _ev.y -= 0.08;
-        const used = tetherChain(E, _ev);
-        if (used > EVA_TETHER) {
-          const A = E.chain[E.chain.length - 1], left = Math.max(0.5, EVA_TETHER - (used - A.distanceTo(_ev)));
-          _er.subVectors(E.pos, A);
-          if (_er.length() > left) {
-            _er.setLength(left); E.pos.copy(A).add(_er); _er.normalize();
-            const vn = E.vel.dot(_er); if (vn > 0) E.vel.addScaledVector(_er, -vn);
-            if (E.warnT <= 0) { setHint("Your tether is at full length (" + EVA_TETHER + " m). It keeps you from drifting away: go round the other way.", true); E.warnT = 4; }
-          }
-        }
-        E.warnT -= dt;
-        if (E.pos.distanceTo(EVA_ANCHOR) > 3.5) E.away = true;
-        // the body turns to face the way you go (or the job in hand)
-        const hv = Math.hypot(E.vel.x, E.vel.z);
-        if (E.rep) E.yaw = turnTo(E.yaw, Math.atan2(E.rep.T.p.x - E.pos.x, E.rep.T.p.z - E.pos.z), dt * 3);
-
-        const sp = E.vel.length();
-        const repS = E.rep && EVA_STEPS[E.rep.T.id][E.rep.i];
-        const hull = evaSDF(_ep.copy(E.pos), _en) < 1.1, fv = E.vel.dot(_ef);
-        E.idleT = input || E.turning || E.rep || sp > 0.2 ? 0 : E.idleT + dt;
+        const anyKey = !!(fwd || side || vert);
+        const R = E.rep;
+        // at a work site: keys do nothing while a step runs; between steps they take you away (the job waits)
+        if (R && anyKey && R.phase !== "run") evaRepLeave();
+        EK.want[0] = EK.want[1] = false;
         let pose;
-        if (E.rep) pose = E.rep.phase === "run" ? repS.pose : "reach";
-        else if (input) pose = vert && !fwd ? (vert > 0 ? "rise" : "sink") : hull ? "climb" : fwd > 0 ? "evaFly" : "push";
-        else if (E.turning) pose = str > 0 ? "turnR" : "turnL";
-        else if (sp > 0.25) pose = hull ? "climb" : "float";
-        else pose = E.idleT > 5 ? ["lookabout", "float", "glove", "float"][Math.floor((E.idleT - 5) / 6) % 4] : "float";
-        PGT.g.visible = !!(E.rep && E.rep.phase === "run" && repS.tool);
-        if (PGT.g.visible) PGT.sock.rotation.z = E.t * 20;
-        // how the whole body sits: tipped forward into a flight (less by the hull), a little back going up,
-        // banked into a turn or sidestep, and a slow drift when still
-        let pT = E.rep ? 0 : pose === "evaFly" ? 0.3 + 0.55 * clamp(fv / 1.0, 0, 1) : pose === "climb" ? 0.22 : clamp(hv * 0.28, 0, 0.3);
-        if (!E.rep) pT += -0.14 * clamp(E.vel.y, 0, 1) + 0.12 * clamp(-E.vel.y, 0, 1) + 0.045 * Math.sin(E.t * 0.23);
-        const rT = E.rep ? 0 : (E.turning ? 0.15 * str : 0) + 0.1 * strafe + 0.04 * Math.sin(E.t * 0.31 + 1);
-        E.att.p += (pT - E.att.p) * ease1(2.4, dt); E.att.r += (rT - E.att.r) * ease1(2.4, dt);
-        const R = evaFig.root;
-        R.position.copy(E.pos);
-        R.position.y += Math.sin(E.t * 1.1) * 0.025;
-        R.rotation.set(0, E.yaw, 0);
-        R.rotateX(E.att.p); R.rotateZ(E.att.r);
-        animateAstronaut(evaFig, pose, E.t, dt, sp);
-        // the tether, drawn right to the ring on your backpack
-        R.updateMatrixWorld(true);
-        evaFig.tetherPt.getWorldPosition(_er);
+        if (E.rep) {
+          pose = evaRepFrame(E, dt);
+        } else {
+          E.turning = !!str;
+          if (E.turning) E.yaw -= str * 1.5 * dt;
+          _ef.set(Math.sin(E.yaw), 0, Math.cos(E.yaw));
+          _ev.set(0, 0, 0).addScaledVector(_ef, fwd * (fwd < 0 ? 0.6 : 1));
+          _ev.x -= Math.cos(E.yaw) * strafe * 0.7; _ev.z += Math.sin(E.yaw) * strafe * 0.7;
+          _ev.y = vert;
+          const input = _ev.lengthSq() > 0.01;
+          if (input) {
+            _ev.normalize();
+            // small, steady pushes (like a hand on a rail): speed builds slowly and is capped
+            E.vel.addScaledVector(_ev, 0.9 * dt);
+            const v = E.vel.length();
+            if (v > 1.25) E.vel.multiplyScalar(1.25 / v);
+          } else E.vel.multiplyScalar(Math.exp(-1.3 * dt));   // the suit's little thrusters (like the real SAFER) hold you steady
+          if (KEYS.has("Brake")) E.vel.multiplyScalar(Math.exp(-5 * dt));
+          // a glove on a handrail or the hull holds you still
+          const holding = !!(E.hold[0] || E.hold[1]);
+          if (holding) E.vel.multiplyScalar(Math.exp(-6 * dt));
+          E.pos.addScaledVector(E.vel, dt);
+          // the tether: as you near its full length the reel brakes you, and past it you are drawn gently back
+          _ev.copy(E.pos); if (E.tpOff) _ev.add(E.tpOff); else _ev.y -= 0.08;
+          const used = tetherChain(E, _ev), A = E.chain[E.chain.length - 1];
+          _er.subVectors(E.pos, A); const rl = _er.length(); if (rl > 1e-4) _er.divideScalar(rl);
+          const left = EVA_TETHER - used;
+          if (left < 1.5) { const vn = E.vel.dot(_er); if (vn > 0) E.vel.addScaledVector(_er, -vn * clamp(1 - left / 1.5, 0, 1) * Math.min(1, dt * 6)); }
+          if (left < 0) {
+            const vn = E.vel.dot(_er); if (vn > 0) E.vel.addScaledVector(_er, -vn);
+            E.pos.addScaledVector(_er, Math.max(left, -0.5) * Math.min(1, dt * 3));
+            if (E.warnT <= 0) { setHint("Your tether is at full length (" + EVA_TETHER + " m). Go round another way, or move its hook to an orange ring nearer where you want to go (press <b>F</b> beside one).", true); E.warnT = 5; }
+          }
+          // never into the station: push back out and lose the speed that was heading in
+          for (let it = 0; it < 3; it++) {
+            let hit = false;
+            for (const [dy, r] of EVA_BODY) {
+              const d = evaSDF(_ep.set(E.pos.x, E.pos.y + dy, E.pos.z), _en);
+              if (d < r) { E.pos.addScaledVector(_en, r - d); const vn = E.vel.dot(_en); if (vn < 0) E.vel.addScaledVector(_en, -vn * 1.1); E.vel.multiplyScalar(0.96); hit = true; }
+            }
+            if (!hit) break;
+          }
+          const sp = E.vel.length(), hv = Math.hypot(E.vel.x, E.vel.z), fv = E.vel.dot(_ef);
+          const hull = evaSDF(_ep.copy(E.pos), _en) < 1.1;
+          E.idleT = input || E.turning || sp > 0.2 ? 0 : E.idleT + dt;
+          if (input) pose = vert && !fwd ? (vert > 0 ? "rise" : "sink") : hull ? "climb" : fwd > 0 ? "evaFly" : "push";
+          else if (E.turning) pose = str > 0 ? "turnR" : "turnL";
+          else if (sp > 0.25) pose = hull ? "climb" : "float";
+          else pose = holding ? "float" : E.idleT > 5 ? ["lookabout", "float", "float", "float"][Math.floor((E.idleT - 5) / 6) % 4] : "float";
+          // how the body sits: tipped forward into a flight (less by the hull), a little back going up, banked into
+          // a turn or sidestep, and a slow drift when still
+          let pT = pose === "evaFly" ? 0.3 + 0.55 * clamp(fv / 1.0, 0, 1) : pose === "climb" ? 0.22 : clamp(hv * 0.28, 0, 0.3);
+          pT += -0.14 * clamp(E.vel.y, 0, 1) + 0.12 * clamp(-E.vel.y, 0, 1) + (holding ? 0 : 0.045 * Math.sin(E.t * 0.23));
+          const rT = (E.turning ? 0.15 * str : 0) + 0.1 * strafe + (holding ? 0 : 0.04 * Math.sin(E.t * 0.31 + 1));
+          E.att.p += (pT - E.att.p) * ease1(2.4, dt); E.att.r += (rT - E.att.r) * ease1(2.4, dt);
+          // hold on when still beside the station (let go as soon as you move)
+          E.holdT -= dt;
+          if (input || E.turning || E.clipA || sp > 0.3) E.hold[0] = E.hold[1] = null;
+          else if (E.holdT <= 0 && sp < 0.15) {
+            E.holdT = 0.3;
+            for (let i = 0; i < 2; i++) if (E.hold[i]) { evaFig.arms[i].sh.getWorldPosition(_hW); station.worldToLocal(_hW); if (_hW.distanceTo(E.hold[i].p) > 0.5) E.hold[i] = null; }
+            if (!E.hold[0] && !E.hold[1]) E.hold[1] = holdFind(1) || null;
+            if (!E.hold[0] && !E.hold[1]) E.hold[0] = holdFind(0) || null;
+          }
+        }
+        const Rt = evaFig.root;
+        Rt.position.copy(E.pos);
+        if (!E.rep && !(E.hold[0] || E.hold[1])) Rt.position.y += Math.sin(E.t * 1.1) * 0.025;
+        Rt.rotation.set(0, E.yaw, 0);
+        Rt.rotateX(E.att.p); Rt.rotateZ(E.att.r);
+        animateAstronaut(evaFig, pose, E.t, dt, E.vel.length());
+        Rt.updateMatrixWorld(true);
+        // the gloves: the job in hand, a tether ring being clipped, or a hold
+        if (E.rep) evaRepHands(E);
+        else {
+          for (let i = 0; i < 2; i++) if (E.hold[i]) evaGrip(i, E.hold[i].p, { n: E.hold[i].n, curl: E.hold[i].curl });
+          pgtPose(null, 0);
+        }
+        if (E.clipA) {
+          const C = E.clipA; C.t += dt;
+          // (pull yourself in beside the ring, facing it, until it is in easy reach of your glove, then clip on)
+          if (C.t < 0.9 && C.H.body) {
+            E.pos.lerp(C.H.body, ease1(6, dt)); E.vel.set(0, 0, 0);
+            if (C.H.n) { const yw = Math.atan2(-C.H.n.x, -C.H.n.z); if (Math.hypot(C.H.n.x, C.H.n.z) > 0.3) E.yaw = angTo(E.yaw, yw, ease1(6, dt)); }
+          }
+          { evaFig.arms[1].sh.getWorldPosition(_er); station.worldToLocal(_er); C.near = _er.distanceTo(C.H.p) < 0.56; }
+          if (C.t < 1.3 && C.near) evaGrip(1, C.H.p, { curl: 1.0 });
+          if (C.t >= 0.8 && C.near && !C.done) { C.done = true; setHook(E, C.H); setHint("Tether hook moved to the ring on " + C.H.name + ": you can go " + EVA_TETHER + " m from here. (Real spacewalkers clip the new hook on before they unclip the old one.)"); }
+          if (C.t >= 1.4) E.clipA = null;
+        }
+        evaHandsApply(dt);
+        // the tether, right to the ring at your waist
+        evaFig.tetherPt.getWorldPosition(_er); station.worldToLocal(_er);
         E.tpOff = (E.tpOff || V3()).subVectors(_er, E.pos);
-        ropeStep(E, _er, used); ropeDraw(E.rope);
+        if (tether.visible) { const used = tetherChain(E, _er); ropeStep(E, _er, used); ropeDraw(E.rope); }
         evaVisor(dt);
-        // repairs
-        if (E.rep && E.pos.distanceTo(E.rep.T.p) > 2.6) evaRepStop("Too far from the fault: the repair stopped. Move back and press <b>F</b>.");
-        if (E.rep && E.rep.phase === "run") {
-          const R = E.rep, st = EVA_STEPS[R.T.id], s0 = st[R.i];
-          R.t += dt; R.k = Math.min(1, R.t / s0.dur);
-          s0.run(R.T, R.k, dt);
-          const bar = $("taskBar"); if (bar) bar.style.width = Math.round(R.k * 100) + "%";
-          if (R.k >= 1) {
-            if (s0.end) s0.end(R.T);
-            R.i++; R.phase = "wait"; R.t = R.k = 0;
-            if (R.i < st.length) renderEvaCard();
-          }
-        }
-        if (E.rep && E.rep.i >= EVA_STEPS[E.rep.T.id].length) {
-          {
-            const T = E.rep.T;
-            E.rep = null; PGT.g.visible = false; renderEvaCard();
-            S.evaDone[T.id] = true;
-            setTaskLook(T);
-            const n = EVA_TASKS.filter((x) => S.evaDone[x.id]).length;
-            if (n >= 3) tick("eva");
-            renderChecklist();
-            setHint("<b>Fixed (" + n + " of 3).</b> " + T.done + (n >= 3 ? " <b>All done: follow your tether back to the hatch and press F.</b>" : ""));
-            hintWarnT = 0;
-            factTimer = 0;
-          }
-        }
         for (const T of EVA_TASKS) T.ring.visible = !S.evaDone[T.id] && !(E.rep && E.rep.T === T);
         for (const T of EVA_TASKS) if (T.ring.visible) { const k = 0.5 + 0.5 * Math.sin(E.t * 3.2 + T.p.x); T.ring.scale.setScalar(0.65 + 0.3 * k); T.ring.material.opacity = 0.35 + 0.45 * k; }
         for (const T of EVA_TASKS) if (!S.evaDone[T.id]) T.led.visible = Math.sin(E.t * 7) > -0.2; else T.led.visible = true;
+        if (E.pos.distanceTo(OUT_SPOT) > 3.5) E.away = true;
+        E.warnT -= dt;
         astroLight.position.copy(E.pos).add(_ev.set(Math.sin(E.yaw) * 0.6, 0.5, Math.cos(E.yaw) * 0.6));
         PL.mod = null;
         updatePrompt();
       }
+      // at a work site: into place, then each step; returns the body pose
+      function evaRepFrame(E, dt) {
+        const R = E.rep, T = R.T, st = EVA_STEPS[T.id], base = T.site.feet ? "stand" : "float";
+        E.turning = false; E.vel.set(0, 0, 0);
+        const want = sitePt(T, T.site.pos).add(bodyAt(T, R.i));
+        if (R.phase === "move") {
+          R.t += dt;
+          const k = ease(clamp(R.t / R.m.d, 0, 1));
+          E.pos.lerpVectors(R.m.p0, want, k);
+          E.yaw = R.m.y0 + wrapA(T.site.yaw - R.m.y0) * k;
+          E.att.p = lerp(R.m.a0, T.site.pitch, k); E.att.r = lerp(R.m.r0, 0, k);
+          if (k >= 1) { R.phase = "wait"; renderEvaCard(); }
+          return k > 0.6 ? base : "float";
+        }
+        E.yaw = T.site.yaw; E.att.p = T.site.pitch; E.att.r = 0;
+        if (R.phase === "run") {
+          const s0 = st[R.i];
+          R.t += dt; R.k = Math.min(1, R.t / s0.dur);
+          E.pos.copy(sitePt(T, T.site.pos)).add(s0.body ? s0.body(T, R.k) : V3());
+          const bar = $("taskBar"); if (bar) bar.style.width = Math.round(R.k * 100) + "%";
+        } else E.pos.copy(want);
+        return base;
+      }
+      // the gloves (and parts) for this frame of a job; a finished step moves the job on
+      function evaRepHands(E) {
+        const R = E.rep, T = R.T, st = EVA_STEPS[T.id];
+        if (R.phase === "move") { if (R.t / R.m.d > 0.75) restHands(T, R.i); else pgtPose(null, 0); return; }
+        if (R.phase === "wait") { restHands(T, R.i); return; }
+        const s0 = st[R.i];
+        s0.hands(T, R.k);
+        if (!s0.tool && !(T.id === "cam" && R.i === 2) && !(T.id === "pwr" && R.i === 2)) pgtPose(null, 0);
+        if (R.k >= 1) {
+          R.i++; R.phase = "wait"; R.t = R.k = 0;
+          S.evaProg[T.id] = R.i;
+          if (R.i >= st.length) {
+            E.rep = null;
+            S.evaDone[T.id] = true;
+            setTaskLook(T);
+            renderEvaCard();
+            E.blend = { p: camera.position.clone(), q: camera.quaternion.clone(), t: 0 };
+            CAM.yaw = E.yaw; CAM.snap = true; CAM.evaD = null;
+            const n = EVA_TASKS.filter((x) => S.evaDone[x.id]).length;
+            if (n >= 3) tick("eva");
+            renderChecklist();
+            setHint("<b>Fixed (" + n + " of 3).</b> " + T.done + (n >= 3 ? " <b>All done: head back to the hatch (or press End spacewalk) to go inside.</b>" : ""));
+            hintWarnT = 0;
+            factTimer = 0;
+          } else renderEvaCard();
+        }
+      }
       function evaNear() {
         const E = S.eva;
-        if (E.rep) { const s0 = EVA_STEPS[E.rep.T.id][E.rep.i]; return E.rep.phase === "wait" ? { kind: "evaStep", pos: E.rep.T.p.clone().add(V3(0, 0.45, 0)), label: s0.label } : { kind: "evaBusy", pos: E.rep.T.p.clone().add(V3(0, 0.45, 0)), label: s0.label + "… " + Math.round(E.rep.k * 100) + "%" }; }
+        if (E.rep) {
+          const s0 = EVA_STEPS[E.rep.T.id][E.rep.i], at = sitePt(E.rep.T, E.rep.T.site.pos).add(V3(0, 0.7, 0));
+          if (E.rep.phase === "wait") return { kind: "evaStep", pos: at, label: s0.label };
+          return { kind: "evaBusy", pos: at, label: E.rep.phase === "move" ? "Moving into place…" : s0.label + "… " + Math.round(E.rep.k * 100) + "%" };
+        }
         let best = null, bd = 2.3;
         for (const T of EVA_TASKS) {
           if (S.evaDone[T.id]) continue;
-          const d = T.p.distanceTo(E.pos);
-          if (d < bd) { bd = d; best = { kind: "repair", T, pos: T.p.clone().add(V3(0, 0.45, 0)), label: "Fix the " + T.name }; }
+          const at = sitePt(T, T.site.pos), d = at.distanceTo(E.pos);
+          if (d < bd) { bd = d; best = { kind: "repair", T, pos: at.add(V3(0, 0.7, 0)), label: ((S.evaProg[T.id] || 0) > 0 ? "Carry on fixing the " : "Fix the ") + T.name }; }
         }
-        if (!best && E.away && E.pos.distanceTo(EVA_ANCHOR) < 2.6) best = { kind: "evaEnd", pos: EVA_ANCHOR.clone().add(V3(0, 0.6, 0.2)), label: "Go back inside" };
-        return best;
+        if (best) return best;
+        for (const H of EVA_HOOKS) {
+          if (H.id === E.hookId || (H.k && !S.placed.has(H.k))) continue;
+          if (H.p.distanceTo(E.pos) < 1.5) return { kind: "clip", H, pos: H.p.clone().add(V3(0, 0.35, 0)), label: "Clip your tether to the ring on " + H.name };
+        }
+        if (E.pos.distanceTo(OUT_SPOT) < 2.2) return { kind: "evaEnd", pos: EVA_ANCHOR.clone().add(V3(-0.5, 0.7, 0.3)), label: "Go back inside" };
+        return null;
       }
       function evaUse(n) {
         const E = S.eva;
-        if (!n) { setHint("Nothing to work on here. Fly to a glowing ring (a fault), or back to the hatch, then press <b>F</b>.", true); return; }
-        if (n.kind === "repair") { E.rep = { T: n.T, i: 0, phase: "wait", t: 0, k: 0 }; E.vel.multiplyScalar(0.3); renderEvaCard(); setHint("Fixing the " + n.T.name + ": follow the steps on the card. Press <b>F</b> for each step; moving stops the repair."); return; }
-        if (n.kind === "evaStep") { const R = E.rep; R.phase = "run"; R.t = R.k = 0; const s0 = EVA_STEPS[R.T.id][R.i]; if (s0.start) s0.start(R.T); renderEvaCard(); return; }
+        if (!n) { setHint("Nothing to work on here. Fly to a glowing ring (a fault), an orange tether ring, or back to the hatch, then press <b>F</b>.", true); return; }
+        if (n.kind === "repair") {
+          E.hold[0] = E.hold[1] = null;
+          const i = S.evaProg[n.T.id] || 0, want = sitePt(n.T, n.T.site.pos).add(bodyAt(n.T, i));
+          E.rep = { T: n.T, i, phase: "move", t: 0, k: 0, m: { p0: E.pos.clone(), y0: E.yaw, a0: E.att.p, r0: E.att.r, d: clamp(E.pos.distanceTo(want) / 0.55, 0.8, 3.5) } };
+          E.vel.set(0, 0, 0);
+          { const dv = n.T.view.dir.clone().normalize(); CAM.yaw = Math.atan2(-dv.x, -dv.z); CAM.pitch = Math.asin(dv.y); }
+          renderEvaCard();
+          setHint("Fixing the " + n.T.name + ": press <b>F</b> for each step on the card. Between steps you can move away and come back later.");
+          return;
+        }
+        if (n.kind === "evaStep") { const R = E.rep; R.phase = "run"; R.t = R.k = 0; renderEvaCard(); return; }
         if (n.kind === "evaBusy") return;
-        if (n.kind === "evaEnd") endEVA(true);
+        if (n.kind === "clip") { E.clipA = { t: 0, H: n.H }; E.vel.multiplyScalar(0.3); return; }
+        if (n.kind === "evaEnd") startIngress();
       }
       // labels for the jobs, kept on screen: off to one side, they sit on the edge pointing the way
       function updateEvaTags() {
@@ -11261,9 +11966,7 @@
           T.tag.style.transform = "translate(" + Math.round(x) + "px," + Math.round(y) + "px) translate(-50%,-50%)";
         }
       }
-      const _ecu = V3(), _ecl = V3();
-      // during a repair the camera moves to a clear side view of the work (camera, then what it looks at, from the fault)
-      const EVA_VIEW = { cam: [V3(-1.05, 0.8, 1.5), V3(-0.45, -0.05, 0.12)], pwr: [V3(-3.0, -0.55, 0.7), V3(-0.65, 0.0, 0)], con: [V3(1.35, 0.62, -1.55), V3(0.1, -0.05, -0.3)] };
+      const _ecu = V3(), _ecl = V3(), _ecc = V3();
       // how far from p along u the camera can go before it comes within r of the station (continuous, to a few mm)
       function evaReach(p, u, maxD, r) {
         let lo = 0, hi = maxD;
@@ -11308,16 +12011,50 @@
         const E = S.eva;
         updateFov(dt);
         CAM.evaDist += (CAM.evaDistT - CAM.evaDist) * ease1(8, dt);
-        if (E.rep && CAM.mode !== "eyes" && !CAM.drag) {
-          const T = E.rep.T, V = EVA_VIEW[T.id];
-          _ecu.copy(T.p).add(V[0]); _ecl.copy(T.p).add(V[1]);
+        if (E.rep && CAM.mode !== "eyes") {
+          // at a work site: a view of the job from beside it (drag to look round it, scroll to come closer or go
+          // back). It never goes inside anything, and never so close that it is in your helmet
+          const T = E.rep.T, V = T.view;
+          if (V.follow) _ecl.copy(E.pos).add(V.t); else _ecl.copy(T.p).add(V.t);
           if (!CAM.rv) CAM.rv = { p: camera.position.clone(), t: CAM.elk ? CAM.elk.clone() : _ecl.clone() };
-          CAM.rv.p.lerp(_ecu, ease1(3, dt)); CAM.rv.t.lerp(_ecl, ease1(3, dt));
-          camera.position.copy(CAM.rv.p); camera.lookAt(CAM.rv.t);
+          CAM.rv.t.lerp(_ecl, ease1(3, dt));
+          // (what it looks at is always out in the open, never inside the hardware)
+          { const sd = evaSDF(CAM.rv.t, _en); if (sd < 0.15) CAM.rv.t.addScaledVector(_en, 0.15 - sd); }
+          if (CAM.sy == null) { CAM.sy = CAM.yaw; CAM.sp = CAM.pitch; }
+          CAM.sy = angTo(CAM.sy, CAM.yaw, Math.abs(Math.atan2(Math.sin(CAM.yaw - CAM.sy), Math.cos(CAM.yaw - CAM.sy))) * ease1(5, dt));
+          CAM.sp += (CAM.pitch - CAM.sp) * ease1(5, dt);
+          const d = clamp(V.d * CAM.evaDist / 4.2, 1.0, 6);
+          // (if the station is in the way of that view, swing round to the nearest clear one: never pulled in
+          //  through your own suit or into a girder)
+          const chest = _ecc.copy(E.pos); chest.y += 0.25;
+          const tryOff = (oy, op) => {
+            const sy = CAM.sy + oy, sp = clamp(CAM.sp + op, -1.3, 1.4);
+            _ecu.set(-Math.sin(sy) * Math.cos(sp), Math.sin(sp), -Math.cos(sy) * Math.cos(sp));
+            const r = evaReach(CAM.rv.t, _ecu, d, 0.25);
+            const P = _ecl.copy(CAM.rv.t).addScaledVector(_ecu, r);
+            return r - (P.distanceTo(chest) < 0.75 ? 3 : 0) - 0.25 * (Math.abs(oy) + Math.abs(op));
+          };
+          if (!CAM.rvOff || CAM.snap) CAM.rvOff = { y: 0, p: 0, ty: 0, tp: 0 };
+          const O = CAM.rvOff;
+          if (tryOff(O.ty, O.tp) < Math.min(d, 1.6) * 0.85) {
+            let bs = -1e9;
+            for (const [oy, op] of [[0, 0], [0.35, 0], [-0.35, 0], [0, 0.35], [0.35, 0.35], [-0.35, 0.35], [0.7, 0], [-0.7, 0], [0, -0.35], [0.7, 0.35], [-0.7, 0.35], [1.05, 0], [-1.05, 0], [0, 0.7], [1.4, 0.2], [-1.4, 0.2]]) {
+              const sc = tryOff(oy, op);
+              if (sc > bs + 0.05) { bs = sc; O.ty = oy; O.tp = op; }
+            }
+          }
+          O.y += (O.ty - O.y) * ease1(2.5, dt); O.p += (O.tp - O.p) * ease1(2.5, dt);
+          const sy = CAM.sy + O.y, sp = clamp(CAM.sp + O.p, -1.3, 1.4);
+          _ecu.set(-Math.sin(sy) * Math.cos(sp), Math.sin(sp), -Math.cos(sy) * Math.cos(sp));
+          const reach = evaReach(CAM.rv.t, _ecu, d, 0.22);
+          _ecl.copy(CAM.rv.t).addScaledVector(_ecu, Math.max(0.35, reach));
+          CAM.rv.p.lerp(_ecl, ease1(4, dt));
+          if (evaSDF(CAM.rv.p, _en) < 0.12) CAM.rv.p.copy(_ecl);
+          camera.position.copy(CAM.rv.p); camera.lookAt(zoomAim(_ecu.copy(CAM.rv.t)));
           evaFig.head.visible = true; evaFig.root.visible = true; CAM.snap = false;
           return;
         }
-        CAM.rv = null;
+        CAM.rv = null; CAM.rvOff = null;
         if (!CAM.drag && PL.t - CAM.lastDrag > 1.2 && (E.turning || E.rep || Math.hypot(E.vel.x, E.vel.z) > 0.2)) {
           const tgt = E.yaw + (E.rep ? 1.15 : 0), off = Math.abs(Math.atan2(Math.sin(tgt - CAM.yaw), Math.cos(tgt - CAM.yaw)));
           CAM.yaw = angTo(CAM.yaw, tgt, Math.min(dt * (E.turning ? 3 : 1.6), off * ease1(E.turning ? 6 : 2.5, dt)));
@@ -11342,20 +12079,26 @@
         }
         evaFig.head.visible = true;
         _ecl.copy(E.pos); _ecl.y += 0.45;
+        // (in a tight spot under or beside the hull, the point it looks at stays out in the open)
+        { const sd = evaSDF(_ecl, _en); if (sd < 0.34) _ecl.addScaledVector(_en, 0.34 - sd); }
         if (CAM.snap || !CAM.elk) CAM.elk = _ecl.clone(); else CAM.elk.lerp(_ecl, ease1(9, dt));
         const want = CAM.evaDist;
         // as far back as the station allows (rising over your shoulder, or dropping under you, when your back is to it)
-        let best = -1, lift = 0;
-        for (const ex of [0, 0.35, -0.35, 0.7, 1.05]) {
-          const pp = clamp(CAM.sp + ex, -1.45, 1.45);
-          _ecu.set(-fx * Math.cos(pp), Math.sin(pp), -fz * Math.cos(pp));
-          const d = evaReach(CAM.elk, _ecu, want, 0.3);
-          if (d > best + 0.3) { best = d; lift = ex; }
-          if (best >= Math.min(want, 2.2)) break;
+        // (and if that is blocked too, round to one side: it stays a view of you from outside, never your helmet)
+        let best = -1e9, lift = 0, yo = 0, bestD = 0;
+        const ok = Math.min(want, 2.2);
+        outer: for (const ey of [0, 0.5, -0.5, 1.0, -1.0, 1.6, -1.6, Math.PI]) for (const ex of [0, 0.35, -0.35, 0.7, 1.05]) {
+          const pp = clamp(CAM.sp + ex, -1.45, 1.45), yy = CAM.sy + ey;
+          _ecu.set(-Math.sin(yy) * Math.cos(pp), Math.sin(pp), -Math.cos(yy) * Math.cos(pp));
+          const d = evaReach(CAM.elk, _ecu, want, 0.3), sc = Math.min(d, ok) - 0.25 * Math.abs(ey) - 0.1 * Math.abs(ex);
+          if (sc > best + 0.05) { best = sc; lift = ex; yo = ey; bestD = d; }
+          if (d >= ok && ey === 0) break outer;
+          if (bestD >= ok && Math.abs(ey) >= 0.5) break outer;
         }
-        CAM.elift = CAM.snap || CAM.elift == null ? lift : CAM.elift + (lift - CAM.elift) * ease1(Math.abs(lift) > Math.abs(CAM.elift) ? 3 : 1.4, dt);
-        const pp = clamp(CAM.sp + CAM.elift, -1.45, 1.45);
-        _ecu.set(-fx * Math.cos(pp), Math.sin(pp), -fz * Math.cos(pp));
+        if (CAM.snap || CAM.elift == null) { CAM.elift = lift; CAM.eyo = yo; }
+        else { CAM.elift += (lift - CAM.elift) * ease1(Math.abs(lift) > Math.abs(CAM.elift) ? 3 : 1.4, dt); CAM.eyo = angTo(CAM.eyo || 0, yo, ease1(2.2, dt)); }
+        const pp = clamp(CAM.sp + CAM.elift, -1.45, 1.45), yy = CAM.sy + CAM.eyo;
+        _ecu.set(-Math.sin(yy) * Math.cos(pp), Math.sin(pp), -Math.cos(yy) * Math.cos(pp));
         // a wide probe eases the camera in early; a thin one is the hard limit, met in a glide, never a jump
         const soft = evaReach(CAM.elk, _ecu, want, 0.3), hard = evaReach(CAM.elk, _ecu, want, 0.12);
         if (CAM.snap || CAM.evaD == null) CAM.evaD = soft;
@@ -11363,7 +12106,7 @@
         if (hard < CAM.evaD) CAM.evaD = CAM.snap ? hard : Math.max(hard, CAM.evaD + (hard - CAM.evaD) * ease1(28, dt), CAM.evaD - 5 * dt);
         camera.position.copy(CAM.elk).addScaledVector(_ecu, Math.max(0.05, CAM.evaD));
         if (evaSDF(camera.position, _en) < 0.06) { CAM.evaD = hard; camera.position.copy(CAM.elk).addScaledVector(_ecu, Math.max(0.05, hard)); }
-        camera.lookAt(CAM.elk);
+        camera.lookAt(zoomAim(_ecl.copy(CAM.elk)));
         // right up against you (a tight spot)? you are hidden rather than filling the lens from inside
         evaFig.root.visible = CAM.evaD > 0.55;
         CAM.snap = false;
@@ -11438,7 +12181,7 @@
           c.fillStyle = "rgba(235,240,248,.22)";
           for (const s of [-1, 1]) c.fillRect(MX(TRUSS_X - 10.6), MZ(s > 0 ? 11.2 : -20.9), 9.5 * SC, 9.7 * SC);
           c.setLineDash([3, 3]); c.strokeStyle = "rgba(255,181,71,.45)"; c.lineWidth = 1;
-          c.beginPath(); c.arc(MX(EVA_ANCHOR.x), MZ(EVA_ANCHOR.z), EVA_TETHER * SC, 0, TAU); c.stroke(); c.setLineDash([]);
+          c.beginPath(); c.arc(MX(E.chain[0].x), MZ(E.chain[0].z), EVA_TETHER * SC, 0, TAU); c.stroke(); c.setLineDash([]);
         }
         for (const k of MAP_MODS) {
           if (!S.placed.has(k)) continue;
@@ -11476,7 +12219,7 @@
             c.fillStyle = done ? "#3ddc84" : "rgba(255,90,70," + (0.6 + 0.4 * pulse) + ")";
             c.beginPath(); c.arc(MX(T.p.x), MZ(T.p.z), done ? 3 : 3.2 + pulse * 1.4, 0, TAU); c.fill();
           }
-          c.fillStyle = "#e9e4d4"; c.beginPath(); c.arc(MX(EVA_ANCHOR.x), MZ(EVA_ANCHOR.z), 2.2, 0, TAU); c.fill();
+          c.fillStyle = "#e9e4d4"; c.beginPath(); c.arc(MX(E.chain[0].x), MZ(E.chain[0].z), 2.2, 0, TAU); c.fill();
           // the tether as it runs now
           c.strokeStyle = "rgba(233,228,212,.7)"; c.lineWidth = 1; c.beginPath();
           E.chain.forEach((p, i) => (i ? c.lineTo(MX(p.x), MZ(p.z)) : c.moveTo(MX(p.x), MZ(p.z))));
@@ -11530,6 +12273,15 @@
         S.arrayMode = b.dataset.v;
         document.querySelectorAll("#arraySeg button").forEach((x) => x.classList.toggle("on", x === b));
       }));
+
+      /* ================= TIME SPEED ================= */
+      // the station really does fly at 7.66 km/s; what can be sped up is the clock (one 93-minute orbit in 78 s at 72x)
+      function setTimeK(v, quiet) {
+        S.timeK = v;
+        document.querySelectorAll("#timeSeg button").forEach((x) => x.classList.toggle("on", x.dataset.v === v));
+        if (!quiet) setHint(v === "real" ? "<b>Real speed.</b> The station still flies at 7.66 km/s, but the clock is not sped up: one orbit takes 93 minutes, so day and night each last about 45 minutes." : v === "x10" ? "<b>10\u00d7 time-lapse.</b> One orbit in about 9 minutes." : "<b>72\u00d7 time-lapse.</b> One orbit in 78 seconds, so you can watch a whole day and night go by.", true);
+      }
+      document.querySelectorAll("#timeSeg button").forEach((b) => b.addEventListener("click", () => { setTimeK(b.dataset.v); S.timeUser = true; }));
 
       /* ================= PARTNER NATIONS ================= */
       function fillPartners() {
@@ -11822,6 +12574,8 @@
             PIECES[k].ghost.visible = active === k && valid.has(k);
           }
           GHOST_MAT.opacity = 0.12 + 0.1 * pulse;
+          // (looking up from below, the football field / plane / whale would be between you and the station: they step aside)
+          for (const k in cmpGroups) cmpGroups[k].visible = k === S.compareObj && camera.position.y > CMP_Y + 0.6;
           PIECES.arm.pose(tNow, false);
         } else {
           for (const k of ALL_KEYS) PIECES[k].group.visible = true;
@@ -11848,7 +12602,7 @@
         {
           const D = PIECES.quest.props.questDoor;
           D.door.rotation.y = -D.e * D.ang;
-          D.hole.visible = D.glow.visible = D.ang > 0.05;
+          D.hole.visible = D.glow.visible = D.ang > 0.05 && !S.egress && !S.ingress && !S.eva;
         }
         // hatch doors swing open and shut
         let doorMoved = false;
