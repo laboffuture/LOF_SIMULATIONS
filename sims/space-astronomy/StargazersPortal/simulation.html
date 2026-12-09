@@ -932,6 +932,52 @@
       }
 
       /* ---- DISCOVERY CELEBRATION: INFO CARD (LEFT) + TWIRLING CONSTELLATION (RIGHT) ---- */
+      /* The start screen: pick Rounds (the original, in order) or Card Deck (shuffled, any order) */
+      #modePick {
+        position: fixed;
+        inset: 0;
+        z-index: 150;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+        background: rgba(3, 6, 12, 0.8);
+        backdrop-filter: blur(5px);
+      }
+      #modePick[hidden] { display: none; }
+      .mp-box {
+        background: #0c1824;
+        border: 1px solid var(--line2);
+        border-radius: 12px;
+        box-shadow: 0 0 40px rgba(127, 211, 255, 0.2), 0 20px 50px rgba(0, 0, 0, 0.7);
+        max-width: 660px;
+        width: 100%;
+        max-height: 100%;
+        overflow-y: auto;
+        padding: 24px 26px;
+        text-align: center;
+      }
+      .mp-title { font-family: var(--head); font-size: 20px; font-weight: 700; color: var(--glow); letter-spacing: 0.08em; }
+      .mp-sub { font-family: var(--body); font-size: 16px; color: var(--mut); margin: 8px 0 18px; }
+      .mp-opts { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+      .mp-opt {
+        background: var(--panel2);
+        border: 1px solid var(--line2);
+        border-radius: 10px;
+        padding: 16px 16px 14px;
+        text-align: left;
+        cursor: pointer;
+        color: var(--txt);
+        font-family: var(--body);
+        font-size: 15px;
+        line-height: 1.35;
+        transition: border-color 0.15s ease, box-shadow 0.15s ease;
+      }
+      .mp-opt:hover, .mp-opt:focus-visible { border-color: var(--glow-gold); box-shadow: 0 0 14px rgba(255, 212, 92, 0.35); outline: none; }
+      .mp-name { display: block; font-family: var(--head); font-size: 15px; color: var(--glow-gold); letter-spacing: 0.06em; margin-bottom: 6px; }
+      .mp-opt ul { margin: 8px 0 0 18px; padding: 0; color: var(--mut); }
+      .mp-opt li { margin: 2px 0; }
+      @media (max-width: 560px) { .mp-opts { grid-template-columns: 1fr; } }
       #completionOverlay {
         display: none;
         position: fixed;
@@ -1775,7 +1821,12 @@
               lines of the sky.
             </li>
             <li>
-              On <b>Medium</b> and <b>Hard</b> cards the sky no longer moves to the target for
+              At the start you choose <b>Rounds</b> (one constellation after another, Round 1 to 18) or
+              <b>Card Deck</b> (all 18 cards shuffled, hunt them in any order). <b>Reset</b> clears your finds and
+              brings back that choice.
+            </li>
+            <li>
+              On <b>Medium</b> and <b>Hard</b> targets (from Round 5 in Rounds) the sky no longer moves to the target for
               you. Use the clue on the card, such as
               <b>Look near RA 7h 00m, Dec +25°</b>, with the readout and the
               grid. <b>Take me there</b> is there if you get stuck.
@@ -1784,12 +1835,13 @@
               When the shape is complete, its name appears and the
               constellation twirls. A card follows with a sky fact and a table
               of its stars; tap a row to ring that star in gold. Hard cards add
-              one quick question. Press <b>Next Card</b> to hunt the next card still to find, or tap any card in the strip.
+              one quick question. Press <b>Next Target</b> (Rounds) or <b>Next Card</b> (Card Deck) to hunt the next one still to find; in Card Deck you can also tap any card in the strip.
             </li>
             <li>
-              All <b>18 constellation cards</b> are in the strip at the bottom from the start, shuffled into
-              a new order each time you open or reset the sim. Hunt them in <b>any order</b>: tap a card to make it
-              your target. Each find turns its card into a scrapbook entry, kept on this device. Tap one, or step
+              In <b>Rounds</b>, each find is added to the <b>Star-Map Scrapbook</b> at the bottom (18 to collect).
+              In <b>Card Deck</b>, all 18 cards are in the strip from the start, shuffled into a new order each time;
+              tap a card to make it your target, and each find turns its card into a scrapbook entry. Finds are kept
+              on this device. Tap one, or step
               through them with the <b>&#8249; &#8250;</b> buttons, to see its
               card. Tap a star's row and the sky turns to that star.
             </li>
@@ -1892,7 +1944,7 @@
         <div id="cornerControl">
           <button type="button" class="corner-btn" id="hintBtn">Hint</button>
           <button type="button" class="corner-btn" id="gridBtn" aria-pressed="false">Grid</button>
-          <button type="button" class="corner-btn" id="resetBtn" title="Clear your found cards and shuffle the deck">&#8634; Reset</button>
+          <button type="button" class="corner-btn" id="resetBtn" title="Clear your finds and choose a mode again">&#8634; Reset</button>
           <div class="grid-prompt" id="gridPrompt" hidden>Try the <b>Grid</b>: it draws the address lines of the sky.</div>
         </div>
 
@@ -1957,7 +2009,7 @@
       <div id="bottomStrip">
         <div class="scrapbook-header">
           <div class="scrapbook-lead">
-            <span class="scrapbook-title">Constellation Cards · tap any card to hunt it</span>
+            <span class="scrapbook-title" id="scrapTitle">Constellation Cards · tap any card to hunt it</span>
             <div class="scrapbook-nav">
               <button type="button" class="corner-btn nav-btn" id="recallPrevBtn" title="Previous found constellation" aria-label="Previous found constellation" disabled>&#8249;</button>
               <button type="button" class="corner-btn nav-btn" id="recallNextBtn" title="Next found constellation" aria-label="Next found constellation" disabled>&#8250;</button>
@@ -1986,6 +2038,25 @@
     </div>
 
     <!-- DISCOVERY CELEBRATION: TWIRLING CONSTELLATION ON THE RIGHT, INFO CARD ON THE LEFT -->
+    <div id="modePick" role="dialog" aria-modal="true" aria-labelledby="mpTitle">
+      <div class="mp-box">
+        <div class="mp-title" id="mpTitle">How do you want to play?</div>
+        <div class="mp-sub">Both modes have the same 18 constellations. <b>Reset</b> brings you back to this screen.</div>
+        <div class="mp-opts">
+          <button type="button" class="mp-opt" data-mode="rounds">
+            <span class="mp-name">Rounds</span>
+            Hunt the constellations one round at a time, from Round 1 to Round 18. They start easy and get harder.
+            <ul><li><b>Next Target</b> takes you to the next round</li><li>Each find is added to your scrapbook</li></ul>
+          </button>
+          <button type="button" class="mp-opt" data-mode="deck">
+            <span class="mp-name">Card Deck</span>
+            All 18 cards are dealt at the start, shuffled. Tap any card and hunt it, in any order you like.
+            <ul><li>Easy, Medium and Hard cards are mixed</li><li>Found cards turn into scrapbook entries</li></ul>
+          </button>
+        </div>
+      </div>
+    </div>
+
     <div id="completionOverlay">
       <canvas id="revealCanvas"></canvas>
       <div class="reveal-info">
@@ -3454,7 +3525,9 @@
           markStarOnLegend(null);
 
           const pos = state.deckOrder ? state.deckOrder.indexOf(target.id) + 1 : state.currentTargetIndex + 1;
-          targetTierLabel.textContent = `Card ${pos} of ${CONSTELLATIONS.length} • ${{ 1: "Easy", 2: "Medium", 3: "Hard" }[target.tier]}`;
+          targetTierLabel.textContent = state.mode === "rounds"
+            ? `Round ${pos} • Tier ${target.tier}`
+            : `Card ${pos} of ${CONSTELLATIONS.length} • ${{ 1: "Easy", 2: "Medium", 3: "Hard" }[target.tier]}`;
           updateTargetCardName();
           drawShapePreview(targetPreviewCtx, targetPreviewCanvas.width, targetPreviewCanvas.height, target);
 
@@ -4433,14 +4506,22 @@
           for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; }
           return b;
         }
-        state.deckOrder = shuffled(CONSTELLATIONS.map((c) => c.id));
+        state.deckOrder = CONSTELLATIONS.map((c) => c.id);
         const deckNames = {};
         function buildDeck() {
-          if (emptyScrapbookMsg) emptyScrapbookMsg.style.display = "none";
+          const rounds = state.mode === "rounds";
+          // (Rounds: the scrapbook starts empty and fills as you find them; Card Deck: every card is laid out)
+          if (emptyScrapbookMsg) {
+            if (rounds) {
+              emptyScrapbookMsg.textContent = "Found constellations will appear here. Pan the sky and connect stars to add them to your scrapbook!";
+              emptyScrapbookMsg.style.display = "";
+            } else emptyScrapbookMsg.style.display = "none";
+          }
           state.deckOrder.forEach((id, k) => {
             const constell = CONSTELLATIONS.find((c) => c.id === id);
             const item = document.createElement("div");
             item.className = "scrap-icon todo";
+            if (rounds) item.style.display = "none";
             item.title = `Card ${k + 1}: hunt this constellation (${TIER_WORD[constell.tier]}, Tier ${constell.tier})`;
             const thumb = document.createElement("div");
             thumb.className = "scrap-icon-thumb";
@@ -4470,7 +4551,7 @@
             item.appendChild(tick);
             item.addEventListener("click", () => {
               if (state.completedConstellations.includes(id)) openRecallModal(constell);
-              else huntCard(id);
+              else if (state.mode !== "rounds") huntCard(id);
             });
             scrapbookTrack.appendChild(item);
           });
@@ -4510,6 +4591,8 @@
           const item = scrapbookItems[constell.id];
           if (!item) return;
           item.classList.remove("todo", "hunting");
+          item.style.display = "";
+          if (emptyScrapbookMsg) emptyScrapbookMsg.style.display = "none";
           item.title = `Revisit ${constell.name}` + (state.hintedIds.includes(constell.id) ? " (found with a hint)" : "");
           deckNames[constell.id].textContent = constell.name;
           recallPrevBtn.disabled = false;
@@ -4994,6 +5077,22 @@
           resizeCanvas();
           buildLegend();
           loadProgress();
+          requestAnimationFrame(render);
+          const pick = document.getElementById("modePick");
+          pick.hidden = false;
+          pick.querySelectorAll(".mp-opt").forEach((b) => b.addEventListener("click", () => {
+            pick.hidden = true;
+            startMode(b.dataset.mode);
+          }));
+          const first = pick.querySelector(".mp-opt");
+          if (first) first.focus();
+        }
+        function startMode(mode) {
+          state.mode = mode === "deck" ? "deck" : "rounds";
+          if (state.mode === "deck") state.deckOrder = shuffled(CONSTELLATIONS.map((c) => c.id));
+          const deck = state.mode === "deck";
+          document.getElementById("scrapTitle").textContent = deck ? "Constellation Cards · tap any card to hunt it" : "Star-Map Scrapbook";
+          nextTargetBtn.innerHTML = deck ? "Next Card &rarr;" : "Next Target &rarr;";
 
           // Rebuild the scrapbook from saved progress and carry on at the first unfound constellation.
           const saved = state.completedConstellations.slice();
@@ -5015,7 +5114,6 @@
           }
 
           updateHUD(true);
-          requestAnimationFrame(render);
         }
 
         if (document.readyState === "loading") {
