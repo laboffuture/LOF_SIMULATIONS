@@ -3696,9 +3696,53 @@
       }
       const MLI_GOLD = std(0xe2b04a, { rough: 0.55, metal: 0.35 });
       // ---- truss segments: a light lattice with the station's colour bands ----
+      // UVs in metres (each face projected on its own plane), so a tiling skin keeps its scale on long beams and small brackets alike
+      function worldUV(g, size) {
+        const p = g.attributes.position, n = g.attributes.normal, uv = g.attributes.uv;
+        for (let i = 0; i < p.count; i++) {
+          const ax = Math.abs(n.getX(i)), ay = Math.abs(n.getY(i)), az = Math.abs(n.getZ(i));
+          if (ax >= ay && ax >= az) uv.setXY(i, p.getZ(i) / size, p.getY(i) / size);
+          else if (ay >= az) uv.setXY(i, p.getX(i) / size, p.getZ(i) / size);
+          else uv.setXY(i, p.getX(i) / size, p.getY(i) / size);
+        }
+        uv.needsUpdate = true;
+        return g;
+      }
+      // the truss skin: one metre of anodised panel with its seams, rivet rows, a fastener plate and a little wear
+      const TRUSS_TEX = canvasTex(256, 256, (g, w, h) => {
+        const R = rng(53);
+        g.fillStyle = "#e6e9ed"; g.fillRect(0, 0, w, h);
+        for (let i = 0; i < 1400; i++) { const v = 200 + Math.round(R() * 40); g.fillStyle = "rgba(" + v + "," + v + "," + (v + 6) + ",0.25)"; g.fillRect(R() * w, R() * h, 1 + R() * 3, 1); }
+        for (let i = 0; i < 5; i++) { const x = R() * w, y = R() * h, r = 20 + R() * 40, gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, "rgba(90,92,96,0.07)"); gr.addColorStop(1, "rgba(90,92,96,0)"); g.fillStyle = gr; g.fillRect(x - r, y - r, 2 * r, 2 * r); }
+        g.fillStyle = "rgba(70,78,90,0.55)"; g.fillRect(0, 0, w, 2); g.fillRect(0, 0, 2, h); g.fillRect(0, 127, w, 1);
+        g.fillStyle = "rgba(255,255,255,0.7)"; g.fillRect(0, 2, w, 1); g.fillRect(2, 0, 1, h); g.fillRect(0, 128, w, 1);
+        for (let x = 8; x < w; x += 16) for (const y of [7, 121, 135, 249]) { g.fillStyle = "rgba(80,86,96,0.55)"; g.beginPath(); g.arc(x, y, 1.7, 0, TAU); g.fill(); g.fillStyle = "rgba(255,255,255,0.6)"; g.fillRect(x - 1, y - 1.5, 1, 1); }
+        g.fillStyle = "rgba(150,158,168,0.6)"; g.fillRect(150, 160, 70, 40); g.fillStyle = "rgba(255,255,255,0.45)"; g.fillRect(151, 161, 68, 2);
+        for (const [x, y] of [[156, 166], [214, 166], [156, 194], [214, 194]]) { g.fillStyle = "rgba(60,66,76,0.7)"; g.beginPath(); g.arc(x, y, 2.2, 0, TAU); g.fill(); }
+        g.fillStyle = "rgba(60,70,84,0.55)"; g.font = "bold 13px monospace"; g.fillText("S1-7", 30, 60); g.fillRect(30, 66, 44, 2);
+      });
+      const TRUSS_MAT = new THREE.MeshStandardMaterial({ vertexColors: true, map: TRUSS_TEX, roughness: 0.45, metalness: 0.45 });
+      TRUSS_MAT.normalMap = reliefOf(TRUSS_TEX, 2.2); TRUSS_MAT.normalScale.set(0.45, 0.45);
       function latticeParts(P, z0, z1) {
         const len = z1 - z0, zc = (z0 + z1) / 2, X = TRUSS_X, Y = TRUSS_Y;
         const hw = 1.2, hh = 1.3;
+        // gold handrails along the top chords (what a spacewalker holds on to), on short standoffs,
+        // with a gap where the rotating joint sits; and the coolant and power lines down one side
+        const zl = Math.min(z0, z1), zh = Math.max(z0, z1);
+        for (let z = zl + 0.6; z + 2.0 <= zh - 0.4; z += 2.6) {
+          if (Math.abs(Math.abs(z + 1.0) - 29) < 1.6) continue;
+          for (const sx of [-1, 1]) {
+            P.push({ g: rboxAt(0.045, 0.04, 2.0, X + sx * hw, Y + 1.455, z + 1.0, 0.015), color: 0xd9a441 });
+            for (const f of [0.1, 1.0, 1.9]) P.push({ g: boxAt(0.03, 0.06, 0.03, X + sx * hw, Y + 1.41, z + f), color: 0xb8893a });
+          }
+        }
+        // (the lines stop either side of the rotating joint: they cross it inside, through a rotary coupling)
+        const runs = [[zl + 0.2, zh - 0.2]];
+        for (const j of [-29, 29]) if (j - 0.7 > zl && j + 0.7 < zh) { const r0 = runs.pop(); runs.push([r0[0], j - 0.7], [j + 0.7, r0[1]]); }
+        for (const [a0, a1] of runs) for (const [y, r, c] of [[0.5, 0.045, 0xd5d9de], [0.64, 0.035, 0xc5cad1], [0.8, 0.05, 0x4c535d]]) {
+          const g = new THREE.CylinderGeometry(r, r, a1 - a0, 8); g.rotateX(Math.PI / 2); g.translate(X - hw - 0.15, Y + y, (a0 + a1) / 2); P.push({ g, color: c });
+        }
+        for (let z = zl + 1.2; z < zh - 0.8; z += 1.6) if (Math.abs(Math.abs(z) - 29) > 1.0) P.push({ g: boxAt(0.16, 0.42, 0.05, X - hw - 0.12, Y + 0.65, z), color: 0x9aa3ae });
         for (const sx of [-1, 1]) for (const sy of [-1, 1]) P.push({ g: boxAt(0.18, 0.18, len, X + sx * hw, Y + sy * hh, zc), color: 0xdfe3ea });
         P.push({ g: boxAt(1.5, 1.5, len - 0.2, X, Y, zc), color: 0x7b8596 });
         const bays = Math.max(2, Math.round(len / 3.2));
@@ -3748,16 +3792,20 @@
             P.push({ g: e, color: 0xaeb6c2 });
           }
           // boxed pumps, batteries and electronics bolted under the truss, with a cable tray along it
+          // (each with a grab handle, a gold fastener in the middle for a gloved hand and a connector panel)
           for (let i = 0; i < 4; i++) {
-            const z = s * (Math.min(z0, z1) * s + 2 + i * 3.4) ;
-            P.push({ g: rboxAt(1.1, 0.7, 1.4, TRUSS_X + (i % 2 ? 0.5 : -0.4), TRUSS_Y - 1.75, z, 0.05), color: [0xe4e7ea, 0xcfd4da, 0xd9c9a3, 0xe4e7ea][i] });
-            P.push({ g: boxAt(0.9, 0.05, 1.2, TRUSS_X + (i % 2 ? 0.5 : -0.4), TRUSS_Y - 1.38, z), color: 0x8f98a3 });
+            const z = s * (Math.min(z0, z1) * s + 2 + i * 3.4), x = TRUSS_X + (i % 2 ? 0.5 : -0.4);
+            P.push({ g: rboxAt(1.1, 0.7, 1.4, x, TRUSS_Y - 1.75, z, 0.05), color: [0xe4e7ea, 0xcfd4da, 0xd9c9a3, 0xe4e7ea][i] });
+            P.push({ g: boxAt(0.9, 0.05, 1.2, x, TRUSS_Y - 1.38, z), color: 0x8f98a3 });
+            P.push({ g: rboxAt(0.05, 0.05, 0.7, x - 0.57, TRUSS_Y - 1.62, z, 0.02), color: 0xd9a441 });
+            P.push({ g: boxAt(0.04, 0.04, 0.04, x - 0.56, TRUSS_Y - 1.62, z - 0.33), color: 0xb8893a }, { g: boxAt(0.04, 0.04, 0.04, x - 0.56, TRUSS_Y - 1.62, z + 0.33), color: 0xb8893a });
+            P.push({ g: new THREE.CylinderGeometry(0.05, 0.05, 0.03, 10).rotateZ(Math.PI / 2).translate(x - 0.56, TRUSS_Y - 1.86, z), color: 0xc9a24a });
+            P.push({ g: boxAt(0.02, 0.18, 0.36, x - 0.555, TRUSS_Y - 1.86, z + (i % 2 ? 0.42 : -0.42)), color: 0x3d434c });
           }
           P.push({ g: boxAt(0.3, 0.12, Math.abs(z1 - z0) - 1, TRUSS_X + 1.0, TRUSS_Y + 1.42, (z0 + z1) / 2), color: 0x6c7480 });
           P.push({ g: boxAt(0.25, 0.25, 9.5, TRUSS_X - 1.2, TRUSS_Y - 0.2, s * 16), color: 0xaeb6c2 });
         }
-        const mat = metalV;
-        const mesh = new THREE.Mesh(mergeColored(P), mat);
+        const mesh = new THREE.Mesh(worldUV(mergeColored(P), 1.0), TRUSS_MAT);
         mesh.castShadow = mesh.receiveShadow = true;
         grp.add(mesh);
         if (RADS.length) { const rm = new THREE.Mesh(mergeColored(RADS), RAD_MAT); rm.castShadow = rm.receiveShadow = true; grp.add(rm); }
@@ -3770,26 +3818,41 @@
       // solar cells: dark amber-brown cells in rows, with silver contacts and the hinge lines of the folded blanket
       // solar cells: small amber squares in panels, fine silver interconnects between them,
       // a wider gap between panels (no wood-grain gradients: each cell is flat, with a faint sheen)
+      // (each cell: clipped corners, two silver bus bars and faint grid fingers; a wider pale gap round each panel)
       const CELL_TEX = canvasTex(256, 256, (g, w, h) => {
         const R = rng(31);
         g.fillStyle = "#6b6f78"; g.fillRect(0, 0, w, h);
-        const n = 8, cs = w / n;
+        const n = 8, cs = w / n, c = 5;
         for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
-          const x = i * cs, y = j * cs, k = (R() - 0.5) * 0.08;
-          const r = Math.round(150 * (1 + k)), gg = Math.round(96 * (1 + k)), b = Math.round(38 * (1 + k));
-          g.fillStyle = "rgb(" + r + "," + gg + "," + b + ")"; g.fillRect(x + 1, y + 1, cs - 2, cs - 2);
-          g.fillStyle = "rgba(255,236,200,0.10)"; g.fillRect(x + 1, y + 1, cs - 2, (cs - 2) * 0.45);
-          g.fillStyle = "rgba(210,214,222,0.35)"; g.fillRect(x + cs / 2, y + 2, 1, cs - 4);
+          const x = i * cs + 1, y = j * cs + 1, s = cs - 2, k = (R() - 0.5) * 0.1;
+          const r = Math.round(146 * (1 + k)), gg = Math.round(92 * (1 + k)), b = Math.round(40 * (1 + k));
+          g.fillStyle = "rgb(" + r + "," + gg + "," + b + ")";
+          g.beginPath(); g.moveTo(x + c, y); g.lineTo(x + s - c, y); g.lineTo(x + s, y + c); g.lineTo(x + s, y + s - c); g.lineTo(x + s - c, y + s); g.lineTo(x + c, y + s); g.lineTo(x, y + s - c); g.lineTo(x, y + c); g.closePath(); g.fill();
+          g.fillStyle = "rgba(255,236,200,0.09)"; g.fillRect(x + 2, y + 2, s - 4, s * 0.4);
+          g.fillStyle = "rgba(60,40,20,0.16)"; for (let f = 4; f < s - 3; f += 3) g.fillRect(x + 2, y + f, s - 4, 0.6);
+          g.fillStyle = "rgba(214,218,226,0.55)"; g.fillRect(x + s * 0.3, y + 1, 1.2, s - 2); g.fillRect(x + s * 0.7, y + 1, 1.2, s - 2);
         }
-        g.fillStyle = "#9aa1ab"; g.fillRect(0, 0, w, 3); g.fillRect(0, 0, 3, h);
+        g.fillStyle = "#a9b0ba"; g.fillRect(0, 0, w, 3); g.fillRect(0, 0, 3, h);
+        g.fillStyle = "rgba(255,255,255,0.35)"; g.fillRect(0, 3, w, 1); g.fillRect(3, 0, 1, h);
       });
       CELL_TEX.repeat.set(16, 3);
-      const RAD_TEX = canvasTex(256, 256, (g, w, h) => {
+      // a heat-rejection radiator: eight hinged panels end to end (they unfold like a concertina), each with
+      // the fine flow tubes the ammonia runs through, the manifolds down both long edges and a slight sheen
+      const RAD_TEX = canvasTex(512, 160, (g, w, h) => {
+        const R = rng(61), pw = w / 8;
         g.fillStyle = "#eef1f4"; g.fillRect(0, 0, w, h);
-        for (let i = 0; i < 8; i++) { g.fillStyle = "rgba(120,132,146,0.35)"; g.fillRect(0, i * 32, w, 2); g.fillStyle = "rgba(255,255,255,0.8)"; g.fillRect(0, i * 32 + 2, w, 1); }
-        g.fillStyle = "rgba(150,160,172,0.5)"; g.fillRect(0, 0, 3, h); g.fillRect(w - 3, 0, 3, h);
+        for (let i = 0; i < 8; i++) {
+          const x = i * pw, v = Math.round((R() - 0.5) * 10);
+          g.fillStyle = "rgb(" + (236 + v) + "," + (239 + v) + "," + (243 + v) + ")"; g.fillRect(x + 2, 10, pw - 4, h - 20);
+          for (let y = 16; y < h - 14; y += 7) { g.fillStyle = "rgba(140,152,168,0.32)"; g.fillRect(x + 5, y, pw - 10, 1); g.fillStyle = "rgba(255,255,255,0.7)"; g.fillRect(x + 5, y + 1, pw - 10, 1); }
+          g.fillStyle = "rgba(96,108,124,0.7)"; g.fillRect(x, 0, 2, h); g.fillStyle = "rgba(255,255,255,0.8)"; g.fillRect(x + 2, 0, 1, h);
+          g.fillStyle = "rgba(120,130,142,0.5)"; for (const y of [22, h / 2, h - 22]) g.fillRect(x - 3, y - 3, 6, 6);
+        }
+        g.fillStyle = "#b9c1cb"; g.fillRect(0, 0, w, 9); g.fillRect(0, h - 9, w, 9);
+        g.fillStyle = "rgba(255,255,255,0.6)"; g.fillRect(0, 3, w, 1); g.fillRect(0, h - 6, w, 1);
       });
-      const RAD_MAT = std(0xffffff, { map: RAD_TEX, rough: 0.5, metal: 0.05 });
+      const RAD_MAT = std(0xffffff, { map: RAD_TEX, rough: 0.42, metal: 0.05, fresh: true });
+      RAD_MAT.normalMap = reliefOf(RAD_TEX, 1.6); RAD_MAT.normalScale.set(0.5, 0.5);
       // the mast that unfolds each wing: three thin rods braced by battens and diagonals (one shared shape)
       const MAST_GEO = (() => {
         const P = [], L = 33.4, a = 0.24, pts = [[0, a], [-a * 0.87, -a / 2], [a * 0.87, -a / 2]];
@@ -3806,7 +3869,9 @@
         }
         return mergeColored(P);
       })();
-      const ARRAY_FRONT = std(0xffffff, { map: CELL_TEX, rough: 0.3, metal: 0.45, fresh: true });
+      // the cells sit under thin cover glass: a clear-coat sheen over them that catches the Earth and the Sun
+      const ARRAY_FRONT = new THREE.MeshPhysicalMaterial({ color: 0xffffff, map: CELL_TEX, roughness: 0.42, metalness: 0.35, clearcoat: 0.7, clearcoatRoughness: 0.12 });
+      ARRAY_FRONT.normalMap = reliefOf(CELL_TEX, 1.4); ARRAY_FRONT.normalMap.repeat.copy(CELL_TEX.repeat); ARRAY_FRONT.normalScale.set(0.35, 0.35);
       // the back of the blanket: pale backing film, the fold lines of each panel and the wiring harness
       const BACK_TEX = canvasTex(256, 256, (g, w, h) => {
         const R = rng(37);
