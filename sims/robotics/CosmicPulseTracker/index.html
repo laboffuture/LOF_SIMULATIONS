@@ -457,6 +457,33 @@
         width: calc(var(--oledh) * 700 / 228);
         max-width: 100%;
       }
+      .device .devname {
+        font-family: var(--head);
+        font-size: 12px;
+        font-weight: 800;
+        letter-spacing: 0.8px;
+        text-transform: uppercase;
+        color: #7dd3fc;
+      }
+      .device .devname span {
+        color: #94a3b8;
+        font-weight: 700;
+      }
+      .distmeter {
+        height: 8px;
+        border-radius: 6px;
+        background: #1e293b;
+        border: 1px solid #334155;
+        overflow: hidden;
+        margin: 6px 0 2px;
+      }
+      .distmeter i {
+        display: block;
+        height: 100%;
+        width: 47%;
+        background: linear-gradient(90deg, #4ade80, #fbbf24, #f87171);
+        transition: width 0.15s linear;
+      }
       .device .side {
         flex: 1 1 auto;
         display: flex;
@@ -1052,7 +1079,7 @@
     <script id="lof-help-js">
       /* Settings help: an (i) next to every setting's label explains what it does and why. Hover, focus or tap it. */
       (() => {
-        const HELP = {"Signal Damage / Glitch": "How broken the beacon's pulses are before they are sent. Damaged pulses are harder to decode however strong the signal is.", "Background Interference": "Radio noise everywhere. It raises the noise floor, so weak pulses can be lost in it.", "Distance to Beacon": "How far the receiver is from the beacon. Signal strength falls with the square of distance (inverse-square law).", "Receiver Direction": "Where the antenna points. A directional antenna hears best straight ahead, so you can find the beacon by turning until the signal peaks.", "Gibson Beacon — Transmitter": "The message the beacon sends: SOS, a warning, a location pulse or a glitch.", "RF Pulse Pattern": "How the message is sent. Short bursts use little energy but are easy to corrupt; longer or continuous signals are easier to receive but use more power.", "OLED Display Mode": "What the receiver's screen shows: the decoded message, or the raw pulses."};
+        const HELP = {"Signal Damage / Glitch": "How broken the beacon's pulses are before they are sent. Damaged pulses are harder to decode however strong the signal is.", "Background Interference": "Radio noise everywhere. It raises the noise floor, so weak pulses can be lost in it.", "@#distLbl": ["Distance to Beacon", "How far the receiver is from the beacon, read live as you drag the receiver in the dark zone. Signal strength falls with the square of distance (inverse-square law)."], "Receiver Direction": "Where the antenna points. A directional antenna hears best straight ahead, so you can find the beacon by turning until the signal peaks.", "Gibson Beacon — Transmitter": "The message the beacon sends: SOS, a warning, a location pulse or a glitch.", "RF Pulse Pattern": "How the message is sent. Short bursts use little energy but are easy to corrupt; longer or continuous signals are easier to receive but use more power.", "OLED Display Mode": "What the receiver's screen shows: the decoded message, or the raw pulses."};
         const norm = (s) => s.replace(/\s+/g, " ").trim().replace(/[:：]$/, "").trim().toLowerCase();
         const byText = new Map(), bySel = [];
         let SKIP = "script,style,svg,canvas,button,#lof-tip,.lof-i,p,li,td,th,h1,h2,.lof-nohelp";
@@ -1176,8 +1203,8 @@
               him somewhere new.
             </li>
             <li>
-              Move the <b>Receiver</b>: drag <b>Distance to Beacon</b>
-              (1–60 m), or just click and drag anywhere in the dark zone. Aim
+              Move the <b>Receiver</b>: click and drag anywhere in the dark
+              zone. <b>Distance to Beacon</b> shows how far away it is now. Aim
               the antenna with <b>Receiver Direction</b> (0°–359°) or by
               dragging the white knob on the antenna. Aimed away, even a close
               beacon reads faint.
@@ -1336,19 +1363,15 @@
           <h4>Receiver</h4>
           <div class="ctrl">
             <div class="row">
-              <label>Distance to Beacon</label
+              <label id="distLbl">Distance to Beacon</label
               ><span class="val" id="v_dist">28.0 m</span>
             </div>
-            <input
-              type="range"
-              id="r_dist"
-              min="1"
-              max="60"
-              step="0.5"
-              value="28"
-            />
+            <div class="distmeter" aria-hidden="true">
+              <i id="distFill"></i>
+            </div>
             <div class="hint">
-              Or just click and drag in the dark zone to move the receiver.
+              Shows how far the receiver is from Gibson. To move the receiver,
+              click and drag it in the dark zone.
             </div>
           </div>
           <div class="ctrl">
@@ -1396,6 +1419,7 @@
             <canvas id="oled" width="700" height="228"></canvas>
           </div>
           <div class="side">
+            <div class="devname">Handheld Receiver <span>· Gibson Finder</span></div>
             <div>
               <div class="bars-title">Signal Bars</div>
               <div class="bars" id="barsBox">
@@ -2639,13 +2663,10 @@
               "Too damaged to decode. The receiver cannot tell one message from another.";
           }
 
-          // keep the sliders honest about where the receiver actually is
-          const dEl = $("r_dist");
-          if (document.activeElement !== dEl) {
-            dEl.value = clamp(distM, +dEl.min, +dEl.max).toFixed(1);
-            rangeFill(dEl);
-          }
+          // the distance readout only reports where the receiver actually is
           $("v_dist").textContent = distM.toFixed(1) + " m";
+          $("distFill").style.width =
+            (clamp(distM / 60, 0, 1) * 100).toFixed(1) + "%";
           const aEl = $("r_dir");
           let degs = ((rxHeading / Math.PI) * 180 + 360) % 360;
           if (document.activeElement !== aEl) {
@@ -2691,24 +2712,6 @@
           computeSignal();
         }
 
-        // Moving the distance slider slides the receiver straight in or out along the
-        // line it is already on, so direction is preserved.
-        $("r_dist").addEventListener("input", (e) => {
-          rangeFill(e.target);
-          const target = +e.target.value * PX_PER_M;
-          let dx = rx.x - gib.x,
-            dy = rx.y - gib.y,
-            d = Math.hypot(dx, dy);
-          if (d < 1) {
-            dx = 1;
-            dy = 0;
-            d = 1;
-          }
-          rx.x = clamp(gib.x + (dx / d) * target, 18, W - 18);
-          rx.y = clamp(gib.y + (dy / d) * target, 18, H - 18);
-          computeSignal();
-          $("v_dist").textContent = distM.toFixed(1) + " m";
-        });
         $("r_dir").addEventListener("input", (e) => {
           rangeFill(e.target);
           rxHeading = (+e.target.value * Math.PI) / 180;
@@ -2829,7 +2832,7 @@
           $("buzzBtn").textContent = "🔊 Buzzer ON";
           $("pauseBtn").classList.remove("on");
           $("pauseBtn").textContent = "⏸ Pause";
-          ["r_damage", "r_noise", "r_dist", "r_dir"].forEach((id) =>
+          ["r_damage", "r_noise", "r_dir"].forEach((id) =>
             rangeFill($(id)),
           );
 
@@ -2890,7 +2893,7 @@
         seedScenery();
         buildFrame();
         computeSignal();
-        ["r_damage", "r_noise", "r_dist", "r_dir"].forEach((id) =>
+        ["r_damage", "r_noise", "r_dir"].forEach((id) =>
           rangeFill($(id)),
         );
         requestAnimationFrame(loop);
