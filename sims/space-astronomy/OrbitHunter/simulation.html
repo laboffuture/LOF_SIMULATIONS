@@ -1156,7 +1156,7 @@
           <ol>
             <li>Drag or tap the <b>Altitude</b> dial. Speed and period recompute from gravity every frame; there is no separate control for either.</li>
             <li>Pick <b>ISS</b> (LEO), <b>GPS</b> (MEO) or <b>INSAT-3DR</b> (GEO) to snap the dial to a real orbit and check the computed period against the published one. All three keep flying the whole time.</li>
-            <li>Switch <b>Orbit shape</b> to <b>Elliptical</b> and drag <b>Eccentricity</b> to stretch the orbit and <b>Periapsis direction</b> to turn it. The view switches to true scale so the ellipse keeps its real shape. Periapsis and apoapsis are shown as a(1−e) and a(1+e).</li>
+            <li>Switch <b>Orbit shape</b> to <b>Elliptical</b> and drag <b>Eccentricity</b> to stretch the orbit and <b>Periapsis direction</b> to turn it. Periapsis and apoapsis are shown as a(1−e) and a(1+e).</li>
             <li>Use the <b>Mission clock</b> to choose how many real seconds one GEO orbit takes. It speeds every satellite up together.</li>
             <li>Turn on <b>Earth rotation</b> to see a ground point turning once per sidereal day, and <b>Ground track</b> to see where each satellite passes over the Earth.</li>
             <li>Read every result in the <b>Numeric readout</b>: altitude, semi-major axis, period and velocity in km, s and km/s.</li>
@@ -1193,7 +1193,7 @@
 
         <div id="stage">
           <canvas id="cv"></canvas>
-          <div id="stageNote"><span class="legend">● Orange = your satellite (moves with the altitude slider).</span><br /><b>Top-down orbital plane</b> · <span class="circ-only">Earth at centre · distances compressed radially so LEO, MEO and GEO fit on one screen — not to scale</span><span class="ell-only">drawn to true scale so the ellipse keeps its real shape · Earth sits at one focus, not the centre</span></div>
+          <div id="stageNote"><span class="legend">● Orange = your satellite (moves with the altitude slider).</span><br /><b>Top-down orbital plane</b> · Earth at centre · distances compressed radially so LEO, MEO and GEO fit on one screen — not to scale</div>
         </div>
 
         <div id="groundWrap"><canvas id="gtcv"></canvas></div>
@@ -1651,33 +1651,6 @@
           return EARTH * 1.3 + clamp(t, 0, 1.05) * (MAXR - EARTH * 1.3);
         }
         const P = (ang, rr) => [CX + rr * Math.cos(ang), CY - rr * Math.sin(ang)];
-        // Compressing distances bends an ellipse into a teardrop, so elliptical mode draws to TRUE scale,
-        // centred on the ellipse. V.k blends the two maps so switching shape glides instead of jumping.
-        const V = { k: 0, kRaw: 0, s: 0, ox: 0, oy: 0 };
-        function scr(xk, yk) {
-          // xk, yk: km from Earth's centre in the orbital plane (y up)
-          const r = Math.hypot(xk, yk);
-          let x = 0,
-            y = 0;
-          if (V.k < 1) {
-            const f = r > 0 ? dispR(r) / r : 0;
-            x = (CX + xk * f) * (1 - V.k);
-            y = (CY - yk * f) * (1 - V.k);
-          }
-          if (V.k > 0) {
-            x += (CX + (xk - V.ox) * V.s) * V.k;
-            y += (CY - (yk - V.oy) * V.s) * V.k;
-          }
-          return [x, y];
-        }
-        const polar = (ang, r) => scr(r * Math.cos(ang), r * Math.sin(ang));
-        function ring(r) {
-          for (let i = 0; i <= 160; i++) {
-            const [x, y] = polar((i / 160) * TAU, r);
-            i ? g.lineTo(x, y) : g.moveTo(x, y);
-          }
-          g.closePath();
-        }
 
         function glowStroke(color, width, blur) {
           g.strokeStyle = color;
@@ -1685,7 +1658,7 @@
           g.shadowColor = color;
           g.shadowBlur = blur;
         }
-        function drawPlane(dt) {
+        function drawPlane() {
           const d = dims.get(cv);
           if (!d) return;
           const { w, h } = d;
@@ -1695,51 +1668,26 @@
           EARTH = clamp(Math.min(w, h) * 0.055, 14, 32);
           MAXR = Math.min(w / 2 - 70, (h - 70) / 2) - 8;
 
-          // blend toward true scale in elliptical mode; zoom and centre so the whole ellipse fits
-          V.kRaw = clamp(V.kRaw + ((S.shape === "elliptical" ? 1 : -1) * dt) / 0.6, 0, 1);
-          V.k = V.kRaw * V.kRaw * (3 - 2 * V.kRaw);
-          {
-            const a = S.a,
-              e = eff(),
-              b = a * Math.sqrt(1 - e * e);
-            const c = Math.abs(Math.cos(S.w)),
-              sn = Math.abs(Math.sin(S.w));
-            const hx = Math.sqrt(a * a * c * c + b * b * sn * sn),
-              hy = Math.sqrt(a * a * sn * sn + b * b * c * c);
-            const sT = Math.min((w / 2 - 60) / hx, (h / 2 - 70) / hy);
-            const oxT = -a * e * Math.cos(S.w),
-              oyT = -a * e * Math.sin(S.w);
-            if (!V.s) [V.s, V.ox, V.oy] = [sT, oxT, oyT];
-            const f = 1 - Math.exp(-dt * 7);
-            V.s *= Math.pow(sT / V.s, f);
-            V.ox += (oxT - V.ox) * f;
-            V.oy += (oyT - V.oy) * f;
-          }
-          const [EX, EY] = scr(0, 0);
-          const ER = EARTH * (1 - V.k) + RE * V.s * V.k;
-
           // orbit-type regions: LEO band, MEO band, GEO ring, High Earth orbit above
           const band = (h0, h1, col) => {
             g.fillStyle = col;
             g.beginPath();
-            ring(RE + h1);
-            ring(RE + h0);
-            g.fill("evenodd");
+            g.arc(CX, CY, dispR(RE + h1), 0, TAU);
+            g.arc(CX, CY, dispR(RE + h0), 0, TAU, true);
+            g.fill();
           };
           band(ALT_MIN, 2000, "rgba(77,214,228,0.06)");
           band(2000, GEO_ALT, "rgba(255,212,92,0.045)");
+          const rGeo = dispR(GEO_A);
           g.strokeStyle = "rgba(195,166,255,0.35)";
           g.lineWidth = 1;
           g.setLineDash([4, 4]);
           g.beginPath();
-          ring(GEO_A);
+          g.arc(CX, CY, rGeo, 0, TAU);
           g.stroke();
           g.setLineDash([]);
           g.font = "600 10px 'IBM Plex Mono', monospace";
           g.textAlign = "center";
-          // region labels belong to the compressed view; they fade out in true scale
-          const rGeo = dispR(GEO_A);
-          g.globalAlpha = 1 - V.k;
           const lbl = (txt, rr, col) => {
             g.fillStyle = col;
             g.fillText(txt, CX, CY + rr);
@@ -1748,31 +1696,28 @@
           lbl("MEO", (dispR(RE + 2000) + rGeo) / 2 + 4, "rgba(255,212,92,0.5)");
           lbl("GEO · 35,786 km", rGeo + 14, "rgba(195,166,255,0.65)");
           lbl("High Earth orbit", rGeo + 30, "rgba(139,163,184,0.55)");
-          g.globalAlpha = 1;
           g.textAlign = "left";
 
           // Earth + rotating ground marker
-          const eg = g.createRadialGradient(EX - ER * 0.3, EY - ER * 0.3, 2, EX, EY, ER);
+          const eg = g.createRadialGradient(CX - EARTH * 0.3, CY - EARTH * 0.3, 2, CX, CY, EARTH);
           eg.addColorStop(0, "#2f6d8f");
           eg.addColorStop(1, "#123246");
           g.fillStyle = eg;
           g.beginPath();
-          g.arc(EX, EY, ER, 0, TAU);
+          g.arc(CX, CY, EARTH, 0, TAU);
           g.fill();
           g.strokeStyle = "rgba(127,211,255,0.5)";
           g.lineWidth = 1;
           g.stroke();
           if (S.showRot) {
-            const ia = earthAngle() + INDIA_LON * RAD;
-            const mx = EX + ER * Math.cos(ia),
-              my = EY - ER * Math.sin(ia);
+            const [mx, my] = P(earthAngle() + INDIA_LON * RAD, EARTH);
             g.fillStyle = "#ffffff";
             g.beginPath();
             g.arc(mx, my, 3, 0, TAU);
             g.fill();
             g.strokeStyle = "rgba(255,255,255,0.35)";
             g.beginPath();
-            g.moveTo(EX, EY);
+            g.moveTo(CX, CY);
             g.lineTo(mx, my);
             g.stroke();
             g.fillStyle = "rgba(255,255,255,0.8)";
@@ -1783,16 +1728,16 @@
           // reference satellites (always running)
           for (const k in REFS) {
             const r = REFS[k];
+            const rr = dispR(r.a);
             const sel = S.selected === k;
             glowStroke(r.color, sel ? 1.8 : 1, sel ? 12 : 5);
-            g.globalAlpha = (sel ? 1 : 0.6) * (1 - 0.4 * V.k);
+            g.globalAlpha = sel ? 1 : 0.6;
             g.beginPath();
-            ring(r.a);
+            g.arc(CX, CY, rr, 0, TAU);
             g.stroke();
             g.shadowBlur = 0;
             g.globalAlpha = 1;
-            const [x, y] = polar(refPhase(k), r.a);
-            if (x < -20 || x > w + 20 || y < -20 || y > h + 20) continue;
+            const [x, y] = P(refPhase(k), rr);
             g.fillStyle = r.color;
             g.shadowColor = r.color;
             g.shadowBlur = 10;
@@ -1802,13 +1747,22 @@
             g.shadowBlur = 0;
             g.fillStyle = r.color;
             g.font = (sel ? "600 " : "") + "11px 'IBM Plex Mono', monospace";
-            // in true scale the ISS ring hugs Earth: skip its label there so it doesn't sit on the planet
-            if (Math.hypot(x - EX, y - EY) > ER + 24) g.fillText(`${r.label} · ${r.orbit}`, x + 8, y - 6);
+            g.fillText(`${r.label} · ${r.orbit}`, x + 8, y - 6);
           }
 
           // your satellite's orbit + dot
           const y0 = youNow();
-          const ptNu = (nu) => polar(S.w + nu, (y0.a * (1 - y0.e * y0.e)) / (1 + y0.e * Math.cos(nu)));
+          // Squashing every point of an ellipse onto this compressed scale bends it into a teardrop and hides how
+          // stretched it is. Instead the orbit is drawn as a true ellipse with its real eccentricity and Earth at
+          // its focus; its highest point sits at its height on the scale. (Only if the lowest point would land
+          // inside the drawn Earth is the shape eased a little.) The satellite moves at its true angle ν, real timing.
+          const rp = y0.a * (1 - y0.e),
+            ra = y0.a * (1 + y0.e);
+          const Da = dispR(ra),
+            Dp = Math.max((Da * (1 - y0.e)) / (1 + y0.e), Math.min(EARTH + 7, Da));
+          const As = (Dp + Da) / 2,
+            Es = (Da - Dp) / (Da + Dp); // screen semi-major axis and eccentricity (= e unless eased)
+          const ptNu = (nu) => P(S.w + nu, (As * (1 - Es * Es)) / (1 + Es * Math.cos(nu)));
           glowStroke(YOU, 1.6, 10);
           g.beginPath();
           for (let i = 0; i <= 360; i++) {
@@ -1818,9 +1772,7 @@
           g.closePath();
           g.stroke();
           g.shadowBlur = 0;
-          // lowest and highest points (elliptical only)
-          if (V.k > 0.05 && y0.e > 0.005) {
-            g.globalAlpha = V.k;
+          if (S.shape === "elliptical" && y0.e > 0.005) {
             g.font = "600 10.5px 'IBM Plex Mono', monospace";
             g.textAlign = "center";
             const mark = (nu, col, t1, t2, up) => {
@@ -1839,12 +1791,9 @@
               g.fillStyle = "#cfe0ee";
               g.fillText(t2, lx, ly + 13);
             };
-            const rp = y0.a * (1 - y0.e),
-              ra = y0.a * (1 + y0.e);
             mark(0, YOU, "Periapsis · lowest", `${fmtKm(rp - S.radius)} km · ${visViva(rp, y0.a).toFixed(2)} km/s`, true);
             mark(Math.PI, "#ffd2ad", "Apoapsis · highest", `${fmtKm(ra - S.radius)} km · ${visViva(ra, y0.a).toFixed(2)} km/s`, false);
             g.textAlign = "left";
-            g.globalAlpha = 1;
           }
           const [sx, sy] = ptNu(y0.nu);
           g.fillStyle = YOU;
@@ -2099,12 +2048,10 @@
           $("eccNote").textContent = `Largest e at this altitude: ${eMax().toFixed(3)}, so the lowest point stays at least 160 km up.`;
           $("v_w").textContent = Math.round(S.w / RAD) + "°";
           if (S.shape === "elliptical") {
-            const vp = visViva(rp, y.a),
-              va = visViva(ra, y.a);
             $("eccExplain").innerHTML =
               y.e < 0.005
                 ? `<b>e = 0 is a circle:</b> the same height all the way round. Drag e up to stretch it.`
-                : `<b>e = (highest − lowest) ÷ (highest + lowest)</b>, distances from Earth's centre: (${fmtKm(ra)} − ${fmtKm(rp)}) ÷ (${fmtKm(ra)} + ${fmtKm(rp)}) = ${y.e.toFixed(3)}. Earth sits at a focus, ${Math.round(y.e * 100)}% of the way from the centre to the end. The satellite is fastest at the lowest point (${vp.toFixed(2)} km/s) and slowest at the highest (${va.toFixed(2)} km/s). The period depends only on a.`;
+                : `<b>e = (highest − lowest) ÷ (highest + lowest)</b>, distances from Earth's centre: (${fmtKm(ra)} − ${fmtKm(rp)}) ÷ (${fmtKm(ra)} + ${fmtKm(rp)}) = ${y.e.toFixed(3)}. Earth sits at a focus of the ellipse, not its centre. The satellite is fastest at the lowest point (${visViva(rp, y.a).toFixed(2)} km/s) and slowest at the highest (${visViva(ra, y.a).toFixed(2)} km/s). The period depends only on a.<br/>The ellipse on screen has the real shape (same e), but distances here are compressed, so read the heights from the labels.`;
           }
 
           if (S.selected) {
@@ -2151,7 +2098,7 @@
           S.t += dtSim;
           S.M += meanMotion(S.a) * dtSim; // phase advances smoothly, so changing altitude never jumps the dot
           if (S.showGround) sampleTracks(dtSim);
-          drawPlane(dt);
+          drawPlane();
           drawPAC();
           if (S.showGround) drawGround();
           readout();
