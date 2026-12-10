@@ -216,6 +216,91 @@
         outline: 2px solid var(--sky);
         outline-offset: 2px;
       }
+      /* wind direction: a compass rose of presets round a dial you can click or drag */
+      .rose {
+        display: grid;
+        grid-template-columns: 1fr 118px 1fr;
+        grid-template-rows: auto auto auto;
+        gap: 5px;
+        align-items: center;
+        margin-top: 8px;
+      }
+      .rose button {
+        cursor: pointer;
+        border: 1px solid #dbe2e8;
+        background: #fcfdfe;
+        color: #4c5c6b;
+        padding: 6px 2px;
+        border-radius: 8px;
+        font-family: var(--body);
+        font-size: 12.5px;
+        font-weight: 700;
+        transition: 0.12s ease;
+      }
+      .rose button:hover {
+        border-color: var(--sky);
+      }
+      .rose button.on {
+        background: #fff1e8;
+        border-color: var(--accent);
+        color: #7a2e05;
+        box-shadow: inset 0 0 0 1px var(--accent);
+      }
+      .rose button:focus-visible,
+      #dirDial:focus-visible {
+        outline: 2px solid var(--sky);
+        outline-offset: 2px;
+      }
+      #dirDial {
+        grid-column: 2;
+        grid-row: 1 / span 3;
+        width: 118px;
+        height: 118px;
+        cursor: grab;
+        touch-action: none;
+        border-radius: 50%;
+      }
+      #dirDial:active {
+        cursor: grabbing;
+      }
+      .dirfine {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        margin-top: 8px;
+      }
+      .dirfine button {
+        cursor: pointer;
+        width: 34px;
+        height: 30px;
+        border: 1px solid #dbe2e8;
+        background: #fcfdfe;
+        color: #4c5c6b;
+        border-radius: 8px;
+        font-size: 15px;
+        font-weight: 700;
+      }
+      .dirfine button:hover {
+        border-color: var(--sky);
+      }
+      .dirfine input {
+        width: 64px;
+        height: 30px;
+        box-sizing: border-box;
+        text-align: center;
+        border: 1px solid #dbe2e8;
+        border-radius: 8px;
+        background: #fcfdfe;
+        color: #17293b;
+        font-family: var(--head);
+        font-size: 13px;
+        font-weight: 700;
+      }
+      .dirfine span {
+        font-size: 12.5px;
+        color: var(--mut);
+      }
       .hint {
         font-size: 12.5px;
         color: var(--mut);
@@ -899,7 +984,7 @@
     <main class="grid">
       <section class="card controls" aria-label="Wind test controls">
         <h3>Wind Test Bench</h3>
-        <p class="sub">Set up the wind, then press Start to see how the anemometer responds. The wind picks its own direction; the vane shows where it comes from.</p>
+        <p class="sub">Set up the wind, then press Start to see how the anemometer responds. Let the wind pick its own direction or set it yourself; the vane shows where it comes from.</p>
 
         <div class="ctrl">
           <div class="row"><label>Wind Speed</label><span class="val" id="windVal">Off</span></div>
@@ -910,6 +995,32 @@
             <button type="button" data-v="high">High</button>
           </div>
           <p class="hint" id="windHint">No wind blowing — the cups will stay still.</p>
+        </div>
+
+        <div class="ctrl">
+          <div class="row"><label>Wind Direction</label><span class="val" id="dirVal">Auto</span></div>
+          <div class="toggle" id="dirToggle">
+            <button type="button" data-v="auto" class="on">Auto</button>
+            <button type="button" data-v="set">Set it</button>
+          </div>
+          <div class="rose" id="rose">
+            <button type="button" data-b="315" style="grid-column: 1; grid-row: 1">NW</button>
+            <button type="button" data-b="45" style="grid-column: 3; grid-row: 1">NE</button>
+            <button type="button" data-b="270" style="grid-column: 1; grid-row: 2">W</button>
+            <button type="button" data-b="90" style="grid-column: 3; grid-row: 2">E</button>
+            <button type="button" data-b="225" style="grid-column: 1; grid-row: 3">SW</button>
+            <button type="button" data-b="135" style="grid-column: 3; grid-row: 3">SE</button>
+            <svg id="dirDial" viewBox="-50 -50 100 100" role="slider" tabindex="0" aria-label="Wind direction: the bearing the wind blows from" aria-valuemin="0" aria-valuemax="359" aria-valuenow="180"></svg>
+          </div>
+          <div class="dirfine">
+            <button type="button" data-b="0" class="np" id="dirN" style="width: auto; padding: 0 9px">N</button>
+            <button type="button" id="dirDown" aria-label="One degree anticlockwise">−</button>
+            <input type="number" id="dirIn" min="0" max="359" step="1" value="180" aria-label="Wind direction in degrees" />
+            <span>°</span>
+            <button type="button" id="dirUp" aria-label="One degree clockwise">+</button>
+            <button type="button" data-b="180" class="np" id="dirS" style="width: auto; padding: 0 9px">S</button>
+          </div>
+          <p class="hint" id="dirHint">The wind veers round by itself. Pick a direction on the compass to set it exactly.</p>
         </div>
 
         <div class="ctrl">
@@ -1008,7 +1119,7 @@
         const WIND = {
           off: { v: 0, label: "Off", hint: "No wind blowing — the cups will stay still." },
           low: { v: 3, label: "Low · 3 m/s", hint: "A light breeze — enough to turn the cups slowly." },
-          medium: { v: 7, label: "Medium · 7 m/s", hint: "A fresh breeze — the cups spin steadily." },
+          medium: { v: 7, label: "Medium · 7 m/s", hint: "A moderate breeze — the cups spin steadily." },
           high: { v: 12, label: "High · 12 m/s", hint: "Strong wind — the cups spin fast." },
         };
         // The site, as compass bearings the wind comes FROM (0 = N, 90 = E,
@@ -1070,6 +1181,8 @@
           phases: [Math.random() * 6, Math.random() * 6, Math.random() * 6, Math.random() * 6, Math.random() * 6],
           dirBase: [180, 205, 160, 225][Math.floor(Math.random() * 4)],
           dir: 180, // true wind direction (bearing it comes from)
+          dirMode: "auto", // "auto": it veers by itself; "set": exactly dirSet
+          dirSet: 180,
           exp: 1,
           vane: 180, // bearing the vane points to (what the instrument reads)
           vaneVel: 0,
@@ -1080,6 +1193,10 @@
         st.dir = st.vane = st.dirBase;
         st.exp = exposureAt(st.dir);
 
+        function autoDir(gv) {
+          const p = st.phases;
+          return wrap360(st.dirBase + 95 * Math.sin(0.05 * st.t + p[3]) + 8 * Math.sin(0.43 * st.t + p[4]) + (gv || 0));
+        }
         function gustValue() {
           const g = st.gustEv;
           if (!g) return 0;
@@ -1121,8 +1238,9 @@
           // (over a couple of minutes it swings across the open front, the
           // workshop side and the trees side), wobbles a little, and each gust
           // pushes it a few degrees
+          // (set by hand, it blows exactly from that bearing: gusts change its strength, not its direction)
           const gv = st.gustEv ? st.gustEv.veer * Math.min(1, st.gustNow / Math.max(0.1, st.gustEv.amp)) : 0;
-          st.dir = wrap360(st.dirBase + 95 * Math.sin(0.05 * st.t + p[3]) + 8 * Math.sin(0.43 * st.t + p[4]) + gv);
+          st.dir = st.dirMode === "set" ? st.dirSet : autoDir(gv);
           st.exp = exposureAt(st.dir);
           st.eff = st.site * st.exp;
 
@@ -1175,7 +1293,7 @@
           }
           if (st.gust && st.running && spread > 1.5) return ["Gusty", "var(--gusty)", "Sudden bursts of wind — the reading keeps jumping up and settling back."];
           if (st.meas < 1.5) return ["Calm", "var(--calm)", st.meas < 0.1 ? "Still air — nothing to turn the cups." : "Barely any wind — the cups only just turn."];
-          if (st.meas < 6) return ["Breeze", "var(--breeze)", "A light to moderate breeze — leaves and small branches move."];
+          if (st.meas < 9) return ["Breeze", "var(--breeze)", "A light to moderate breeze — leaves and small branches move."];
           return ["Strong", "var(--strong)", "Strong wind — big branches sway and it's hard to walk against it."];
         }
 
@@ -1585,7 +1703,7 @@
           ymax = Math.ceil(ymax / 5) * 5;
           const Y = (v) => pad.t + gh - (v / ymax) * gh;
           // wind-condition bands (the same names as the Wind Condition reading)
-          for (const [lo, hi, col, name] of [[0, 1.5, "rgba(63,207,142,0.07)", "CALM"], [1.5, 6, "rgba(56,212,255,0.06)", "BREEZE"], [6, ymax, "rgba(250,178,25,0.06)", "STRONG"]]) {
+          for (const [lo, hi, col, name] of [[0, 1.5, "rgba(63,207,142,0.07)", "CALM"], [1.5, 9, "rgba(56,212,255,0.06)", "BREEZE"], [9, ymax, "rgba(250,178,25,0.06)", "STRONG"]]) {
             const y0 = Y(Math.min(hi, ymax)), y1 = Y(lo);
             c.fillStyle = col; c.fillRect(pad.l, y0, gw, y1 - y0);
             if (y1 - y0 > 12) {
@@ -1742,6 +1860,9 @@
           R.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
           R.shadowMap.enabled = true;
           R.shadowMap.type = T.PCFSoftShadowMap;
+          R.outputEncoding = T.sRGBEncoding;
+          R.toneMapping = T.ACESFilmicToneMapping;
+          R.toneMappingExposure = 1.05;
           const S = new T.Scene();
           S.fog = new T.Fog(0xdcefFa, 30, 95);
           const cam = new T.PerspectiveCamera(45, 1, 0.1, 400);
@@ -1771,16 +1892,27 @@
           S.add(sun);
 
           // ground: soft grass, no hard lines
-          const gt = tex(256, 256, (c, w, h) => {
-            c.fillStyle = "#6a9d5b"; c.fillRect(0, 0, w, h);
-            for (let i = 0; i < 3500; i++) {
-              const g = 120 + Math.random() * 60;
-              c.fillStyle = `rgba(${g * 0.55},${g},${g * 0.45},0.22)`;
-              c.fillRect(Math.random() * w, Math.random() * h, 1.2, 2.4);
+          const gt = tex(512, 512, (c, w, h) => {
+            c.fillStyle = "#6f9a58"; c.fillRect(0, 0, w, h);
+            // soft lighter and darker patches (drawn wrapped, so the tile repeats without seams)
+            for (let i = 0; i < 60; i++) {
+              const x = Math.random() * w, y = Math.random() * h, r = 30 + Math.random() * 90;
+              const tone = Math.random() < 0.5 ? "120,160,90" : "84,122,66";
+              for (const ox of [-w, 0, w]) for (const oy of [-h, 0, h]) {
+                const gr = c.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, r);
+                gr.addColorStop(0, `rgba(${tone},0.22)`); gr.addColorStop(1, `rgba(${tone},0)`);
+                c.fillStyle = gr; c.fillRect(x + ox - r, y + oy - r, 2 * r, 2 * r);
+              }
+            }
+            // fine blades
+            for (let i = 0; i < 9000; i++) {
+              const g = 110 + Math.random() * 70;
+              c.fillStyle = `rgba(${g * 0.6},${g},${g * 0.42},0.18)`;
+              c.fillRect(Math.random() * w, Math.random() * h, 1, 2.5);
             }
           });
           gt.wrapS = gt.wrapT = T.RepeatWrapping;
-          gt.repeat.set(90, 90);
+          gt.repeat.set(36, 36);
           const ground = new T.Mesh(new T.CircleGeometry(200, 64), m3(0xffffff, { map: gt, roughness: 1 }));
           ground.rotation.x = -Math.PI / 2;
           ground.receiveShadow = true;
@@ -1856,26 +1988,71 @@
           const backDoor = new T.Mesh(new T.BoxGeometry(0.9, 1.6, 0.04), m3(0x7b8a96));
           backDoor.position.set(0, 0.8, -BD / 2 - 0.02);
           ws.add(door, knob, backDoor);
+          const trimMat = m3(0xeeeae2);
+          const plinth = new T.Mesh(new T.BoxGeometry(BW + 0.06, 0.16, BD + 0.06), m3(0x8e8a80, { roughness: 0.95 }));
+          plinth.position.y = 0.08; plinth.castShadow = plinth.receiveShadow = true;
+          ws.add(plinth);
+          for (const cx of [-1, 1]) for (const cz of [-1, 1]) {
+            const tr = new T.Mesh(new T.BoxGeometry(0.06, BH - 0.16, 0.06), trimMat);
+            tr.position.set(cx * (BW / 2 + 0.005), 0.16 + (BH - 0.16) / 2, cz * (BD / 2 + 0.005));
+            ws.add(tr);
+          }
+          for (const cz of [-1, 1]) {
+            const eave = new T.Mesh(new T.BoxGeometry(BW + 0.06, 0.07, 0.04), trimMat);
+            eave.position.set(0, BH - 0.035, cz * (BD / 2 + 0.03));
+            ws.add(eave);
+          }
+          const fwin = new T.Mesh(new T.BoxGeometry(0.34, 0.4, 0.04), winMat);
+          fwin.position.set(-0.4, 1.5, BD / 2 + 0.02);
+          const fframe = new T.Mesh(new T.BoxGeometry(0.42, 0.48, 0.03), frameMat);
+          fframe.position.set(-0.4, 1.5, BD / 2 + 0.006);
+          const sill = new T.Mesh(new T.BoxGeometry(0.48, 0.04, 0.08), frameMat);
+          sill.position.set(-0.4, 1.24, BD / 2 + 0.04);
+          const dframe = new T.Mesh(new T.BoxGeometry(0.5, 1.12, 0.03), frameMat);
+          dframe.position.set(0.05, 0.56, BD / 2 + 0.006);
+          ws.add(fframe, fwin, sill, dframe);
           ws.position.set(wx, 0, wz);
           S.add(ws);
           V3.lab.workshop = [wx, BH + 0.95, wz];
 
           // three trees, to the east
-          const trunkMat = m3(0x6b4a2b, { roughness: 0.9 }), crownMat = m3(0x3f7d3a, { roughness: 0.95 }), crown2Mat = m3(0x4c8d43, { roughness: 0.95 });
-          for (const [tx, tz, sc] of [[0.8, 0.4, 1.0], [0.92, 0.5, 1.08], [0.74, 0.58, 0.95]]) {
+          const trunkMat = m3(0x6b4a2b, { roughness: 0.9 });
+          const leafMats = [m3(0x3f7d3a, { roughness: 0.95 }), m3(0x4a8b40, { roughness: 0.95 }), m3(0x36703a, { roughness: 0.95 })];
+          // one lumpy clump shape, reused: an icosphere with its surface gently pushed in and out
+          const clump = new T.SphereGeometry(1, 28, 20);
+          const cp = clump.attributes.position;
+          for (let i = 0; i < cp.count; i++) {
+            const x = cp.getX(i), y = cp.getY(i), z = cp.getZ(i);
+            const k = 1 + 0.07 * Math.sin(x * 5.1 + y * 3.7) + 0.05 * Math.sin(y * 6.3 - z * 4.9) + 0.04 * Math.sin(z * 7.7 + x * 2.3);
+            cp.setXYZ(i, x * k, y * k, z * k);
+          }
+          clump.computeVertexNormals();
+          const branchGeo = new T.CylinderGeometry(0.03, 0.05, 0.7, 8);
+          const CLUMPS = [[0, 2.15, 0, 0.62], [0.32, 2.45, 0.1, 0.44], [-0.3, 2.5, -0.08, 0.46], [0.05, 2.95, -0.05, 0.44], [-0.08, 2.55, 0.33, 0.4], [0.12, 2.5, -0.34, 0.4], [0.02, 1.75, 0.05, 0.42]];
+          [[0.8, 0.4, 1.0, 0.3], [0.92, 0.5, 1.08, 1.9], [0.74, 0.58, 0.95, 4.1]].forEach(([tx, tz, sc, rot], ti) => {
             const [x, , z] = toW(tx, 0, tz);
             const tr = new T.Group();
-            const trunk = new T.Mesh(new T.CylinderGeometry(0.09, 0.14, 1.6, 12), trunkMat);
-            trunk.position.y = 0.8; trunk.castShadow = true;
-            const crown = new T.Mesh(new T.SphereGeometry(1, 28, 20), crownMat);
-            crown.scale.set(0.62, 1.25, 0.62); crown.position.y = 2.25; crown.castShadow = true; crown.receiveShadow = true;
-            const crown2 = new T.Mesh(new T.SphereGeometry(1, 24, 16), crown2Mat);
-            crown2.scale.set(0.42, 0.75, 0.42); crown2.position.set(-0.18, 2.75, 0.22); crown2.castShadow = true;
-            tr.add(trunk, crown, crown2);
+            const trunk = new T.Mesh(new T.CylinderGeometry(0.08, 0.15, 1.9, 12), trunkMat);
+            trunk.position.y = 0.95; trunk.castShadow = true;
+            tr.add(trunk);
+            for (const [bx, by, bz] of [[0.18, 1.75, 0.05], [-0.17, 1.85, -0.05]]) {
+              const br = new T.Mesh(branchGeo, trunkMat);
+              br.position.set(bx, by, bz); br.rotation.z = -Math.sign(bx) * 0.7;
+              tr.add(br);
+            }
+            CLUMPS.forEach(([cx, cy, cz, r], ci) => {
+              const m = new T.Mesh(clump, leafMats[(ci + ti) % 3]);
+              m.position.set(cx, cy, cz);
+              m.scale.set(r, r * 0.9, r);
+              m.rotation.set(ci, ci * 1.7, 0);
+              m.castShadow = true; m.receiveShadow = true;
+              tr.add(m);
+            });
+            tr.rotation.y = rot;
             tr.scale.setScalar(sc);
             tr.position.set(x, 0, z);
             S.add(tr);
-          }
+          });
           V3.lab.trees = [toW(0.82, 0, 0.5)[0], 3.95, toW(0.82, 0, 0.5)[2]];
 
           // mast
@@ -1953,15 +2130,36 @@
           V3.vane = vane;
           V3.lab.vane = [0.72, VANE_Y - 0.25, 0];
 
-          // --- wind streaks: thin white rods that move with the air (real 3D, so they sit
-          //     correctly in front of or behind things from any side) ---
-          const streakGeo = new T.CylinderGeometry(0.014, 0.014, 1, 5, 1, true);
-          streakGeo.translate(0, 0.5, 0); // rod runs from its tail (0) to its head (1) along +y
-          V3.streaks = new T.InstancedMesh(streakGeo, new T.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.6, depthWrite: false }), parts.length);
+          // --- moving air: soft wisps that fade in from a thin tail to a brighter head and
+          //     always turn their face to the camera (real 3D, so they pass in front of and
+          //     behind things correctly from any side) ---
+          const wisp = tex(128, 16, (c, w, h) => {
+            const img = c.createImageData(w, h);
+            for (let x = 0; x < w; x++) {
+              const u = x / (w - 1); // 0 = tail, 1 = head
+              const along = Math.pow(u, 1.6) * (1 - Math.pow(Math.max(0, (u - 0.86) / 0.14), 2));
+              for (let y = 0; y < h; y++) {
+                const v = (y + 0.5) / h - 0.5;
+                const across = Math.exp(-(v * v) / (2 * 0.16 * 0.16 * (0.35 + 0.65 * u)));
+                const i = (y * w + x) * 4;
+                img.data[i] = img.data[i + 1] = img.data[i + 2] = 255;
+                img.data[i + 3] = Math.round(255 * along * across);
+              }
+            }
+            c.putImageData(img, 0, 0);
+          });
+          const streakGeo = new T.PlaneGeometry(1, 1);
+          streakGeo.translate(0.5, 0, 0); // tail at x 0, head at x 1
+          V3.streaks = new T.InstancedMesh(
+            streakGeo,
+            new T.MeshBasicMaterial({ map: wisp, color: 0xffffff, transparent: true, opacity: 0.55, depthWrite: false, side: T.DoubleSide }),
+            parts.length
+          );
           V3.streaks.instanceMatrix.setUsage(T.DynamicDrawUsage);
           V3.streaks.frustumCulled = false;
+          V3.streaks.renderOrder = 2;
           S.add(V3.streaks);
-          V3.tmp = { m: new T.Matrix4(), q: new T.Quaternion(), p: new T.Vector3(), s: new T.Vector3(), up: new T.Vector3(0, 1, 0), d: new T.Vector3() };
+          V3.tmp = { m: new T.Matrix4(), X: new T.Vector3(), Y: new T.Vector3(), Z: new T.Vector3(), d: new T.Vector3() };
 
           // --- three flat arrows on the grass, upwind of the mast, pointing the way the air moves ---
           const as = new T.Shape();
@@ -1981,6 +2179,24 @@
           V3.arrows.position.y = 0.03;
           S.add(V3.arrows);
 
+          // the colours above are written as screen colours: convert them for the linear,
+          // tone-mapped renderer so they come out as chosen (the sky shader draws its own colours)
+          S.fog.color.convertSRGBToLinear();
+          S.traverse((o) => {
+            if (o.isLight && o.color) o.color.convertSRGBToLinear();
+            if (o.isLight && o.groundColor) o.groundColor.convertSRGBToLinear();
+            const ms = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
+            ms.forEach((m) => {
+              if (m.isShaderMaterial || m.userData.lin) return;
+              m.userData.lin = true;
+              if (m.color) m.color.convertSRGBToLinear();
+              if (m.map) m.map.encoding = T.sRGBEncoding;
+            });
+          });
+          Object.values(V3.cupMats).forEach((m) => {
+            if (!m.userData.lin) { m.userData.lin = true; m.color.convertSRGBToLinear(); }
+          });
+
           bindOrbit();
           V3.ok = true;
         }
@@ -1993,26 +2209,36 @@
           const G = V3.cups;
           while (G.children.length) { const o = G.children.pop(); o.traverse((n) => n.geometry && n.geometry.dispose()); }
           const mouthR = ROTORS[st.size].cup / 2;
-          const TH = 0.95; // shallow cap: depth ≈ 0.42 × sphere radius
+          const TH = 1.15; // cap angle: depth ≈ 0.65 × the mouth radius
           const sr = mouthR / Math.sin(TH);
           const M = V3.cupMats;
-          const geo = new T.SphereGeometry(sr, 36, 12, 0, Math.PI * 2, 0, TH);
-          const rimGeo = new T.TorusGeometry(mouthR, 0.0012, 8, 40);
-          const len = ARM - 0.008;
-          const armGeo = new T.CylinderGeometry(0.0022, 0.0022, len, 10);
+          const geo = new T.SphereGeometry(sr, 40, 16, 0, Math.PI * 2, 0, TH);
+          const rimGeo = new T.TorusGeometry(mouthR, 0.0013, 10, 48);
+          // The arm runs just behind the cup's round back and ends in a small mounting pad
+          // there, so the cup shell is never pierced by its arm.
+          const AR = 0.0022; // arm radius
+          const AZ = -(AR + 0.0004); // arm centre line sits behind the cup's back
+          const len = ARM - 0.006;
+          const armGeo = new T.CylinderGeometry(AR, AR, len, 12);
+          const padGeo = new T.CylinderGeometry(0.0048, 0.0052, 0.005, 20); // spans z −0.0051 … −0.0001, just behind the cup's pole
+          const endGeo = new T.SphereGeometry(AR, 12, 8);
           for (let i = 0; i < 3; i++) {
             const pv = new T.Group();
             pv.rotation.y = (i * 2 * Math.PI) / 3;
             const arm = new T.Mesh(armGeo, M.arm);
-            arm.rotation.z = Math.PI / 2; arm.position.x = 0.008 + len / 2; arm.castShadow = true;
-            pv.add(arm);
+            arm.rotation.z = Math.PI / 2; arm.position.set(0.006 + len / 2, 0, AZ); arm.castShadow = true;
+            const pad = new T.Mesh(padGeo, M.arm); // pad axis along z, between the arm and the cup's back
+            pad.rotation.x = Math.PI / 2; pad.position.set(ARM, 0, -0.0026); pad.castShadow = true;
+            const end = new T.Mesh(endGeo, M.arm);
+            end.position.set(ARM, 0, AZ);
+            pv.add(arm, pad, end);
             const cup = new T.Group();
             const o = new T.Mesh(geo, M.outer); o.castShadow = true;
             const n = new T.Mesh(geo, M.inner);
             const rim = new T.Mesh(rimGeo, M.outer);
             rim.rotation.x = Math.PI / 2; rim.position.y = sr * Math.cos(TH);
             cup.add(o, n, rim);
-            cup.position.y = -sr; // the cup's round back sits on the end of its arm
+            cup.position.y = -sr; // the cup's round back (its pole) is at the holder origin
             const holder = new T.Group();
             holder.add(cup);
             holder.rotation.x = -Math.PI / 2; // mouth to local +z: backwards, since the rotor carries this cup towards −z
@@ -2109,23 +2335,33 @@
           I.visible = active;
           if (!active) return;
           const { fx, fz } = flow();
-          const { m, q, p, s, up, d } = V3.tmp;
+          const { m, X, Y, Z, d } = V3.tmp;
+          const cp = V3.cam.position;
           parts.forEach((pt, i) => {
-            const len = Math.min(0.12, 0.012 * st.site * (pt.k || 1));
+            // a wisp grows in when it is born and shrinks away near the edge of the field, so none pop
+            const edge = Math.min(1, (1.25 - Math.abs(pt.x)) / 0.25, (pt.z + 0.05) / 0.15, (1.08 - pt.z) / 0.15, (1.05 - pt.y) / 0.1);
+            const f = Math.max(0, Math.min(1, pt.life / 0.6, edge));
+            const len = Math.min(0.2, 0.02 * st.site * (pt.k || 1)) * f;
             const a = toW(pt.x, pt.y, pt.z);
             const b = toW(pt.x - fx * len * 1.5, pt.y, pt.z - fz * len * 1.6);
             d.set(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
-            const l = Math.min(1.3, d.length());
-            if (l < 1e-4) { m.makeScale(0, 0, 0); I.setMatrixAt(i, m); return; }
-            q.setFromUnitVectors(up, d.normalize());
-            p.set(b[0], b[1], b[2]);
-            const w = pt.k < 1 ? 0.7 : 1;
-            s.set(w, l, w);
-            m.compose(p, q, s);
+            const l = Math.min(1.8, d.length());
+            if (l < 0.02) { m.makeScale(0, 0, 0); I.setMatrixAt(i, m); return; }
+            X.copy(d).normalize();
+            Z.set(cp.x - b[0], cp.y - b[1], cp.z - b[2]); // towards the camera
+            Y.crossVectors(Z, X);
+            if (Y.lengthSq() < 1e-8) { m.makeScale(0, 0, 0); I.setMatrixAt(i, m); return; }
+            Y.normalize();
+            Z.crossVectors(X, Y);
+            const w = (pt.k < 1 ? 0.08 : 0.1) * (0.6 + 0.4 * f);
+            X.multiplyScalar(l);
+            Y.multiplyScalar(w);
+            m.makeBasis(X, Y, Z);
+            m.setPosition(b[0], b[1], b[2]);
             I.setMatrixAt(i, m);
           });
           I.instanceMatrix.needsUpdate = true;
-          I.material.opacity = Math.min(0.75, 0.35 + st.site * 0.035);
+          I.material.opacity = Math.min(0.75, 0.4 + st.site * 0.035);
         }
 
         function updateArrows() {
@@ -2234,6 +2470,94 @@
           $("sizeVal").textContent = ROTORS[st.size].label;
           $("sizeHint").textContent = ROTORS[st.size].hint;
         }
+        /* wind direction */
+        const dial = $("dirDial");
+        const NS = "http://www.w3.org/2000/svg";
+        const mk = (tag, at, parent) => { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, at[k]); (parent || dial).appendChild(e); return e; };
+        const onRim = (deg, r) => [Math.sin((deg * Math.PI) / 180) * r, -Math.cos((deg * Math.PI) / 180) * r];
+        mk("circle", { r: 47, fill: "#fcfdfe", stroke: "#dbe2e8", "stroke-width": 1.5 });
+        mk("circle", { r: 33, fill: "none", stroke: "#eef2f5", "stroke-width": 1 });
+        for (let d = 0; d < 360; d += 15) {
+          const big = d % 45 === 0, [x0, y0] = onRim(d, big ? 39 : 42), [x1, y1] = onRim(d, 46);
+          mk("line", { x1: x0, y1: y0, x2: x1, y2: y1, stroke: big ? "#8a99a8" : "#c4cdd5", "stroke-width": big ? 1.6 : 1 });
+        }
+        for (const [t, d] of [["N", 0], ["E", 90], ["S", 180], ["W", 270]]) {
+          const [x, y] = onRim(d, 31);
+          mk("text", { x, y: y + 3.6, "text-anchor": "middle", "font-size": 10, "font-weight": 800, fill: t === "N" ? "#c2410c" : "#4c5c6b", "font-family": "sans-serif" }).textContent = t;
+        }
+        // the wind: an arrow from the bearing it blows from, in towards the middle, and a handle to drag on the rim
+        const dArrow = mk("g", {});
+        const dShaft = mk("line", { x1: 0, y1: -40, x2: 0, y2: -6, "stroke-width": 3.2, "stroke-linecap": "round" }, dArrow);
+        const dHead = mk("path", { d: "M0,0 L-5.5,-9 L5.5,-9 Z" }, dArrow);
+        const dKnob = mk("circle", { cx: 0, cy: -43, r: 5.2, "stroke-width": 2 }, dArrow);
+        mk("circle", { r: 2.4, fill: "#4c5c6b" });
+        let dialShown = null;
+        function drawDial() {
+          const set = st.dirMode === "set", deg = st.dir, key = (set ? "s" : "a") + deg.toFixed(1);
+          if (key === dialShown) return;
+          dialShown = key;
+          const col = set ? "#e8590c" : "#7f94a8";
+          dArrow.setAttribute("transform", `rotate(${deg.toFixed(2)})`);
+          dShaft.setAttribute("stroke", col);
+          dHead.setAttribute("fill", col);
+          dKnob.setAttribute("fill", set ? "#fff" : "#eef2f5");
+          dKnob.setAttribute("stroke", col);
+          dial.setAttribute("aria-valuenow", Math.round(deg));
+          dial.setAttribute("aria-valuetext", `${Math.round(deg)} degrees, from the ${POINT_NAMES[point(deg)]}`);
+          const r = Math.round(deg) % 360;
+          $("dirVal").textContent = (set ? "From " : "Auto · ") + r + "° " + point(deg);
+          if (document.activeElement !== $("dirIn")) $("dirIn").value = r;
+          document.querySelectorAll("#rose button[data-b], .dirfine .np").forEach((b) => b.classList.toggle("on", set && +b.dataset.b === st.dirSet));
+        }
+        function syncDirHint() {
+          const set = st.dirMode === "set";
+          $("dirToggle").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.v === st.dirMode));
+          if (!set) { $("dirHint").textContent = "The wind veers round by itself. Pick a direction on the compass to set it exactly."; return; }
+          const d = st.dirSet, sh = shelterFrom(d), to = POINT_NAMES[point(d + 180)];
+          $("dirHint").textContent = `Blowing from the ${POINT_NAMES[point(d)]} (${d}°) towards the ${to}. ` +
+            (sh ? `The ${sh.name} upwind ${sh.name === "trees" ? "shelter" : "shelters"} the cups, so less wind reaches them.` : "Open ground upwind: the cups get the full wind.");
+        }
+        function setDir(deg) {
+          st.dirMode = "set";
+          st.dirSet = Math.round(wrap360(deg)) % 360;
+          st.dir = st.dirSet;
+          st.exp = exposureAt(st.dir);
+          syncDirHint();
+          drawDial();
+        }
+        function setDirMode(m) {
+          if (m === st.dirMode) return;
+          if (m === "set") setDir(st.dir);
+          else {
+            // back to veering on its own, carrying on from where it is now (no jump)
+            st.dirMode = "auto";
+            st.dirBase = wrap360(st.dirBase + angDiff(st.dir, autoDir(0)));
+            syncDirHint();
+            drawDial();
+          }
+        }
+        $("dirToggle").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) setDirMode(b.dataset.v); });
+        document.querySelectorAll("#rose button[data-b], .dirfine .np").forEach((b) => b.addEventListener("click", () => setDir(+b.dataset.b)));
+        $("dirDown").addEventListener("click", (e) => setDir((st.dirMode === "set" ? st.dirSet : Math.round(st.dir)) - (e.shiftKey ? 10 : 1)));
+        $("dirUp").addEventListener("click", (e) => setDir((st.dirMode === "set" ? st.dirSet : Math.round(st.dir)) + (e.shiftKey ? 10 : 1)));
+        $("dirIn").addEventListener("change", () => { const v = parseFloat($("dirIn").value); if (isFinite(v)) setDir(v); else drawDial(); });
+        $("dirIn").addEventListener("keydown", (e) => { if (e.key === "Enter") $("dirIn").blur(); });
+        const dialAt = (e) => {
+          const r = dial.getBoundingClientRect(), x = e.clientX - (r.left + r.width / 2), y = e.clientY - (r.top + r.height / 2);
+          if (Math.hypot(x, y) > 3) setDir((Math.atan2(x, -y) * 180) / Math.PI);
+        };
+        let dialDrag = false;
+        dial.addEventListener("pointerdown", (e) => { dialDrag = true; dial.setPointerCapture(e.pointerId); dialAt(e); e.preventDefault(); });
+        dial.addEventListener("pointermove", (e) => { if (dialDrag) dialAt(e); });
+        const dialUp = () => (dialDrag = false);
+        dial.addEventListener("pointerup", dialUp);
+        dial.addEventListener("pointercancel", dialUp);
+        dial.addEventListener("keydown", (e) => {
+          const cur = st.dirMode === "set" ? st.dirSet : Math.round(st.dir);
+          const k = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1, PageUp: 15, PageDown: -15 }[e.key];
+          if (k) { setDir(cur + k); e.preventDefault(); }
+        });
+
         bindToggle("windToggle", "wind", syncHints);
         bindToggle("gustToggle", "gust", () => { syncHints(); if (st.gust) st.nextGust = st.t + 1.2; });
         bindToggle("sizeToggle", "size", () => { syncHints(); if (V3.ok) buildCups(); });
@@ -2268,6 +2592,8 @@
           Object.assign(st, fresh());
           st.dir = st.vane = st.dirBase;
           st.exp = exposureAt(st.dir);
+          syncDirHint();
+          drawDial();
           const defaults = { windToggle: "off", gustToggle: "off", sizeToggle: "medium" };
           for (const [id, v] of Object.entries(defaults)) $(id).querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.v === v));
           setArm(ARM_DEFAULT);
@@ -2289,9 +2615,11 @@
           drawGraph();
           drawGauge();
           readouts();
+          drawDial();
           requestAnimationFrame(frame);
         }
         syncHints();
+        syncDirHint();
         requestAnimationFrame(frame);
       })();
     </script>
