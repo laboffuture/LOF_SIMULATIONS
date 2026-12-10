@@ -1247,7 +1247,7 @@
             <input type="range" id="eccDial" min="0" max="0.9" step="0.005" value="0" aria-label="Eccentricity" />
             <div class="note" id="eccNote"></div>
             <div class="ctl-top"><span>Periapsis direction</span><b id="v_w">0°</b></div>
-            <input type="range" id="wDial" min="0" max="359" step="1" value="0" aria-label="Periapsis direction" />
+            <input type="range" id="wDial" min="0" max="359" step="1" value="180" aria-label="Periapsis direction" />
             <div class="note" id="eccExplain"></div>
           </div>
         </div>
@@ -1350,7 +1350,8 @@
           radius: RE, // radius the altitude is measured from (equatorial only when flying GEO)
           shape: "circular",
           e: 0,
-          w: 0, // periapsis direction, radians counter-clockwise from screen right
+          w: Math.PI, // periapsis direction, radians counter-clockwise from screen right (starts on the left)
+          rp: RE + 400, // lowest point of the orbit (perigee radius); a circle's radius in circular mode
           M: 0.8, // your satellite's mean anomaly (advanced smoothly, never recomputed from time)
           t: 0, // simulation time, s
           clockSec: 30, // real seconds per one GEO orbit
@@ -1363,8 +1364,9 @@
           trails: { you: [], iss: [], gps: [], geo: [] },
           sampleAcc: 0,
         };
-        const alt = () => S.a - S.radius;
-        const eMax = () => clamp(1 - (RE + ALT_MIN) / S.a, 0, 0.9); // periapsis never below 160 km
+        const alt = () => S.rp - S.radius; // the dial's altitude: the orbit's lowest point
+        // stretching keeps the lowest point and pushes the highest point out; keep a within the 60,000 km range
+        const eMax = () => clamp(1 - S.rp / (RE + ALT_MAX), 0, 0.9);
         const eff = () => (S.shape === "elliptical" ? S.e : 0);
         const refPhase = (k) => REFS[k].phase0 + meanMotion(REFS[k].a) * S.t;
         const earthAngle = () => (TAU * S.t) / SIDEREAL; // Earth always spins; the toggle only shows the marker
@@ -1373,6 +1375,7 @@
         const GEO_ALT = GEO_A - RE_EQ;
         const ORBIT_TYPES = { LEO: "#4dd6e4", MEO: "#ffd45c", GEO: "#c3a6ff", HEO: "#8ba3b8" };
         function orbitType(h) {
+          if (eff() >= 0.25) return ["HEO", "Highly elliptical orbit"];
           if (S.selected === "geo" || Math.abs(h - GEO_ALT) <= 120) return ["GEO", "GEO"];
           if (h < 2000) return ["LEO", "LEO"];
           if (h < GEO_ALT) return ["MEO", "MEO"];
@@ -1522,6 +1525,7 @@
           $("eccDial").max = m.toFixed(3);
           if (S.e > m) S.e = m;
           $("eccDial").value = S.e;
+          S.a = S.rp / (1 - eff()); // rp = a(1 − e)
         }
         function clearSelection() {
           S.selected = null;
@@ -1536,7 +1540,7 @@
         dial.addEventListener("input", () => {
           const h = dialToAlt(+dial.value);
           S.radius = RE;
-          S.a = RE + h;
+          S.rp = RE + h;
           clearSelection();
           clampEcc();
           S.trails.you = [];
@@ -1557,7 +1561,7 @@
         function selectRef(k) {
           const r = REFS[k];
           S.selected = k;
-          S.a = r.a;
+          S.rp = r.a;
           S.radius = r.radius;
           S.M = refPhase(k) - S.w; // fly exactly on top of the reference satellite (its angle is ω + ν)
           dial.value = altToDial(r.alt);
@@ -1577,7 +1581,7 @@
             S.shape = b.dataset.shape;
             document.querySelectorAll("#shapeSeg button").forEach((x) => x.classList.toggle("on", x === b));
             document.body.classList.toggle("elliptical", S.shape === "elliptical");
-            $("dialName").textContent = S.shape === "elliptical" ? "Average altitude" : "Altitude";
+            $("dialName").textContent = S.shape === "elliptical" ? "Lowest altitude (perigee)" : "Altitude";
             clampEcc();
             S.trails.you = [];
             fireInsight("shape");
@@ -1585,6 +1589,7 @@
         );
         $("eccDial").addEventListener("input", (e) => {
           S.e = clamp(+e.target.value, 0, eMax());
+          clampEcc();
           S.trails.you = [];
         });
         $("wDial").addEventListener("input", (e) => {
@@ -1754,12 +1759,13 @@
           const y0 = youNow();
           // Squashing every point of an ellipse onto this compressed scale bends it into a teardrop and hides how
           // stretched it is. Instead the orbit is drawn as a true ellipse with its real eccentricity and Earth at
-          // its focus; its highest point sits at its height on the scale. (Only if the lowest point would land
-          // inside the drawn Earth is the shape eased a little.) The satellite moves at its true angle ν, real timing.
+          // its focus: the highest point sits at its height on the scale and the lowest point follows from e, so a
+          // stretched orbit swings in close past Earth (never inside the drawn Earth). The satellite moves at its
+          // true angle ν, with real timing.
           const rp = y0.a * (1 - y0.e),
             ra = y0.a * (1 + y0.e);
           const Da = dispR(ra),
-            Dp = Math.max((Da * (1 - y0.e)) / (1 + y0.e), Math.min(EARTH + 7, Da));
+            Dp = Math.max((Da * (1 - y0.e)) / (1 + y0.e), Math.min(EARTH + 6, Da));
           const As = (Dp + Da) / 2,
             Es = (Da - Dp) / (Da + Dp); // screen semi-major axis and eccentricity (= e unless eased)
           const ptNu = (nu) => P(S.w + nu, (As * (1 - Es * Es)) / (1 + Es * Math.cos(nu)));
@@ -1775,15 +1781,18 @@
           if (S.shape === "elliptical" && y0.e > 0.005) {
             g.font = "600 10.5px 'IBM Plex Mono', monospace";
             g.textAlign = "center";
-            const mark = (nu, col, t1, t2, up) => {
+            // label on the outer side of the point (away from Earth), so it never covers the planet
+            const mark = (nu, col, t1, t2) => {
               const [x, y] = ptNu(nu);
+              const dx = Math.cos(S.w + nu),
+                dy = -Math.sin(S.w + nu);
               g.fillStyle = col;
               g.beginPath();
               g.arc(x, y, 4, 0, TAU);
               g.fill();
               const tw = Math.max(g.measureText(t1).width, g.measureText(t2).width);
-              const lx = clamp(x, tw / 2 + 6, w - tw / 2 - 6);
-              const ly = up ? y - 26 : y + 20;
+              const lx = clamp(x + dx * (tw / 2 + 12), tw / 2 + 6, w - tw / 2 - 6);
+              const ly = clamp(y + dy * 24 - 2, 14, h - 58);
               g.fillStyle = "rgba(6,11,18,0.7)";
               g.fillRect(lx - tw / 2 - 3, ly - 10, tw + 6, 27);
               g.fillStyle = col;
@@ -1791,8 +1800,8 @@
               g.fillStyle = "#cfe0ee";
               g.fillText(t2, lx, ly + 13);
             };
-            mark(0, YOU, "Periapsis · lowest", `${fmtKm(rp - S.radius)} km · ${visViva(rp, y0.a).toFixed(2)} km/s`, true);
-            mark(Math.PI, "#ffd2ad", "Apoapsis · highest", `${fmtKm(ra - S.radius)} km · ${visViva(ra, y0.a).toFixed(2)} km/s`, false);
+            mark(0, YOU, "Periapsis · lowest", `${fmtKm(rp - S.radius)} km · ${visViva(rp, y0.a).toFixed(2)} km/s`);
+            mark(Math.PI, "#ffd2ad", "Apoapsis · highest", `${fmtKm(ra - S.radius)} km · ${visViva(ra, y0.a).toFixed(2)} km/s`);
             g.textAlign = "left";
           }
           const [sx, sy] = ptNu(y0.nu);
@@ -2022,7 +2031,7 @@
           const [tk, tname] = orbitType(h);
           $("orbitType").textContent = "Orbit type: " + tname;
           $("orbitType").style.color = ORBIT_TYPES[tk];
-          $("dialSub").textContent = S.shape === "elliptical" ? "semi-major axis a = R⊕ + average altitude" : "log scale · 160 – 60,000 km";
+          $("dialSub").textContent = S.shape === "elliptical" ? "lowest point of the orbit · e pushes the highest point out" : "log scale · 160 – 60,000 km";
           $("r_alt").textContent = fmtKm(y.r - S.radius);
           $("r_a").textContent = fmtKm(y.a);
           $("r_T").textContent = fmtKm(y.T);
@@ -2045,13 +2054,13 @@
               ? "GEO altitude is measured from Earth's equatorial radius, 6,378.137 km, as in the textbook value."
               : "Altitude is measured from Earth's mean radius, 6,371 km.";
           $("v_ecc").textContent = S.e.toFixed(3);
-          $("eccNote").textContent = `Largest e at this altitude: ${eMax().toFixed(3)}, so the lowest point stays at least 160 km up.`;
-          $("v_w").textContent = Math.round(S.w / RAD) + "°";
+          $("eccNote").textContent = `Raising e keeps the lowest point at ${fmtKm(S.rp - S.radius)} km and pushes the highest point further out. Largest e here: ${eMax().toFixed(3)}.`;
+          $("v_w").textContent = (Math.round(S.w / RAD) % 360) + "°";
           if (S.shape === "elliptical") {
             $("eccExplain").innerHTML =
               y.e < 0.005
                 ? `<b>e = 0 is a circle:</b> the same height all the way round. Drag e up to stretch it.`
-                : `<b>e = (highest − lowest) ÷ (highest + lowest)</b>, distances from Earth's centre: (${fmtKm(ra)} − ${fmtKm(rp)}) ÷ (${fmtKm(ra)} + ${fmtKm(rp)}) = ${y.e.toFixed(3)}. Earth sits at a focus of the ellipse, not its centre. The satellite is fastest at the lowest point (${visViva(rp, y.a).toFixed(2)} km/s) and slowest at the highest (${visViva(ra, y.a).toFixed(2)} km/s). The period depends only on a.<br/>The ellipse on screen has the real shape (same e), but distances here are compressed, so read the heights from the labels.`;
+                : `<b>e = (highest − lowest) ÷ (highest + lowest)</b>, distances from Earth's centre: (${fmtKm(ra)} − ${fmtKm(rp)}) ÷ (${fmtKm(ra)} + ${fmtKm(rp)}) = ${y.e.toFixed(3)}. Earth sits at a focus of the ellipse, not its centre. The satellite is fastest at the lowest point (${visViva(rp, y.a).toFixed(2)} km/s) and slowest at the highest (${visViva(ra, y.a).toFixed(2)} km/s). The period depends only on a.<br/>Distances on this screen are compressed, so read the heights from the labels.`;
           }
 
           if (S.selected) {
