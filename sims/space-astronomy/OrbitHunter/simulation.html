@@ -1758,14 +1758,14 @@
           // your satellite's orbit + dot
           const y0 = youNow();
           // Squashing every point of an ellipse onto this compressed scale bends it into a teardrop and hides how
-          // stretched it is. Instead the orbit is drawn as a true ellipse with its real eccentricity and Earth at
-          // its focus: the highest point sits at its height on the scale and the lowest point follows from e, so a
-          // stretched orbit swings in close past Earth (never inside the drawn Earth). The satellite moves at its
-          // true angle ν, with real timing.
+          // stretched it is. Instead the orbit is drawn as a true ellipse with Earth at its focus, and BOTH ends at
+          // their real heights on the scale: the lowest point on its height ring (so it never touches Earth) and
+          // the highest point on its ring. The compressed scale makes it look rounder than it really is; the panel
+          // says by how much. The satellite moves at its true angle ν, with real timing.
           const rp = y0.a * (1 - y0.e),
             ra = y0.a * (1 + y0.e);
-          const Da = dispR(ra),
-            Dp = Math.max((Da * (1 - y0.e)) / (1 + y0.e), Math.min(EARTH + 6, Da));
+          const Dp = dispR(rp),
+            Da = Math.max(dispR(ra), Dp);
           const As = (Dp + Da) / 2,
             Es = (Da - Dp) / (Da + Dp); // screen semi-major axis and eccentricity (= e unless eased)
           const ptNu = (nu) => P(S.w + nu, (As * (1 - Es * Es)) / (1 + Es * Math.cos(nu)));
@@ -2054,13 +2054,13 @@
               ? "GEO altitude is measured from Earth's equatorial radius, 6,378.137 km, as in the textbook value."
               : "Altitude is measured from Earth's mean radius, 6,371 km.";
           $("v_ecc").textContent = S.e.toFixed(3);
-          $("eccNote").textContent = `Raising e keeps the lowest point at ${fmtKm(S.rp - S.radius)} km and pushes the highest point further out. Largest e here: ${eMax().toFixed(3)}.`;
+          $("eccNote").innerHTML = `The lowest point stays at the <b>${fmtKm(S.rp - S.radius)} km</b> set on the dial (never below 160 km), so the orbit never touches Earth: raising e only pushes the highest point further out. Largest e here: ${eMax().toFixed(3)}, which keeps the orbit inside this simulation's range.`;
           $("v_w").textContent = (Math.round(S.w / RAD) % 360) + "°";
           if (S.shape === "elliptical") {
             $("eccExplain").innerHTML =
               y.e < 0.005
                 ? `<b>e = 0 is a circle:</b> the same height all the way round. Drag e up to stretch it.`
-                : `<b>e = (highest − lowest) ÷ (highest + lowest)</b>, distances from Earth's centre: (${fmtKm(ra)} − ${fmtKm(rp)}) ÷ (${fmtKm(ra)} + ${fmtKm(rp)}) = ${y.e.toFixed(3)}. Earth sits at a focus of the ellipse, not its centre. The satellite is fastest at the lowest point (${visViva(rp, y.a).toFixed(2)} km/s) and slowest at the highest (${visViva(ra, y.a).toFixed(2)} km/s). The period depends only on a.<br/>Distances on this screen are compressed, so read the heights from the labels.`;
+                : `<b>e = (highest − lowest) ÷ (highest + lowest)</b>, distances from Earth's centre: (${fmtKm(ra)} − ${fmtKm(rp)}) ÷ (${fmtKm(ra)} + ${fmtKm(rp)}) = ${y.e.toFixed(3)}. Earth sits at a focus of the ellipse, not its centre. The satellite is fastest at the lowest point (${visViva(rp, y.a).toFixed(2)} km/s) and slowest at the highest (${visViva(ra, y.a).toFixed(2)} km/s). The period depends only on a.<br/><br/><b>Why it looks rounder than e says:</b> distances on this screen are compressed so LEO, MEO and GEO fit together. The lowest and highest points are drawn at their true heights on that scale, which squeezes the far end in. In reality the highest point is <b>${(ra / rp).toFixed(1)}×</b> farther from Earth's centre than the lowest (${fmtKm(ra)} km vs ${fmtKm(rp)} km). Every number uses the true distances.`;
           }
 
           if (S.selected) {
