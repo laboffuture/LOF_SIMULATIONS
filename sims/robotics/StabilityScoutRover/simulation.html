@@ -1443,12 +1443,13 @@
         <button type="button" class="helpCloseTop" id="helpCloseTop" aria-label="Close">✕</button>
         <div class="tabpanel" data-panel="use">
           <ol>
-            <li>Press <b>▶ Start</b>. The Stability Scout Rover appears on smooth terrain and drives by itself.</li>
+            <li>Press <b>▶ Start</b>. The Stability Scout Rover appears on smooth terrain and drives by itself. The same button becomes <b>■ Stop</b> while it runs — press it to stop the rover where it is, and again to carry on.</li>
             <li>Watch the <b>QMC Heading Panel</b> and the <b>Stability Meter</b>: the terrain surface type, the heading disturbance, the safe and unsafe threshold lines, the rover speed and the warning indicator.</li>
             <li>Select a terrain: <b>Smooth</b>, <b>Rocky</b>, <b>Slope</b>, <b>Crack Zone</b> or <b>Unsafe</b>. The rover changes its movement based on stability, not randomly.</li>
             <li>Study the stability zones: low disturbance means move fast, medium means slow down, high means stop or heavy slow, and a sudden disturbance shows a warning.</li>
             <li>Adjust <b>QMC Sensitivity</b>, the <b>Safe Threshold</b> and the <b>Unsafe Threshold</b> to see how much earlier or later the rover reacts.</li>
-            <li>Press <b>Place Obstacle</b>. The IR sensors detect it and the rover stops or turns to avoid it. Press <b>Clear Obstacle</b> to remove it.</li>
+            <li>Press <b>Place Obstacle</b>. The IR sensors detect it and the rover stops or turns to avoid it. Rocks stay where you put them — if the rover hits one (for example with the IR sensor off) it backs off and steers round it. Press <b>Clear Obstacle</b> to remove it.</li>
+            <li>On a <b>Crack Zone</b> with no safer path, the rover stops first, then <b>crawls</b> slowly across instead of rushing. On <b>Unsafe</b> terrain it stops and only goes on by a safer path.</li>
             <li>Combine conditions, for example rocky terrain with an obstacle, and see that the rover checks both stability and obstacles before deciding how to move.</li>
             <li>Choose <b>Full Rescue Route</b> to run the whole mission to the rescue point before the mission timer runs out.</li>
             <li>Use <b>Fault Injection</b> to see the error and warning messages.</li>
@@ -1594,7 +1595,6 @@
         </div>
         <div class="stage-foot">
           <button class="btn start" id="fStart">▶ Start</button>
-          <button class="btn pause" id="fPause">⏸ Pause</button>
         </div>
         <div class="result" id="result"><div class="box" id="resultBox"></div></div>
       </section>
@@ -1701,19 +1701,20 @@
            base = typical heading disturbance (°) the surface causes; noise = how much it jitters;
            safeSpeed = fastest the rover can cross it without tip risk */
         const TERR = {
-          smooth: { label: "Smooth Terrain", code: "SMOOTH_TERRAIN", base: 2, noise: 1, safeSpeed: 80, col: "#eecaa4" },
-          rocky: { label: "Rocky Terrain", code: "ROCKY_TERRAIN", base: 11, noise: 2.5, safeSpeed: 45, col: "#d9ab80" },
-          slope: { label: "Slope Terrain", code: "SLOPE_TERRAIN", base: 17, noise: 2.5, safeSpeed: 22, col: "#e3b183" },
-          crack: { label: "Crack Zone", code: "CRACK_ZONE", base: 27, noise: 4, safeSpeed: 10, col: "#c7936a", spikes: true },
-          unsafe: { label: "Unsafe Terrain", code: "UNSAFE TERRAIN", base: 36, noise: 8, safeSpeed: 5, col: "#d98c6c" },
+          smooth: { label: "Smooth Terrain", code: "SMOOTH_TERRAIN", base: 2, noise: 1, safeSpeed: 110, col: "#eecaa4" },
+          rocky: { label: "Rocky Terrain", code: "ROCKY_TERRAIN", base: 11, noise: 2.5, safeSpeed: 62, col: "#d9ab80" },
+          slope: { label: "Slope Terrain", code: "SLOPE_TERRAIN", base: 17, noise: 2.5, safeSpeed: 30, col: "#e3b183" },
+          crack: { label: "Crack Zone", code: "CRACK_ZONE", base: 27, noise: 4, safeSpeed: 13, col: "#c7936a", spikes: true },
+          unsafe: { label: "Unsafe Terrain", code: "UNSAFE TERRAIN", base: 36, noise: 8, safeSpeed: 7, col: "#d98c6c" },
         };
-        const FAST = 60, // cm/s
-          SLOW = 35,
-          HEAVY = 15,
-          ACCEL = 25, // speed changes gradually
-          DECEL = 70,
-          REVERSE = 18;
-        const IR_RANGE = 120; // cm
+        const FAST = 90, // cm/s
+          SLOW = 50,
+          HEAVY = 22,
+          ACCEL = 45, // speed changes gradually
+          DECEL = 120,
+          REVERSE = 25,
+          CRAWL_MAX = 12; // creeping speed across ground that stays unsafe when there is no safer path
+        const IR_RANGE = 140; // cm
         const STOP_DIST = 28;
         const HALF = 22; // half rover length (cm)
         const LANES = 3; // left edge, centre, right edge of the path
@@ -1799,7 +1800,7 @@
 
         let missionClock = 0;
         let running = false;
-        let state = "idle"; // idle | drive | shift | brake | reverse | hold | bump | done | battery | timeup
+        let state = "idle"; // idle | drive | shift | brake | reverse | hold | crawl | bump | done | battery | timeup
         let st = 0;
         let brakeReason = null;
         let shiftReason = null;
@@ -1810,6 +1811,10 @@
         let pendingLane = null;
         let avoiding = null;
         let bumpObs = null;
+        let bumpBehind = false; // the rock that was hit was behind the rover (it was backing up)
+        let reverseWhy = "unsafe"; // what the rover is backing away from
+        let calmT = 0; // how long the disturbance has stayed clearly below the unsafe threshold
+        let crawlEndAt = -99; // mission clock when the last crawl ended
         let feedback = FEEDBACK.idle;
         let lastZone = null;
         let startMsgT = 0;
@@ -2018,6 +2023,40 @@
           }
           return null;
         }
+        // creeping speed: well inside the safe speed of the ground under the rover
+        function crawlSpeed() {
+          const L = laneIdx();
+          const safe = Math.min(TERR[terrainAt(rover.x + HALF - 4, L)].safeSpeed, TERR[terrainAt(rover.x - HALF + 4, L)].safeSpeed);
+          return Math.min(CRAWL_MAX, safe * 0.75);
+        }
+        // creeping is allowed anywhere except on Unsafe Terrain itself, where the rover must stop or avoid
+        function canCrawl() {
+          const L = laneIdx();
+          return terrainAt(rover.x + HALF - 4, L) !== "unsafe" && terrainAt(rover.x - HALF + 4, L) !== "unsafe";
+        }
+        // is lane l free of rocks from beside the rover to `ahead` cm in front of it?
+        function laneClear(l, ahead) {
+          return !obstacles.some((o) => Math.abs(o.lane - l) < 0.55 && relS(o) > -(HALF + o.r + 6) && relS(o) - o.r - HALF < ahead);
+        }
+        // nearest neighbouring lane that is clear for `ahead` cm (used after a crash, or when the
+        // side IR says a lane is busy only because of a rock much further on)
+        function escapeLane(ahead) {
+          const cur = rover.lane;
+          // a lane two over is fine too, as long as nothing sits right beside the rover in the lane between
+          const c = [0, 1, 2].filter((l) => {
+            const d = Math.abs(l - cur);
+            if (d <= 0.3 || d > 2.2 || !laneClear(l, ahead)) return false;
+            return d <= 1.5 || laneClear(Math.round((l + cur) / 2), 4);
+          });
+          c.sort((a, b) => Math.abs(a - cur) - Math.abs(b - cur));
+          return c.length ? c[0] : null;
+        }
+        // gap to the nearest rock ahead in any lane the rover's body is crossing
+        function shiftGap() {
+          let g = Infinity;
+          for (const o of obstacles) if (Math.abs(o.lane - rover.lane) < 0.95 && relS(o) > 0) g = Math.min(g, relS(o) - o.r - HALF);
+          return g;
+        }
         function noteDetected(o) {
           if (o.seen) return;
           o.seen = true;
@@ -2052,6 +2091,7 @@
 
           const zt = ZONES[zone].v;
           decision = ZONES[zone].speed;
+          calmT = Q.D < P.unsafe - 2 ? calmT + dt : 0;
 
           switch (state) {
             case "drive": {
@@ -2086,7 +2126,9 @@
               break;
             }
             case "shift": {
-              targetSpeed = shiftReason === "unsafe" ? 8 : Math.min(zt || 8, careful ? HEAVY : SLOW);
+              targetSpeed = shiftReason === "unsafe" ? Math.min(8, crawlSpeed()) : Math.min(zt || 8, careful ? HEAVY : SLOW);
+              const gap = shiftGap();
+              if (gap < 40) targetSpeed = Math.min(targetSpeed, gap < 6 ? 0 : Math.max(3, gap * 0.4)); // slide sideways, don't drive into it
               const dir = Math.sign(rover.targetLane - rover.lane);
               const rate = careful || shiftReason === "unsafe" ? 0.45 : 0.85;
               rover.lane += dir * rate * dt;
@@ -2094,7 +2136,14 @@
               action = shiftReason === "unsafe" ? "Choosing safer path" : careful ? "Avoiding carefully" : "Turning to avoid";
               if ((dir > 0 && rover.lane >= rover.targetLane) || (dir < 0 && rover.lane <= rover.targetLane) || dir === 0) {
                 rover.lane = rover.targetLane;
-                setState("drive");
+                // still on unsafe ground after the move: creep on instead of stopping again
+                if (zone === "unsafe") {
+                  if (canCrawl()) setState("crawl");
+                  else {
+                    brakeReason = "unsafe";
+                    setState("brake");
+                  }
+                } else setState("drive");
               }
               if (zone === "unsafe" && shiftReason !== "unsafe") {
                 brakeReason = "unsafe";
@@ -2125,6 +2174,7 @@
                     if (lane !== null) {
                       pendingLane = lane;
                       reverseLeft = 40;
+                      reverseWhy = "unsafe";
                       setState("reverse");
                     } else setState("hold");
                   } else setState("hold");
@@ -2138,8 +2188,14 @@
               reverseLeft -= Math.abs(rover.v) * dt;
               if (reverseLeft <= 0) {
                 rover.v = 0;
-                stats.unsafeAvoided++;
-                beginShift(pendingLane, "unsafe", true);
+                if (reverseWhy === "unsafe") stats.unsafeAvoided++;
+                if (pendingLane !== null) beginShift(pendingLane, reverseWhy === "unsafe" || zone === "unsafe" ? "unsafe" : "obstacle", true);
+                else {
+                  // nowhere to go round the rock: wait until it is moved or cleared
+                  brakeReason = "obstacle";
+                  setState("hold");
+                }
+                reverseWhy = "unsafe";
               }
               break;
             }
@@ -2152,17 +2208,29 @@
                   say(FEEDBACK.avoided);
                   stats.avoided++;
                   exp.clear = true;
-                  setState("drive");
+                  setState(zone !== "unsafe" ? "drive" : canCrawl() ? "crawl" : "hold");
                 } else if (freeSides(L).length && st > 0.5) {
                   avoiding = IR.frontObs;
-                  beginShift(freeSides(L)[0], "obstacle", zone !== "stable");
+                  beginShift(freeSides(L)[0], zone === "unsafe" ? "unsafe" : "obstacle", zone !== "stable");
+                } else if (st > 1.2) {
+                  // a side lane only looked busy because of a rock further on: move over if it gets the rover past this one
+                  const l = escapeLane((IR.front || 0) + HALF + 60);
+                  if (l !== null) {
+                    avoiding = IR.frontObs;
+                    beginShift(l, zone === "unsafe" ? "unsafe" : "obstacle", true);
+                  } else {
+                    action = "Stopped: path blocked";
+                    if (st > 1.3 && st - dt <= 1.3) say("Path blocked on every side. Move or clear a rock to continue.");
+                  }
                 }
               } else if (brakeReason === "unsafe") {
                 action = "Stopped: unsafe terrain";
                 const freeObs = IR.front !== null && !faults.ignoreObs ? freeSides(L) : [];
-                if (zone !== "unsafe") {
+                if (zone !== "unsafe" && calmT > 0.6) {
                   tried.clear();
                   setState("drive");
+                } else if (zone !== "unsafe") {
+                  // reading is dipping just under the line: wait a moment before driving on
                 } else if (freeObs.length && st > 0.5) {
                   exp.obsResp = true;
                   noteDetected(IR.frontObs);
@@ -2171,18 +2239,72 @@
                 } else if (st > 1 && chooseSaferLane() !== null) {
                   setState("brake");
                   st = 1;
+                } else if (canCrawl() && st > (missionClock - crawlEndAt < 5 ? 0.3 : 1.5)) {
+                  // no safer path: creep across slowly instead of waiting for ever
+                  setState("crawl");
+                  say("No safer path. Crawling slowly across the unstable ground.");
+                } else if (!canCrawl()) {
+                  action = "Stopped: unsafe terrain";
+                  if (st > 1.5 && st - dt <= 1.5) say("Unsafe terrain and no safer path. The rover stays stopped — change the terrain or reset the rover.");
                 }
               } else setState("drive");
+              break;
+            }
+            case "crawl": {
+              const cs = crawlSpeed();
+              targetSpeed = cs;
+              decision = "CRAWL";
+              action = "Crawling carefully";
+              if (!canCrawl()) {
+                // crept onto Unsafe Terrain: stop
+                crawlEndAt = missionClock;
+                brakeReason = "unsafe";
+                setState("brake");
+                say(FEEDBACK.unsafe);
+                break;
+              }
+              if (calmT > 1.0) {
+                crawlEndAt = missionClock;
+                setState("drive");
+                say(FEEDBACK.recovered);
+                break;
+              }
+              if (IR.front !== null && !faults.ignoreObs) {
+                if (!IR.frontObs.seen) say(FEEDBACK.irDetected);
+                noteDetected(IR.frontObs);
+                const free = freeSides(L);
+                if (free.length) {
+                  avoiding = IR.frontObs;
+                  exp.obsResp = true;
+                  beginShift(free[0], "unsafe", true);
+                  return;
+                }
+                action = "Obstacle ahead";
+                if (IR.front <= STOP_DIST) {
+                  brakeReason = "obstacle";
+                  setState("brake");
+                  exp.obsResp = true;
+                }
+              }
               break;
             }
             case "bump": {
               targetSpeed = 0;
               decision = "STOP";
               action = "Crashed into obstacle";
-              if (st > 1.3) {
-                removeObstacle(bumpObs);
+              if (st > 1.0) {
+                // the rock stays where it is: back away from it, then steer round it
                 bumpObs = null;
-                setState("drive");
+                const lane = escapeLane(IR_RANGE);
+                if (bumpBehind) {
+                  if (lane !== null) beginShift(lane, zone === "unsafe" ? "unsafe" : "obstacle", true);
+                  else setState("drive");
+                } else {
+                  pendingLane = lane;
+                  reverseLeft = 30;
+                  reverseWhy = "obstacle";
+                  setState("reverse");
+                }
               }
               break;
             }
@@ -2191,10 +2313,16 @@
           // collision (IR not responding / obstacle ignored)
           if (state !== "bump") {
             for (const o of obstacles) {
-              if (Math.abs(o.lane - rover.lane) < 0.55 && Math.abs(relS(o)) < HALF + o.r) {
+              const d = relS(o);
+              if (Math.abs(o.lane - rover.lane) < 0.55 && Math.abs(d) < HALF + o.r) {
+                if ((d >= 0 && rover.v < -0.5) || (d < 0 && rover.v > 0.5)) continue; // already moving away from it
                 stats.collisions++;
                 bumpObs = o;
+                bumpBehind = d < 0;
                 rover.v = 0;
+                // stand just clear of the rock instead of inside it
+                rover.x += d >= 0 ? d - (HALF + o.r) - 0.5 : d + (HALF + o.r) + 0.5;
+                if (isRoute()) rover.x = Math.max(0, rover.x);
                 setState("bump");
                 say(WARN.crash);
                 break;
@@ -2425,6 +2553,7 @@
           if (state === "idle") return classify() ? ZONES[classify()].speed : "STOP";
           if (!running && !ended()) return "PAUSED";
           if (state === "reverse") return "REVERSE";
+          if (state === "crawl") return "CRAWL";
           if (state === "shift") return shiftReason === "unsafe" ? "HEAVY SLOW" : careful ? "HEAVY SLOW" : "SLOW";
           if (state === "brake" || state === "hold" || state === "bump" || ended()) return "STOP";
           if (IR.front !== null && !faults.ignoreObs) return "AVOIDANCE";
@@ -2471,7 +2600,7 @@
           const sw = speedWord();
           $("spdDecV").textContent = sw;
           $("spdV").textContent = Math.round(Math.abs(rover.v)) + " cm/s";
-          const spPct = (v) => clamp((Math.abs(v) / 70) * 100, 0, 100) + "%";
+          const spPct = (v) => clamp((Math.abs(v) / 100) * 100, 0, 100) + "%";
           $("spdFill").style.width = spPct(rover.v);
           $("spdFill").style.background = tooFast ? "#dc2626" : "linear-gradient(90deg,#fdba74,#c2410c)";
           $("spdTgt").style.left = spPct(state === "idle" && zone ? ZONES[zone].v : targetSpeed);
@@ -3604,12 +3733,12 @@
         const syncFaultBtns = () => document.querySelectorAll("#faultToggle button").forEach((b) => b.classList.toggle("on", faults[b.dataset.f]));
 
         /* ---- start / pause / reset (section 5, step 9) ---- */
-        const startBtn = $("fStart"),
-          pauseBtn = $("fPause");
+        const startBtn = $("fStart");
+        // one button: Start while stopped, Stop while running (the rover keeps its place)
         function setRunning(v) {
           running = v;
-          startBtn.classList.toggle("on", running);
-          pauseBtn.classList.toggle("on", !running && state !== "idle");
+          startBtn.className = "btn " + (running ? "pause on" : "start");
+          startBtn.textContent = running ? "■ Stop" : "▶ Start";
         }
         function start() {
           if (ended()) missionReset(false);
@@ -3622,8 +3751,7 @@
           }
           setRunning(true);
         }
-        startBtn.onclick = start;
-        pauseBtn.onclick = () => setRunning(false);
+        startBtn.onclick = () => (running ? setRunning(false) : start());
 
         // RESET_ROVER: rover returns to the start point
         function resetRover() {
@@ -3636,6 +3764,11 @@
           missionTime = 0;
           avoiding = null;
           bumpObs = null;
+          bumpBehind = false;
+          reverseWhy = "unsafe";
+          calmT = 0;
+          crawlEndAt = -99;
+          pendingLane = null;
           tried.clear();
           targetSpeed = 0;
           tooFast = false;
