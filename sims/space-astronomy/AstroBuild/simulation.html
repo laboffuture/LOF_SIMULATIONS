@@ -1985,6 +1985,7 @@
       const halfW = (r) => 0.835 * r;           // half-width of the room at floor level
       const ceilY = (r) => deckY(r) + 2.1;      // the ceiling panels
       const AISLE = 1.08;                       // half-width of the walkway between the racks
+      const GLOVE_SPOT_Z = 0.34;                // where you float at Destiny's glovebox (hands in the ports, upright)
       const KIBO_AL = { cy: -0.05, hw: 0.28 };   // Kibo's science airlock: the chamber's centre height and half-size
       const KIBO_AL_HOLE = { y: KIBO_AL.cy, h: KIBO_AL.hw + 0.02 };
       const HATCH_Y = -0.25, HATCH_H = 0.64;    // centre height and half-size of every square hatchway
@@ -2754,7 +2755,7 @@
             P.push({ g: boxAt(0.82, 0.58, 0.004, gx, dY + 1.2, gs + 0.157), color: 0x4a5462 });
             for (const dx of [-0.42, 0.42]) P.push({ g: boxAt(0.02, 0.52, 0.03, gx + dx, dY + 1.2, gs - 0.205), color: 0x8f98a3 });
             P.push({ g: boxAt(0.86, 0.03, 0.03, gx, dY + 0.94, gs - 0.205), color: 0x8f98a3 });
-            { const gl = new THREE.Mesh(boxAt(0.82, 0.5, 0.01, gx, dY + 1.2, gs - 0.205), std(0xcfeeff, { transparent: true, opacity: 0.16, rough: 0.05, metal: 0.1 })); gl.renderOrder = 2; grp.add(gl); }
+            { const gl = new THREE.Mesh(boxAt(0.82, 0.5, 0.01, gx, dY + 1.2, gs - 0.205), std(0xcfeeff, { transparent: true, opacity: 0.16, rough: 0.05, metal: 0.1 })); gl.renderOrder = 2; gl.material.depthWrite = false; grp.add(gl); }
             for (const dx of [-0.2, 0.2]) P.push({ g: (() => { const t = new THREE.TorusGeometry(0.08, 0.025, 6, 16); t.translate(gx + dx, dY + 1.05, gs - 0.21); return t; })(), color: 0x2b303b });
             ctx.G.push({ g: boxAt(0.6, 0.04, 0.02, gx, dY + 1.48, gs - 0.21), color: 0xbfe9ff });
             ctx.obst.push([gx - 0.47, gx + 0.47, dY + 0.84, dY + 1.57, gs - 0.22, AISLE]);
@@ -4672,20 +4673,68 @@
           // one trip at a time through any module: wait (and keep working) until nobody else is on the way
           const mods = route(c.spot.m, sp.m);
           if (!force && CREW.some((o) => o !== c && o.state === "move" && o.routeMods && mods.some((m) => o.routeMods.has(m)))) { c.timer = 1.5 + Math.random(); return; }
+          const from = c.spot, path = makePath(c, from.axis.clone(), from.m, sp, from.pos);
+          // (the way out runs right past you: keep working a little longer, rather than float up and wait at you)
+          if (!force && pathNearYou(c.a.root.position, path)) { c.timer = 2 + Math.random() * 2; return; }
           c.routeMods = new Set(mods);
           c.idx = (c.idx + n) % c.plan.length;
           if (c.spot) c.spot.occ = null;
-          const from = c.spot;
           sp.occ = c;
           c.spot = sp;
           c.prevSpot = from;
-          c.path = makePath(c, from.axis.clone(), from.m, sp, from.pos);
+          c.path = path;
           c.base.copy(c.a.root.position).sub(c.off);
           c.state = "move";
+          c.hw = null;
           c.settle = 0.5;
           return;
         }
         c.timer = 6;
+      }
+      // does the first few metres of a way (from p, then along pts) pass close by you?
+      const _pnA = V3(), _pnB = V3();
+      function pathNearYou(p, pts) {
+        if (!S.exploring || S.eva) return false;
+        const Q = PL.act && PL.act.pos ? [PL.pos, PL.act.pos] : [PL.pos];
+        let a = p, run = 0;
+        for (let i = 0; i < pts.length && run < 4; i++) {
+          const b = pts[i];
+          for (const q of Q) {
+            _pnA.subVectors(b, a); const L2 = _pnA.lengthSq();
+            const t = L2 > 1e-8 ? clamp(_pnB.subVectors(q, a).dot(_pnA) / L2, 0, 1) : 0;
+            if (_pnB.copy(a).addScaledVector(_pnA, t).distanceTo(q) < 0.62) return true;
+          }
+          run += a.distanceTo(b); a = b;
+        }
+        return false;
+      }
+      // somewhere else to go, from wherever you are now (where they were heading is where you are busy)
+      function crewRedirect(c) {
+        const mod = moduleAt(c.base) || c.mod;
+        if (!mod || !c.plan) return false;
+        for (let n = 1; n <= c.plan.length; n++) {
+          const id = c.plan[(c.idx + n) % c.plan.length], sp = SPOTS[id];
+          if (sp === c.spot || (sp.occ && sp.occ !== c)) continue;
+          if (S.exploring && (PL.pos.distanceTo(sp.pos) < 1.3 || (PL.act && PL.act.pos && PL.act.pos.distanceTo(sp.pos) < 1.4))) continue;
+          const start = axisPt(mod, c.base);
+          start.y = c.base.y;
+          const path = makePath(c, start, mod, sp, null);
+          if (pathNearYou(c.base, path)) continue;
+          c.idx = (c.idx + n) % c.plan.length;
+          if (c.spot) c.spot.occ = null;
+          sp.occ = c;
+          c.prevSpot = c.spot;
+          c.spot = sp;
+          c.routeMods = new Set(route(mod, sp.m));
+          c.path = path;
+          c.path[0].upright = true;
+          c.path[0].exit = false;
+          c.wait = 0; c.youT = 0;
+          c.off.set(0, 0, 0);
+          c.base.copy(c.a.root.position);
+          return true;
+        }
+        return false;
       }
       // turn back to the spot you came from (when a narrow stretch stays blocked for a long time)
       function crewAbort(c) {
@@ -4693,14 +4742,17 @@
         if (!sp || (sp.occ && sp.occ !== c)) return false;
         const mod = moduleAt(c.base) || c.mod;
         if (!mod) return false;
+        const start = axisPt(mod, c.base);
+        start.y = c.base.y;
+        const path = makePath(c, start, mod, sp, null);
+        // (not back past you either)
+        if (c.hw && c.hw.t > 0 && pathNearYou(c.base, path)) return false;
         c.spot.occ = null;
         sp.occ = c;
         c.prevSpot = c.spot;
         c.spot = sp;
         c.routeMods = new Set(route(mod, sp.m).concat(c.routeMods ? [...c.routeMods] : []));
-        const start = axisPt(mod, c.base);
-        start.y = c.base.y;
-        c.path = makePath(c, start, mod, sp, null);
+        c.path = path;
         c.path[0].upright = true;
         c.path[0].exit = false;
         c.wait = 0;
@@ -4778,7 +4830,8 @@
       function canClaim(Lk, c) {
         if (Lk.occ && Lk.occ !== c) return false;
         // (someone already inside the hatchway may always finish going through)
-        if (S.exploring && !(c && c.base && lockGap(c.base, Lk) < 0.05)) for (const P of Lk.passes) if (boxGap(PL.pos, P.box) < 0.5) return false;
+        // (you, close to it, may be about to come through; busy at a station beside it you are not, unless you are in it)
+        if (S.exploring && !(c && c.base && lockGap(c.base, Lk) < 0.05)) for (const P of Lk.passes) { const g = boxGap(PL.pos, P.box); if (g < 0.05 || (g < 0.5 && !PL.act)) return false; }
         return true;
       }
       // let go of a zone once you are out of it and not about to go back in
@@ -5154,6 +5207,18 @@
             root.position.copy(c.base).add(c.off);
             pose = "float";
           } else {
+            // no real headway for a while with you close by (held at a hatchway for you, edging round you, or
+            // waiting for you to move): they give up on that trip and do something else, or turn back for now
+            if (!c.hw) c.hw = { p: c.base.clone(), t: 0 };
+            if (c.base.distanceTo(c.hw.p) > 0.4) { c.hw.p.copy(c.base); c.hw.t = 0; }
+            else if (S.exploring && !S.eva && c.base.distanceTo(PL.pos) < 2.2) c.hw.t += dt;
+            else c.hw.t = Math.max(0, c.hw.t - dt);
+            if (c.hw.t > (PL.act ? 5 : 8)) {
+              // (and a hatchway they had claimed but are not in yet is free for whoever is waiting at it)
+              for (const Lk of LOCKS) if (Lk.occ === c && lockGap(c.base, Lk) > 0.05) Lk.occ = null;
+              if (crewRedirect(c) || crewAbort(c)) say(c, PL.act ? "You're busy here. I'll come back later!" : "I'll go round later!");
+              c.hw.p.copy(c.base); c.hw.t = 0;
+            }
             // already standing on the next waypoint(s)? take them off the list first
             while (c.path.length > 1 && c.path[0].distanceTo(c.base) < 1e-3) { const t0 = c.path.shift(); if (t0.gate && t0.gate.lock.occ !== c && !canClaim(t0.gate.lock, c)) { c.path.unshift(t0); break; } }
             const tgt = c.path[0];
@@ -5370,10 +5435,20 @@
                 if (!c.path.length) { c.state = "act"; c.bent = null; c.waveBack = false; c.waveT = 0; c.said = false; c.wait = 0; c.off.set(0, 0, 0); c.timer = 16 + Math.random() * 16; releaseLocks(c, true); }
               } else c.base.addScaledVector(_dn, step);
               c.wait = Math.max(0, c.wait - dt * 2);
+              c.youStuck = 0;
               if (c.wait === 0) c.said = false;
             } else {
               c.wait += dt;
               if (c.wait > 14 && (!iHold || c.wait > 25) && !inHatch && !gateWait && crewAbort(c)) say(c, "Too busy this way. I'll come back later!");
+              // held up close to you (however it comes about): if you are busy where they were going, or right
+              // beside it, they pick something else; if you stay in their way, after a few seconds they turn back
+              // and come later, rather than hover in front of you
+              c.youStuck = S.exploring && !S.eva && !gateWait && c.base.distanceTo(PL.pos) < 1.8 ? (c.youStuck || 0) + dt : 0;
+              if (c.youStuck > 2.5 && !(c.wait > 14)) {
+                const busy = !!c.spot && (c.spot.pos.distanceTo(PL.pos) < 1.3 || !!(PL.act && PL.act.pos && PL.act.pos.distanceTo(c.spot.pos) < 1.4));
+                if (busy && crewRedirect(c)) { c.youStuck = 0; say(c, "You're busy there. I'll do something else!"); }
+                else if (c.youStuck > (PL.act ? 4 : 6) && (crewRedirect(c) || crewAbort(c))) { c.youStuck = 0; say(c, "I'll go round later!"); }
+              }
               if (yieldYou && !c.said && c.wait > 0.3) { c.said = true; say(c, "After you!"); }
               else if (c.wait > 1.2 && !c.said && blocker && blocker.you) { c.said = true; say(c, "Excuse me! Coming through."); }
               // still stuck face to face? the one who gives way backs off a little
@@ -5965,8 +6040,10 @@
       }
       function ikTick(dt) {
         const any = IK.want[0] || IK.want[1];
-        if (any && IK.leanV != null) IK.lean = clamp(IK.lean + clamp(IK.leanV, -0.12, 0.12) * dt * 7, 0, 0.62);
+        const Tk = PL.act && PL.act.task, cap = Tk && Tk.def.maxLean != null ? Tk.def.maxLean : 0.62;
+        if (any && IK.leanV != null) IK.lean = clamp(IK.lean + clamp(IK.leanV, -0.12, 0.12) * dt * 7, 0, cap);
         else IK.lean = Math.max(0, IK.lean - IK.lean * Math.min(1, dt * 3) - dt * 0.02);
+        if (IK.lean > cap) IK.lean = Math.max(cap, IK.lean - dt * 0.8);
         for (let i = 0; i < 2; i++) {
           const tw = IK.want[i] ? 1 : 0;
           // (the target glides, so a hand never jumps from one thing to the next)
@@ -6443,6 +6520,7 @@
         animateAstronaut(player, pose, PL.t, dt, PL.speed || 0);
         ikTick(dt); ikApply(player); ikEnd();
         figCaps(player);
+        if (PL.act && PL.act.task && PL.act.task.def.post) PL.act.task.def.post(PL.act.task);
         if (free) {
           const pen1 = figPenAll(player);
           // (wedged against someone for a good while: squeeze past, shoulders turned, a little contact allowed)
@@ -6771,7 +6849,7 @@
         { id: "sleepB", m: "harmony", at: [-2.25, deckY(2.2) + 1.1, AISLE - 0.1], r: 1.3, label: "Sleep in a crew cabin",
           pose: "sleep", spot: cabinSpot("harmony", 2), face: [0, 0, -1], factOf: "sleepA", task: "sleep" },
         { id: "glovebox", m: "destiny", at: [0.95, deckY(2.15) + 1.25, 0.8], r: 1.4, label: "Flame experiment in the glovebox",
-          pose: "glove", spot: [0.95, standY("destiny"), 0.16], face: [0, 0, 1], task: "glovebox",
+          pose: "glove", spot: [0.95, standY("destiny"), GLOVE_SPOT_Z], face: [0, 0, 1], task: "glovebox",
           fact: ["Science glovebox", "Experiments are sealed inside the box and handled through the glove ports, so no loose liquid, flame or powder can escape into the cabin air."] },
         { id: "radio", m: "columbus", at: [RADIO_X, deckY(2.25) + 1.2, 0.85], r: 1.4, label: "Ham radio call to a school (game)",
           pose: "talk", spot: [RADIO_X + 0.4, standY("columbus"), 0.22], face: [0, 0, 1], task: "radio",
@@ -6937,6 +7015,7 @@
         // someone already there finishes up and floats off first; you wait until they are clear
         const leaving = [];
         for (const c of CREW) if (c.state === "act" && c.spot && c.spot.pos.distanceTo(pos) < 0.7) { crewNext(c, true); if (c.state === "move") { say(c, "All yours! I was just finishing."); leaving.push(c); } else { setHint(c.name + " is using that right now. Try again in a moment.", true); return; } }
+        for (const c of CREW) if (c.state === "move" && c.spot && c.spot.pos.distanceTo(pos) < 0.9 && !leaving.includes(c)) { const was = PL.act; PL.act = { pos }; if (crewRedirect(c)) say(c, "Oh, you're on that one. I'll do something else."); PL.act = was; }
         let plen = 0;
         for (let i = 0; i + 1 < path.length; i++) plen += path[i].distanceTo(path[i + 1]);
         PL.act = { a, t: 0, pos, yaw, back, backYaw, from: PL.pos.clone(), path, plen, dur: 0.8 * Math.max(1, plen / 0.9), leaving, waiting: leaving.length > 0, waitT: 0 };
@@ -8501,42 +8580,114 @@
         const wire = new THREE.Mesh(cylAt(0.002, 0.002, 0.09, 5, gx + 0.03, c.y - 0.045, c.z, 0, 0), wireM); grp.add(wire);
         // the flame: a soft blue ball (no tip: hot gas doesn't rise without gravity), with a faint yellow heart
         const flame = new THREE.Group();
-        flame.add(glow(new THREE.SphereGeometry(1, 20, 14), 0x2f6bff, 0.28), glow(new THREE.SphereGeometry(0.72, 18, 12), 0x8fb4ff, 0.32), glow(new THREE.SphereGeometry(0.35, 14, 10), 0xffc070, 0.25));
-        flame.children.forEach((o) => { o.material.blending = THREE.AdditiveBlending; o.renderOrder = 3; });
+        // (the blue shells are drawn over what is behind them, so the flame shows against the pale box as well as the dark)
+        flame.add(glow(new THREE.SphereGeometry(1, 24, 16), 0x2a62ff, 0.3), glow(new THREE.SphereGeometry(0.74, 20, 14), 0x5b8cff, 0.38), glow(new THREE.SphereGeometry(0.4, 16, 12), 0xb8d2ff, 0.5), glow(new THREE.SphereGeometry(0.24, 12, 10), 0xffc070, 0.45));
+        flame.children.forEach((o, i) => { o.renderOrder = 3 + i; if (i === 3) o.material.blending = THREE.AdditiveBlending; });
         flame.position.copy(c); flame.visible = false; grp.add(flame);
-        // the two gloves hanging inside from the ports
+        // the two gloves inside, one from each port: a black sleeve and a glove that your own arm goes into
+        const gloveM = std(0x1d2026, { rough: 0.8 });
+        const sleeveG = new THREE.CylinderGeometry(0.046, 0.054, 1, 16, 1, false); sleeveG.rotateX(Math.PI / 2); sleeveG.translate(0, 0, 0.5);
+        const cuffG = new THREE.TorusGeometry(0.053, 0.009, 6, 18);
+        // a thick rubber glove, a little roomier than the hand inside it (in the hand's own frame: from the wrist
+        // down along -y, palm-to-back across x, the width of the knuckles across z)
+        const mitG = capsule(0.058, 0.061, -0.01, -0.12, 18, 0.004); mitG.scale(0.84, 1, 1); mitG.translate(0, 0, 0.012);
         const gloves = [-0.2, 0.2].map((dx) => {
-          const g = new THREE.Group(); g.position.set(gx + dx, dY + 1.05, z0 + 0.01);
-          const sl = jm(cylAt(0.05, 0.042, 1, 12, 0, 0, 0.5, Math.PI / 2), 0x1d2026, { rough: 0.8 });
-          const hand = jm(new THREE.SphereGeometry(0.045, 12, 10), 0x1d2026, { rough: 0.8 }); hand.scale.set(1, 0.7, 1.3);
-          g.add(sl, hand); g.userData = { sl, hand, dx };
+          const g = new THREE.Group(); g.position.set(gx + dx, dY + 1.05, z0 - 0.004);
+          const sl = new THREE.Mesh(sleeveG, gloveM), hand = new THREE.Mesh(mitG, gloveM);
+          const cuff = new THREE.Mesh(cuffG, gloveM); cuff.position.z = 0.012;
+          sl.castShadow = hand.castShadow = true;
+          // (the glove itself is placed in the box's frame each frame: limp at the sleeve's end, or round your hand)
+          hand.matrixAutoUpdate = false; grp.add(hand);
+          g.add(sl, cuff); g.userData = { sl, hand, dx, port: g.position.clone() };
           grp.add(g); return g;
         });
-        return { c, drop, wireM, flame, gloves };
+        return { c, drop, wireM, flame, gloves, grp, z0, dY, gx };
       })();
+      const _gvA = V3(), _gvB = V3(), _gvC = V3(), _gvD = V3(), _gvM = new THREE.Matrix4(), _gvQ = new THREE.Quaternion();
+      const _gvI = new THREE.Matrix4(), _gvH = new THREE.Matrix4(), _gvL = new THREE.Matrix4(), _gvS = V3(), _gvE = V3();
+      // a glove's sleeve from its port to a point inside (box frame); limp: how much it droops. hm: the hand's
+      // matrix in the box's frame (the glove goes round it), or null for a glove hanging empty at the sleeve's end
+      function gloveTo(g, tip, limp, hm) {
+        const { sl, hand, port } = g.userData;
+        const d = _gvA.subVectors(tip, port);
+        let L = d.length();
+        if (L < 1e-4) { d.set(0, 0, 1); L = 0.07; } else d.divideScalar(L);
+        // (limp: drooping down from the port, the glove hanging at the end)
+        if (limp > 0) { d.lerp(_gvB.set(0, -0.48, 0.88).normalize(), limp).normalize(); L += (0.12 - L) * limp; }
+        // (the glove's flat side faces down, like a hand palm-down)
+        const z = d, x = _gvC.set(0, 1, 0).cross(z); if (x.lengthSq() < 1e-6) x.set(1, 0, 0); x.normalize();
+        const y = _gvD.crossVectors(z, x);
+        g.quaternion.setFromRotationMatrix(_gvM.makeBasis(x, y, z));
+        sl.scale.set(1, 1, Math.max(0.02, L - 0.02));
+        // an empty glove: its fingers pointing on along the sleeve (the hand frame's -y), its back up
+        _gvL.makeBasis(_gvE.copy(y).negate(), _gvS.copy(z).negate(), x).setPosition(_gvB.copy(port).addScaledVector(z, L - 0.012));
+        _gvL.scale(_gvS.set(0.78, 0.78, 0.78));
+        if (hm) { const w = hm.w; if (w >= 1) _gvL.copy(hm.m); else lerpMat(_gvL, hm.m, w); }
+        hand.matrix.copy(_gvL); hand.matrixWorldNeedsUpdate = true;
+      }
+      // a matrix part way to another (position, turn and scale each eased across)
+      const _lmP = V3(), _lmQ = new THREE.Quaternion(), _lmS = V3(), _lmP2 = V3(), _lmQ2 = new THREE.Quaternion(), _lmS2 = V3();
+      function lerpMat(a, b, w) {
+        a.decompose(_lmP, _lmQ, _lmS); b.decompose(_lmP2, _lmQ2, _lmS2);
+        a.compose(_lmP.lerp(_lmP2, w), _lmQ.slerp(_lmQ2, w), _lmS.lerp(_lmS2, w));
+      }
       function setGloves(k, t) {
-        // k = 0: empty gloves hang limp; 1: hands in, reaching toward the sample
-        for (const g of GLOVE.gloves) {
-          const L = 0.07 + 0.17 * k, { sl, hand, dx } = g.userData;
-          sl.scale.set(1, 1, L); hand.position.set(-dx * 0.25 * k + 0.01 * Math.sin(t * 2 + dx * 9) * k, -0.04 * (1 - k) + 0.05 * k, L + 0.03);
-          g.rotation.x = 0.5 * (1 - k) - 0.25 * k;
-        }
+        // empty gloves hang limp from the ports
+        for (const g of GLOVE.gloves) gloveTo(g, _gvA.copy(g.userData.port).add(_gvB.set(0, -0.05, 0.1)), 1);
       }
       setGloves(0, 0);
+      // the glovebox from beside your shoulder: the drop, the igniter and the flame through the glass
+      function gloveCut(label) {
+        const G = GLOVE, pos = [G.gx + 0.7, G.c.y + 0.3, G.z0 - 0.24], tgt = [G.c.x, G.c.y - 0.04, G.c.z];
+        const dx = tgt[0] - pos[0], dz = tgt[2] - pos[2], l = Math.hypot(dx, dz) || 1, k = 0.12 * Math.hypot(dx, tgt[1] - pos[1], dz);
+        startCut("destiny", pos, [tgt[0] - (-dz / l) * k, tgt[1], tgt[2] - (dx / l) * k], label);
+      }
+      // where each hand goes: in through its port (along the line from your elbow, so the forearm passes
+      // through the middle of the ring), d metres past it; outside (d < 0) straight out in front of it
+      function gloveHands(T, d) {
+        const G = GLOVE;
+        G.grp.updateWorldMatrix(true, false);
+        const nIn = _gvA.set(0, 0, 1).transformDirection(G.grp.matrixWorld);
+        if (T.d.side == null) { player.arms[0].sh.getWorldPosition(_gvB); G.grp.worldToLocal(_gvB); T.d.side = _gvB.x < G.gx ? 0 : 1; }
+        for (let i = 0; i < 2; i++) {
+          const g = G.gloves[i === 0 ? T.d.side : 1 - T.d.side];
+          const P = G.grp.localToWorld(_gvB.copy(g.userData.port));
+          player.arms[i].el.getWorldPosition(_gvC);
+          const u = _gvD.subVectors(P, _gvC); if (u.lengthSq() < 1e-6) u.copy(nIn); u.normalize();
+          // (outside, the hand comes straight at the port; once it is in, along the forearm's own line)
+          const w = clamp((d + 0.05) / 0.12, 0, 1);
+          u.lerp(nIn, 1 - w).normalize();
+          const wob = T.d.work ? 0.012 * Math.sin(PL.t * 2.1 + i * 2.4) : 0;
+          grip(i, P.addScaledVector(u, d + wob), null, -0.1, { curl: 0.15 });
+        }
+      }
       TASK_DEFS.glovebox = {
-        title: "Flame in the glovebox", camSide: 0.95, camPitch: 0.28,
-        setup(T) { GLOVE.flame.visible = false; GLOVE.drop.scale.setScalar(1); GLOVE.wireM.color.setHex(0x6b6b6b); T.d.gk = 0; },
+        title: "Flame in the glovebox", camSide: 0.95, camPitch: 0.28, maxLean: 0.08,
+        setup(T) { GLOVE.flame.visible = false; GLOVE.drop.scale.setScalar(1); GLOVE.wireM.color.setHex(0x6b6b6b); T.d.gk = 0; T.d.side = null; },
         always(T) {
-          setGloves(T.d.gk, PL.t);
-          if (T.d.inG) {
-            const [a, b] = GLOVE.gloves.map((g) => { g.userData.hand.updateWorldMatrix(true, false); return g.userData.hand.getWorldPosition(V3()); });
-            gripPair(a, b, 0.1);
+          if (T.d.inG) gloveHands(T, -0.12 + 0.27 * T.d.gk);
+        },
+        // after your arms are placed: each sleeve runs from its port to your real hand and wraps it
+        post(T) {
+          const G = GLOVE;
+          if (!T.d.inG || T.d.side == null) { setGloves(0, 0); return; }
+          G.grp.updateWorldMatrix(true, false);
+          _gvI.copy(G.grp.matrixWorld).invert();
+          for (let i = 0; i < 2; i++) {
+            const g = G.gloves[i === 0 ? T.d.side : 1 - T.d.side], A = player.arms[i];
+            A.wr.updateWorldMatrix(true, false);
+            // the hand in the box's frame; the sleeve runs to the wrist
+            _gvH.multiplyMatrices(_gvI, A.wr.matrixWorld);
+            const tip = _gvB.setFromMatrixPosition(_gvH), inD = tip.z - g.userData.port.z;
+            // (the hand still on its way in: the glove hangs empty, and slips over the fingers as they reach the port)
+            const w = clamp((inD + 0.1) / 0.1, 0, 1);
+            gloveTo(g, _gvC.copy(tip), clamp(1 - (inD + 0.01) / 0.05, 0, 1), { m: _gvH, w: ease(w) });
           }
         },
         steps: [
           { label: "Put your hands in the gloves", pose: "glove", dur: 1.4, cta: "Put your hands in",
             help: "The box is sealed. You work inside it through the gloves, so a flame or a spill can never get into the cabin air.",
-            start(T) { T.d.inG = true; }, run(T, k) { T.d.gk = ease(k); }, end(T) { T.d.gk = 1; } },
+            start(T) { T.d.inG = true; }, run(T, k) { T.d.gk = ease(k); }, end(T) { T.d.gk = 1; T.d.work = true; } },
           { label: "Predict the flame's shape", pose: "glove", waitPose: "glove", dur: 0.6,
             help: "On Earth a candle flame is a tall teardrop. What shape will this flame be up here?",
             choices: [
@@ -8547,6 +8698,7 @@
             ] },
           { label: "Light the fuel drop", pose: "glove", waitPose: "glove", dur: 2.6, cta: "Switch on the igniter",
             help: "A hot wire next to the drop of fuel lights it.",
+            start(T) { gloveCut("IN THE GLOVEBOX · THE FUEL DROP"); },
             run(T, k) {
               GLOVE.wireM.color.setHex(k < 0.5 ? (Math.sin(T.t * 20) > 0 ? 0xff6a2b : 0xffa040) : 0x6b6b6b);
               const f = clamp((k - 0.4) / 0.6, 0, 1); GLOVE.flame.visible = f > 0; GLOVE.flame.scale.setScalar(0.001 + 0.05 * ease(f));
@@ -8554,7 +8706,7 @@
           { label: "Watch it burn", pose: "glove", waitPose: "glove", dur: 7, cta: "Watch closely", chart: true,
             help: "Look: a round, dim blue ball with no tip. Without gravity, hot gas doesn't rise, so fresh oxygen only drifts in slowly. A camera in the box measures the drop as it burns.",
             doing: "Burning…",
-            start(T) { T.d.pts = []; },
+            start(T) { T.d.pts = []; gloveCut("IN THE GLOVEBOX · THE DROP BURNING"); },
             run(T, k) {
               // the drop's diameter squared falls in a straight line with time (the d-squared law), then the flame goes out
               const kb = 0.82, d2 = Math.max(0, 1 - k / kb), dd = Math.sqrt(d2);
@@ -8567,12 +8719,13 @@
               if (k > 0.84) taskNote("The fuel is used up and the flame goes out. The points fall on a <b>straight line</b>: the drop's diameter squared shrinks at a steady rate, just as theory predicts for a burning drop.");
             },
             end(T) { GLOVE.flame.visible = false; } },
-          { label: "Take your hands out", pose: "glove", dur: 1.2, cta: "Take your hands out",
-            run(T, k) { T.d.gk = 1 - ease(k); if (k > 0.85) T.d.inG = false; }, end(T) { T.d.gk = 0; T.d.inG = false; } },
+          { label: "Take your hands out", pose: "glove", waitPose: "glove", dur: 1.4, cta: "Take your hands out",
+            start(T) { if (S.cut) endCut(); T.d.work = false; },
+            run(T, k) { T.d.gk = 1 - ease(k); if (k > 0.97) T.d.inG = false; }, end(T) { T.d.gk = 0; T.d.inG = false; } },
         ],
         done: "Flames in space are round and blue, and some can keep burning so cool that you can't see them. This helps engineers design better fire safety for spacecraft.",
         result: "The drop burned for about <b>6 seconds</b> and shrank steadily: its diameter squared fell in a straight line with time, the <b>'d-squared law'</b> that combustion scientists predict for a burning drop. The flame stayed a round blue ball around it. On the real station, the FLEX experiments found some drops kept burning after the flame went out, as invisible <b>'cool flames'</b>.",
-        cleanup(T) { GLOVE.flame.visible = false; GLOVE.drop.scale.setScalar(1); GLOVE.wireM.color.setHex(0x6b6b6b); T.d.gk = 0; setGloves(0, 0); },
+        cleanup(T) { GLOVE.flame.visible = false; GLOVE.drop.scale.setScalar(1); GLOVE.wireM.color.setHex(0x6b6b6b); T.d.gk = 0; T.d.inG = false; setGloves(0, 0); },
       };
 
       /* ---- HARMONY: fly a cargo ship in to dock (a steering game), then watch it dock outside ---- */
