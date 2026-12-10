@@ -604,10 +604,22 @@
         border-color: #dc2626;
         color: #7a1414;
       }
+      .wl.driven:not(.on) {
+        border-color: #93c5fd;
+        box-shadow: inset 0 -3px 0 #3b82f6;
+      }
       .wl[data-w="FL"] { grid-column: 1; grid-row: 1; }
       .wl[data-w="FR"] { grid-column: 3; grid-row: 1; }
       .wl[data-w="RL"] { grid-column: 1; grid-row: 2; }
       .wl[data-w="RR"] { grid-column: 3; grid-row: 2; }
+
+      /* drive mode chooser (which wheels have motors) */
+      .drives {
+        display: grid;
+        grid-template-columns: 1fr 1fr 1fr;
+        gap: 6px;
+        margin-top: 8px;
+      }
 
       /* arena map chooser */
       .maps {
@@ -1163,8 +1175,9 @@
             <li>Press <b>Start Pairing</b> — the remote searches for nearby Bluetooth devices.</li>
             <li>When the rover appears in the device list, tap it to send a pairing request.</li>
             <li>Once <b>Connected</b>, the D-pad lights up. Press <b>Forward</b>, <b>Backward</b>, <b>Left</b>, <b>Right</b>, the four diagonal curves, or <b>Stop</b> and watch the command travel across the signal link before the rover responds. On a keyboard, hold the <b>arrow keys</b> (or <b>W A S D</b>) to drive and let go to stop — hold <b>▲ and ◀ together</b> for a forward-left curve; <b>Space</b> sends Stop.</li>
-            <li>The rover is a <b>4WD</b>: all four wheels drive. To turn, the wheels on one side slow down so the rover curves round like a real RC car — it does not spin on the spot.</li>
-            <li>Under <b>Wheel brakes</b>, tap a wheel to hold it still. Drive with held wheels to turn in other ways — hold both right wheels and press Forward to pivot round them, or hold one wheel for a tight turn.</li>
+            <li>The rover has <b>four-wheel steering</b>: to turn, the front wheels point into the turn and the rear wheels the other way, so it curves round like a real RC car instead of spinning on the spot.</li>
+            <li>Under <b>Drive mode</b>, choose which wheels have motors: <b>4WD</b> (all four), <b>Front</b> (front-wheel drive: the front wheels pull, the rear wheels just roll) or <b>Rear</b> (rear-wheel drive: the rear wheels push). Driven wheels have blue rims. With two driven wheels the rover has less grip, so it speeds up more gently.</li>
+            <li>Under <b>Wheel brakes</b>, tap a wheel to hold it still. Drive with held wheels to turn in other ways — hold both right wheels and press Forward to pivot round them, or hold one wheel for a tight turn. Holding a driven wheel takes its motor out too: in Front drive, holding both front wheels leaves nothing to move the rover.</li>
             <li>Pick an <b>Arena map</b> — Open Floor, Warehouse, Cone Slalom or the RC Car Track. Walls, racks, cones and tyres are solid: the rover bumps into them.</li>
             <li>Each command keeps the rover moving that way until you send a new one — just like a real RC command, it doesn't stop on its own.</li>
             <li>Pick a colour and press <b>Add Drop Zone</b> to place a drop zone of that colour. Add as many as you need.</li>
@@ -1211,9 +1224,10 @@
               keeps doing it until a new one arrives.
             </li>
             <li>
-              <b>Skid steering:</b> a 4WD rover has no steering wheel — it
-              turns by spinning its left and right wheels at different speeds.
-              A wheel that is held still becomes the point the rover pivots
+              <b>Four-wheel steering:</b> the front wheels turn towards the
+              curve and the rear wheels the opposite way, so the rover turns
+              tighter than with front steering alone. A wheel that is held
+              still grips the floor and becomes the point the rover pivots
               round.
             </li>
             <li>
@@ -1257,10 +1271,20 @@
         </div>
 
         <div class="sect">
-          <div class="reading"><span class="k">Wheel brakes · 4WD</span></div>
+          <div class="reading"><span class="k">Drive mode</span><span class="v" id="driveModeV">4WD</span></div>
+          <div class="drives" id="drives">
+            <button type="button" class="mapbtn" data-d="4WD" title="All four wheels have motors">4WD</button>
+            <button type="button" class="mapbtn" data-d="FWD" title="Only the front wheels have motors">Front</button>
+            <button type="button" class="mapbtn" data-d="RWD" title="Only the rear wheels have motors">Rear</button>
+          </div>
+          <p class="hint" id="driveHint"></p>
+        </div>
+
+        <div class="sect">
+          <div class="reading"><span class="k">Wheel brakes</span></div>
           <div class="wlock">
             <button type="button" class="wl" data-w="FL">FL</button>
-            <div class="carbody"><span>FRONT</span><span>4WD</span><span>REAR</span></div>
+            <div class="carbody"><span>FRONT</span><span id="carMode">4WD</span><span>REAR</span></div>
             <button type="button" class="wl" data-w="FR">FR</button>
             <button type="button" class="wl" data-w="RL">RL</button>
             <button type="button" class="wl" data-w="RR">RR</button>
@@ -1315,6 +1339,7 @@
         <div class="sect">
           <div class="reading"><span class="k">Command sent</span><span class="v" id="cmdV">—</span></div>
           <div class="reading"><span class="k">Rover movement</span><span class="v" id="moveV">Stopped</span></div>
+          <div class="reading"><span class="k">Drive mode</span><span class="v" id="driveV">4WD · all four wheels</span></div>
           <div class="reading"><span class="k">Motor status</span><span class="v" id="motorV">Stopped</span></div>
           <div class="reading"><span class="k">Wheel brakes</span><span class="v" id="brakeV">None</span></div>
         </div>
@@ -1340,8 +1365,8 @@
         const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
         const TAU = Math.PI * 2;
 
-        const cv = $("stage"),
-          g = cv.getContext("2d");
+        const cv = $("stage");
+        let g = cv.getContext("2d"); // swapped for an offscreen canvas while an arena is pre-drawn
         const W = cv.width,
           H = cv.height;
 
@@ -1369,7 +1394,10 @@
         const PACKET_DUR = 0.55; // seconds for a command packet to cross the link
 
         /* ---------- arena maps ---------- */
-        // obstacles: rect {x,y,w,h} or circle {cx,cy,r}; k = what it is (drawing only). All are solid.
+        // Every solid shape is a rounded rectangle {x, y, w, h, r} (r = 0: square corners; a circle is
+        // w = h = 2r). k says what it is, for drawing. A map can also have a boundary the rover stays inside.
+        const RR = (x, y, w, h, r, k) => ({ x, y, w, h, r: r || 0, k });
+        const CIRC = (cx, cy, r, k) => ({ x: cx - r, y: cy - r, w: 2 * r, h: 2 * r, r, k });
         const MAPS = {
           open: {
             name: "Open Floor",
@@ -1384,11 +1412,11 @@
             load: { x: 200, y: 40 },
             start: { x: 300, y: H / 2, a: 0 },
             obs: [
-              { k: "rack", x: 440, y: 250, w: 46, h: 300 },
-              { k: "rack", x: 620, y: 100, w: 46, h: 300 },
-              { k: "pallet", x: 250, y: 560, w: 96, h: 72 },
-              { k: "pallet", x: 740, y: 540, w: 96, h: 72 },
-              { k: "pallet", x: 790, y: 60, w: 72, h: 72 },
+              RR(440, 250, 50, 300, 4, "rack"),
+              RR(620, 90, 50, 300, 4, "rack"),
+              RR(250, 570, 96, 76, 3, "pallet"),
+              RR(745, 545, 96, 76, 3, "pallet"),
+              RR(790, 60, 76, 76, 3, "pallet"),
             ],
           },
           slalom: {
@@ -1397,57 +1425,97 @@
             load: { x: 200, y: 40 },
             start: { x: 300, y: H / 2, a: 0 },
             obs: [
-              { k: "cone", cx: 470, cy: 320, r: 13 },
-              { k: "cone", cx: 580, cy: 400, r: 13 },
-              { k: "cone", cx: 690, cy: 320, r: 13 },
-              { k: "cone", cx: 800, cy: 400, r: 13 },
-              { k: "barrier", x: 480, y: 120, w: 210, h: 22 },
-              { k: "barrier", x: 480, y: 578, w: 210, h: 22 },
+              CIRC(470, 315, 14, "cone"),
+              CIRC(585, 405, 14, "cone"),
+              CIRC(700, 315, 14, "cone"),
+              CIRC(815, 405, 14, "cone"),
+              RR(480, 118, 220, 24, 8, "barrier"),
+              RR(480, 578, 220, 24, 8, "barrier"),
             ],
           },
           rc: {
             name: "RC Car Track",
-            hint: "Drive laps round the island. The start line is in the left lane.",
-            load: { x: 404, y: 70 },
-            start: { x: 242, y: 384, a: -Math.PI / 2 },
-            obs: [
-              { k: "island", x: 330, y: 300, w: 380, h: 150 },
-              { k: "wall", x: 140, y: 0, w: 14, h: H },
-              { k: "tyres", cx: 192, cy: 72, r: 18 },
-              { k: "tyres", cx: 828, cy: 72, r: 18 },
-              { k: "tyres", cx: 828, cy: 648, r: 18 },
-              { k: "tyres", cx: 192, cy: 648, r: 18 },
-            ],
+            hint: "Drive laps round the circuit — up the left straight from the start grid.",
+            load: { x: 430, y: 30 },
+            start: { x: 255, y: 488, a: -Math.PI / 2 },
+            bound: RR(170, 22, 712, 676, 150),
+            obs: [RR(345, 252, 362, 216, 86, "island")],
           },
         };
         let mapId = "open";
         const MAP = () => MAPS[mapId];
+        // signed distance from a point to a rounded rectangle (negative inside)
+        function sdf(o, px, py) {
+          const hw = o.w / 2,
+            hh = o.h / 2;
+          const qx = Math.abs(px - o.x - hw) - (hw - o.r),
+            qy = Math.abs(py - o.y - hh) - (hh - o.r);
+          return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - o.r;
+        }
+        function sdfDir(o, px, py) {
+          const e = 0.5;
+          const gx = sdf(o, px + e, py) - sdf(o, px - e, py),
+            gy = sdf(o, px, py + e) - sdf(o, px, py - e);
+          const l = Math.hypot(gx, gy) || 1;
+          return [gx / l, gy / l];
+        }
 
         const rover = { x: MAP().start.x, y: MAP().start.y, a: MAP().start.a, dir: 1, vx: 0, w: 0, bump: 0 };
 
-        /* ---------- 4WD drive ---------- */
+        /* ---------- 4WD with four-wheel steering ---------- */
         // wheel contact points in the rover's own frame: +x forward, +y to the rover's right
         const WHEELS = [
-          { id: "FL", x: 18, y: -24 },
-          { id: "FR", x: 18, y: 24 },
-          { id: "RL", x: -18, y: -24 },
-          { id: "RR", x: -18, y: 24 },
+          { id: "FL", x: 20, y: -26 },
+          { id: "FR", x: 20, y: 26 },
+          { id: "RL", x: -20, y: -26 },
+          { id: "RR", x: -20, y: 26 },
         ];
         const wheel = {};
-        WHEELS.forEach((d) => (wheel[d.id] = { cur: 0, phase: 0, lock: false, px: 0, py: 0 }));
-        // [left side, right side] motor speed for each command (1 = full forward). Every command
-        // keeps all four wheels driving; turns come from the two sides running at different speeds.
-        const DRIVE = { F: [1, 1], B: [-1, -1], G: [0.45, 1], I: [1, 0.45], H: [-0.45, -1], J: [-1, -0.45], S: [0, 0] };
-        function sideTargets(cmd) {
-          // Left / Right curve the way the rover was last driving (forward unless it was reversing)
-          if (cmd === "L") return rover.dir > 0 ? [0.22, 1] : [-0.22, -1];
-          if (cmd === "R") return rover.dir > 0 ? [1, 0.22] : [-1, -0.22];
-          return DRIVE[cmd] || DRIVE.S;
+        WHEELS.forEach((d) => (wheel[d.id] = { cur: 0, steer: 0, phase: 0, lock: false }));
+        // which wheels have motors; the others roll freely (they still steer)
+        const DRIVES = {
+          "4WD": { ids: ["FL", "FR", "RL", "RR"], name: "4WD · all four wheels", what: "all four wheels",
+            hint: "All four wheels have motors: the most grip, so the rover speeds up quickest." },
+          FWD: { ids: ["FL", "FR"], name: "Front-wheel drive", what: "the front wheels",
+            hint: "Only the front wheels have motors: they pull the rover along while the rear wheels just roll." },
+          RWD: { ids: ["RL", "RR"], name: "Rear-wheel drive", what: "the rear wheels",
+            hint: "Only the rear wheels have motors: they push the rover along while the front wheels just roll." },
+        };
+        let driveMode = "4WD";
+        const driven = (id) => DRIVES[driveMode].ids.includes(id);
+        const STEER_RATE = 3; // rad/s, how fast the steering servos swing the wheels
+        const R_TIGHT = 75, // px turning radius for Left / Right
+          R_WIDE = 160; // px for the diagonal curves
+        // [speed (1 = full forward), curvature (1/px, + = to the right)] for each command
+        function driveTarget(cmd) {
+          switch (cmd) {
+            case "F": return [1, 0];
+            case "B": return [-1, 0];
+            case "G": return [1, -1 / R_WIDE];
+            case "I": return [1, 1 / R_WIDE];
+            case "H": return [-1, -1 / R_WIDE];
+            case "J": return [-1, 1 / R_WIDE];
+            // Left / Right curve the way the rover was last driving (forward unless it was reversing)
+            case "L": return [0.75 * rover.dir, -1 / R_TIGHT];
+            case "R": return [0.75 * rover.dir, 1 / R_TIGHT];
+            default: return [0, 0];
+          }
         }
-        // Rigid-body motion of a skid-steer rover: the (forward, sideways, turn) velocity that best
-        // fits every wheel at once. A driven wheel wants to roll at its motor speed and resists
-        // sliding sideways a little (skid steering needs some side slip); a held wheel grips hard in
-        // every direction, so the body ends up pivoting round it.
+        // the steering angle and drive speed one wheel needs so that all four roll round the same
+        // turning centre: front wheels point into the turn, rear wheels the other way
+        function wheelTarget(d, v, k) {
+          const u = v * (1 - k * d.y),
+            w = v * k * d.x;
+          if (Math.abs(u) + Math.abs(w) < 1e-9) return [0, 0]; // stopped: wheels straighten
+          let steer = Math.atan2(w, u),
+            sp = Math.hypot(u, w);
+          if (steer > Math.PI / 2) (steer -= Math.PI), (sp = -sp);
+          else if (steer < -Math.PI / 2) (steer += Math.PI), (sp = -sp);
+          return [steer, sp];
+        }
+        // Rigid-body motion that best fits all four wheels: each one wants to roll along its own
+        // steered direction at its motor speed, and grips the floor sideways; a held wheel grips in
+        // every direction, so the rover swings round it.
         function solveMotion() {
           const M = [
             [0, 0, 0],
@@ -1463,10 +1531,14 @@
           };
           WHEELS.forEach((d) => {
             const wh = wheel[d.id];
-            const kLon = wh.lock ? 4 : 1,
-              kLat = wh.lock ? 4 : 0.5;
-            add(kLon, [1, 0, -d.y], wh.lock ? 0 : wh.cur); // rolling direction
-            add(kLat, [0, 1, d.x], 0); // sideways
+            const c = Math.cos(wh.steer),
+              sn = Math.sin(wh.steer);
+            // (a wheel with no motor rolls freely: it only resists a little)
+            const dr = driven(d.id),
+              kLon = wh.lock ? 4 : dr ? 1 : 0.03,
+              kLat = wh.lock ? 4 : 1.2;
+            add(kLon, [c, sn, -c * d.y + sn * d.x], wh.lock || !dr ? 0 : wh.cur); // along the wheel
+            add(kLat, [-sn, c, sn * d.y + c * d.x], 0); // across the wheel
           });
           const det3 = (m) =>
             m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
@@ -1474,71 +1546,29 @@
           if (Math.abs(D) < 1e-9) return [0, 0, 0];
           return [0, 1, 2].map((c) => det3(M.map((row, i) => row.map((v, j) => (j === c ? b[i] : v)))) / D);
         }
-        let marks = []; // tyre tracks {x1,y1,x2,y2,skid}
-        const MAX_MARKS = 700;
-        function dropMarks(force) {
-          const c = Math.cos(rover.a),
-            s = Math.sin(rover.a);
-          WHEELS.forEach((d) => {
-            const wh = wheel[d.id];
-            const x = rover.x + c * d.x - s * d.y,
-              y = rover.y + s * d.x + c * d.y;
-            if (force) {
-              wh.px = x;
-              wh.py = y;
-              return;
-            }
-            const dx = x - wh.px,
-              dy = y - wh.py;
-            if (dx * dx + dy * dy < 36) return;
-            marks.push({ x1: wh.px, y1: wh.py, x2: x, y2: y, skid: wh.lock });
-            wh.px = x;
-            wh.py = y;
-          });
-          if (marks.length > MAX_MARKS) marks.splice(0, marks.length - MAX_MARKS);
-        }
-        // keep the rover out of walls, racks, cones and tyres; true if it touched one
+        // keep the rover out of walls, racks, cones, the island and the remote, and inside the track
         function collide() {
           let hit = false;
-          // the remote handset on the floor is solid too (it isn't part of the map, so it isn't drawn as one)
-          const remoteBox = { x: REMOTE.x - 30, y: REMOTE.y - 54, w: 60, h: 108 };
-          for (let pass = 0; pass < 2; pass++) {
-            [...MAP().obs, remoteBox].forEach((o) => {
-              if (o.r) {
-                const dx = rover.x - o.cx,
-                  dy = rover.y - o.cy,
-                  d = Math.hypot(dx, dy),
-                  min = BODY_R + o.r;
-                if (d < min) {
-                  const n = d > 1e-6 ? d : 1;
-                  rover.x += ((d > 1e-6 ? dx : 1) / n) * (min - d);
-                  rover.y += ((d > 1e-6 ? dy : 0) / n) * (min - d);
-                  hit = true;
-                }
-                return;
-              }
-              const cx = clamp(rover.x, o.x, o.x + o.w),
-                cy = clamp(rover.y, o.y, o.y + o.h);
-              const dx = rover.x - cx,
-                dy = rover.y - cy,
-                d = Math.hypot(dx, dy);
+          const solids = [...MAP().obs, RR(REMOTE.x - 30, REMOTE.y - 54, 60, 108, 14)];
+          const bound = MAP().bound;
+          for (let pass = 0; pass < 3; pass++) {
+            solids.forEach((o) => {
+              const d = sdf(o, rover.x, rover.y);
               if (d >= BODY_R) return;
+              const [nx, ny] = sdfDir(o, rover.x, rover.y);
+              rover.x += nx * (BODY_R - d);
+              rover.y += ny * (BODY_R - d);
               hit = true;
-              if (d > 1e-6) {
-                rover.x += (dx / d) * (BODY_R - d);
-                rover.y += (dy / d) * (BODY_R - d);
-              } else {
-                // centre inside the block: leave through the nearest side
-                const opts = [
-                  [o.x - BODY_R - rover.x, 0],
-                  [o.x + o.w + BODY_R - rover.x, 0],
-                  [0, o.y - BODY_R - rover.y],
-                  [0, o.y + o.h + BODY_R - rover.y],
-                ].sort((p, q) => Math.abs(p[0] + p[1]) - Math.abs(q[0] + q[1]));
-                rover.x += opts[0][0];
-                rover.y += opts[0][1];
-              }
             });
+            if (bound) {
+              const d = sdf(bound, rover.x, rover.y);
+              if (d > -BODY_R) {
+                const [nx, ny] = sdfDir(bound, rover.x, rover.y);
+                rover.x -= nx * (d + BODY_R);
+                rover.y -= ny * (d + BODY_R);
+                hit = true;
+              }
+            }
           }
           const ex = clamp(rover.x, 40, W - 40),
             ey = clamp(rover.y, 40, H - 40);
@@ -1547,7 +1577,6 @@
           rover.y = ey;
           return hit;
         }
-
         const FEEDBACK = {
           idle: "Press Start Pairing to connect the remote.",
           searching: "Searching for rover Bluetooth device.",
@@ -1556,14 +1585,14 @@
           connected: "Bluetooth connected. Rover is ready.",
           disconnected: "Bluetooth signal lost. Reconnect to continue.",
           notConnected: "Pair the rover before sending commands.",
-          F: "Forward command transmitted — all four wheels drive forward.",
-          B: "Backward command transmitted — all four wheels drive in reverse.",
-          L: "Left command transmitted — the left wheels slow right down, so the rover curves left.",
-          R: "Right command transmitted — the right wheels slow right down, so the rover curves right.",
-          G: "Forward-left command transmitted — left wheels at half speed for a gentle left curve.",
-          I: "Forward-right command transmitted — right wheels at half speed for a gentle right curve.",
-          H: "Back-left command transmitted — reversing with the left wheels slower.",
-          J: "Back-right command transmitted — reversing with the right wheels slower.",
+          get F() { return `Forward command transmitted — ${DRIVES[driveMode].what} drive forward.`; },
+          get B() { return `Backward command transmitted — ${DRIVES[driveMode].what} drive in reverse.`; },
+          L: "Left command transmitted — front wheels steer left, rear wheels right: a tight left curve.",
+          R: "Right command transmitted — front wheels steer right, rear wheels left: a tight right curve.",
+          G: "Forward-left command transmitted — the wheels steer a little for a gentle left curve.",
+          I: "Forward-right command transmitted — the wheels steer a little for a gentle right curve.",
+          H: "Back-left command transmitted — reversing with the wheels steered left.",
+          J: "Back-right command transmitted — reversing with the wheels steered right.",
           S: "Stop command transmitted.",
           bump: "Bump! The rover hit an obstacle — back up or steer round it.",
           loaded: "Cargo loaded into boot space.",
@@ -1695,17 +1724,22 @@
           drops.push(z);
           S.selZone = z.id;
         }
-        // first free slot on a coarse grid that clears the loading area, remote, obstacles and other zones
+        // does a rectangle (a drop zone or the loading area) touch a solid shape, or poke outside the track?
         function overlapsObstacle(r) {
-          return MAP().obs.some((o) => {
-            if (o.r) {
-              const cx = clamp(o.cx, r.x, r.x + r.w),
-                cy = clamp(o.cy, r.y, r.y + r.h);
-              return Math.hypot(o.cx - cx, o.cy - cy) < o.r;
-            }
-            return r.x < o.x + o.w && r.x + r.w > o.x && r.y < o.y + o.h && r.y + r.h > o.y;
-          });
+          const hits = (o) => {
+            const cx = o.x + o.r,
+              cy = o.y + o.r,
+              cw = o.w - 2 * o.r,
+              ch = o.h - 2 * o.r;
+            const dx = Math.max(0, cx - (r.x + r.w), r.x - (cx + cw)),
+              dy = Math.max(0, cy - (r.y + r.h), r.y - (cy + ch));
+            return Math.hypot(dx, dy) < o.r;
+          };
+          const b = MAP().bound;
+          const outside = b && [[r.x, r.y], [r.x + r.w, r.y], [r.x, r.y + r.h], [r.x + r.w, r.y + r.h]].some(([x, y]) => sdf(b, x, y) > 0);
+          return MAP().obs.some(hits) || !!outside;
         }
+        // first free slot on a coarse grid that clears the loading area, remote, obstacles and other zones
         function freeSpot(self) {
           const free = (x, y) => {
             const r = { x: x - 6, y: y - 6, w: ZONE_W + 12, h: ZONE_H + 12 };
@@ -1722,9 +1756,10 @@
           rover.a = st.a;
           rover.dir = 1;
           rover.vx = rover.w = rover.bump = 0;
-          WHEELS.forEach((d) => (wheel[d.id].cur = 0));
-          marks = [];
-          dropMarks(true);
+          WHEELS.forEach((d) => {
+            wheel[d.id].cur = 0;
+            wheel[d.id].steer = 0;
+          });
         }
         function setMap(id) {
           if (!MAPS[id] || id === mapId) return;
@@ -1783,19 +1818,36 @@
             }
           }
 
-          // 4WD: each motor eases toward its side's target speed; held wheels stay still
-          const [tl, tr] = S.pairState === "connected" ? sideTargets(S.activeCmd) : DRIVE.S;
-          WHEELS.forEach((d) => {
+          // steering servos swing each wheel toward its angle; motors ease toward their speed;
+          // a held wheel's motor is stopped
+          const [tv, tk] = S.pairState === "connected" ? driveTarget(S.activeCmd) : [0, 0];
+          // on a curve the outer wheels must turn faster than the inner ones: slow the whole rover
+          // just enough that no motor is asked for more than full speed
+          const tg = WHEELS.map((d) => wheelTarget(d, tv, tk));
+          const top = Math.max(1, ...tg.map((t) => Math.abs(t[1])));
+          WHEELS.forEach((d, i) => {
             const wh = wheel[d.id];
-            if (wh.lock) {
+            const ts = tg[i][0],
+              tsp = tg[i][1] / top;
+            wh.steer += clamp(ts - wh.steer, -STEER_RATE * dt, STEER_RATE * dt);
+            if (wh.lock || !driven(d.id)) {
               wh.cur = 0;
               return;
             }
-            const t = d.y < 0 ? tl : tr;
-            wh.cur += clamp(t - wh.cur, -WHEEL_ACC * dt, WHEEL_ACC * dt);
-            wh.phase += wh.cur * ROVER_SPEED * dt;
+            // (two driven wheels have half the grip of four, so the motors spin up more gently)
+            const acc = WHEEL_ACC * (driveMode === "4WD" ? 1 : 0.6);
+            wh.cur += clamp(tsp - wh.cur, -acc * dt, acc * dt);
           });
           const [vx, vy, w] = solveMotion();
+          // every wheel's tread turns with how fast it really rolls over the floor (driven or not);
+          // a held wheel stays still
+          WHEELS.forEach((d) => {
+            const wh = wheel[d.id];
+            if (wh.lock) return;
+            const roll = Math.cos(wh.steer) * (vx - w * d.y) + Math.sin(wh.steer) * (vy + w * d.x);
+            wh.roll = roll;
+            wh.phase += roll * ROVER_SPEED * dt;
+          });
           rover.vx = vx;
           rover.w = w;
           if (vx || vy || w) {
@@ -1810,7 +1862,6 @@
           const hit = collide();
           if (hit && moving && rover.bump <= 0 && S.pairState === "connected") setFeedback(FEEDBACK.bump);
           rover.bump = hit && moving ? 0.35 : Math.max(0, rover.bump - dt);
-          dropMarks(false);
 
           packets.forEach((p) => (p.t += dt / PACKET_DUR));
           packets = packets.filter((p) => p.t < 1);
@@ -1821,226 +1872,314 @@
         }
 
         /* ---------- draw ---------- */
+        // The floor and everything fixed on it are drawn once per map into an offscreen canvas,
+        // then copied each frame, so detailed arenas cost nothing while driving.
+        let arenaImg = null,
+          arenaOf = null;
         function drawArena() {
-          g.fillStyle = "#eef4ff";
-          g.fillRect(0, 0, W, H);
-          if (mapId === "rc") {
-            // asphalt track round the island, dashed centre line, chequered start line
-            g.fillStyle = "#dde3ee";
-            g.beginPath();
-            g.roundRect(154, 8, W - 162, H - 16, 40);
-            g.fill();
-            g.save();
-            // centre line stops at the loading area so its parcels read cleanly
-            g.beginPath();
-            g.rect(0, 0, W, H);
-            g.roundRect(LOAD.x, LOAD.y, LOAD.w, LOAD.h, 14);
-            g.clip("evenodd");
-            g.setLineDash([16, 14]);
-            g.strokeStyle = "rgba(255,255,255,.95)";
-            g.lineWidth = 3;
-            g.beginPath();
-            g.roundRect(242, 180, 543, 390, 70);
-            g.stroke();
-            g.restore();
-            const sy = 446,
-              sq = 11;
-            for (let x = 154, i = 0; x < 330; x += sq, i++)
-              for (let r = 0; r < 2; r++) {
-                g.fillStyle = (i + r) % 2 ? "#14213d" : "#ffffff";
-                g.fillRect(x, sy + r * sq, Math.min(sq, 330 - x), sq);
-              }
-            g.font = '700 10px "Orbitron",sans-serif';
-            g.fillStyle = "rgba(20,33,61,.55)";
-            g.textAlign = "center";
-            g.fillText("START / FINISH", 242, sy + 38);
-            g.fillStyle = "rgba(20,33,61,.4)";
-            g.fillText("PIT", 70, 40);
+          if (arenaOf !== mapId) {
+            const off = document.createElement("canvas");
+            off.width = W;
+            off.height = H;
+            const real = g;
+            g = off.getContext("2d");
+            paintArena();
+            g = real;
+            arenaImg = off;
+            arenaOf = mapId;
           }
+          g.drawImage(arenaImg, 0, 0);
+        }
+        // fixed pseudo-random numbers, so the speckle is the same every time a map is drawn
+        let seed = 1;
+        const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+        const rrPath = (o, grow) => {
+          g.beginPath();
+          g.roundRect(o.x - grow, o.y - grow, o.w + 2 * grow, o.h + 2 * grow, Math.max(0, o.r + grow));
+        };
+        function speckle(n, x, y, w, h, light, dark) {
+          for (let i = 0; i < n; i++) {
+            g.fillStyle = rnd() < 0.5 ? light : dark;
+            g.fillRect(x + rnd() * w, y + rnd() * h, 1 + rnd() * 1.6, 1 + rnd() * 1.6);
+          }
+        }
+        function grid() {
           g.strokeStyle = "rgba(37,99,235,.06)";
           g.lineWidth = 1;
-          for (let x = 40; x < W; x += 40) {
+          g.beginPath();
+          for (let x = 40; x < W; x += 40) (g.moveTo(x, 0), g.lineTo(x, H));
+          for (let y = 40; y < H; y += 40) (g.moveTo(0, y), g.lineTo(W, y));
+          g.stroke();
+        }
+        function paintArena() {
+          seed = 7;
+          const m = MAP();
+          if (mapId === "open") {
+            g.fillStyle = "#eef4ff";
+            g.fillRect(0, 0, W, H);
+            grid();
+          } else if (mapId === "warehouse") {
+            // polished concrete with slab joints
+            g.fillStyle = "#e8ecf2";
+            g.fillRect(0, 0, W, H);
+            speckle(5000, 0, 0, W, H, "rgba(255,255,255,.35)", "rgba(80,95,120,.07)");
+            g.strokeStyle = "rgba(80,95,120,.16)";
+            g.lineWidth = 1.5;
             g.beginPath();
-            g.moveTo(x, 0);
-            g.lineTo(x, H);
+            for (let x = 150; x < W; x += 150) (g.moveTo(x, 0), g.lineTo(x, H));
+            for (let y = 120; y < H; y += 120) (g.moveTo(0, y), g.lineTo(W, y));
             g.stroke();
-          }
-          for (let y = 40; y < H; y += 40) {
-            g.beginPath();
-            g.moveTo(0, y);
-            g.lineTo(W, y);
-            g.stroke();
-          }
-          if (mapId === "warehouse") {
-            // painted safety lines round the racks
-            g.save();
-            g.setLineDash([12, 8]);
-            g.strokeStyle = "rgba(234,179,8,.6)";
+          } else if (mapId === "slalom") {
+            // smooth sports-hall floor with painted lines
+            g.fillStyle = "#eef4ff";
+            g.fillRect(0, 0, W, H);
+            grid();
+            g.strokeStyle = "rgba(37,99,235,.18)";
             g.lineWidth = 3;
-            MAP().obs.forEach((o) => {
-              if (o.k !== "rack") return;
-              g.strokeRect(o.x - 14, o.y - 14, o.w + 28, o.h + 28);
-            });
-            g.restore();
-          }
-          if (mapId === "slalom") {
-            // dashed guide line weaving through the cones
+            g.strokeRect(160, 70, W - 190, H - 140);
             g.save();
-            g.setLineDash([6, 8]);
-            g.strokeStyle = "rgba(234,88,12,.35)";
-            g.lineWidth = 2.5;
+            g.setLineDash([10, 10]);
+            g.strokeStyle = "rgba(234,88,12,.4)";
+            g.lineWidth = 3;
             g.beginPath();
-            for (let x = 360; x <= 860; x += 6) {
-              const y = H / 2 + 52 * Math.sin(((x - 415) / 110) * Math.PI);
-              x === 360 ? g.moveTo(x, y) : g.lineTo(x, y);
+            for (let x = 380; x <= 880; x += 5) {
+              const y = H / 2 + 58 * Math.sin(((x - 412) / 115) * Math.PI);
+              x === 380 ? g.moveTo(x, y) : g.lineTo(x, y);
             }
             g.stroke();
             g.restore();
-          }
-          // tyre tracks: normal rolling marks and darker skid marks from held wheels
-          if (marks.length) {
+          } else if (mapId === "rc") {
+            const b = m.bound,
+              isl = m.obs[0];
+            // grass all round, a concrete pit area on the left for the driver and remote
+            g.fillStyle = "#cfe3c6";
+            g.fillRect(0, 0, W, H);
+            speckle(6000, 0, 0, W, H, "rgba(255,255,255,.18)", "rgba(40,90,40,.08)");
+            g.fillStyle = "#e7ebf1";
+            g.fillRect(0, 0, 150, H);
+            speckle(1500, 0, 0, 150, H, "rgba(255,255,255,.4)", "rgba(80,95,120,.08)");
+            g.strokeStyle = "rgba(234,179,8,.8)";
+            g.lineWidth = 3;
+            g.setLineDash([12, 8]);
+            g.strokeRect(36, REMOTE.y - 92, 120, 184);
+            g.setLineDash([]);
+            g.font = '700 11px "Orbitron",sans-serif';
+            g.fillStyle = "rgba(20,33,61,.45)";
+            g.textAlign = "center";
+            g.fillText("DRIVER PIT", 75, 40);
+            // tyre wall just outside the track edge
+            g.lineWidth = 12;
+            g.strokeStyle = "#20242e";
+            rrPath(b, 8);
+            g.stroke();
+            g.setLineDash([9, 9]);
+            g.strokeStyle = "#3c4250";
+            g.stroke();
+            g.setLineDash([]);
+            // asphalt
+            rrPath(b, 0);
+            g.fillStyle = "#b4bcc8";
+            g.fill();
             g.save();
-            g.lineCap = "round";
-            [false, true].forEach((skid) => {
-              g.strokeStyle = skid ? "rgba(20,26,51,.26)" : "rgba(20,26,51,.09)";
-              g.lineWidth = skid ? 6 : 5;
-              g.beginPath();
-              marks.forEach((m) => {
-                if (m.skid !== skid) return;
-                g.moveTo(m.x1, m.y1);
-                g.lineTo(m.x2, m.y2);
-              });
-              g.stroke();
-            });
+            rrPath(b, 0);
+            g.clip();
+            speckle(9000, b.x, b.y, b.w, b.h, "rgba(255,255,255,.22)", "rgba(30,40,60,.12)");
             g.restore();
-          }
-        }
-        function drawObstacles() {
-          MAP().obs.forEach((o) => {
+            // white edge lines
+            g.strokeStyle = "rgba(255,255,255,.95)";
+            g.lineWidth = 3;
+            rrPath(b, -7);
+            g.stroke();
+            // infield: striped mown grass with a red-white kerb
+            rrPath(isl, 0);
+            g.fillStyle = "#a9d39d";
+            g.fill();
             g.save();
-            if (o.k === "rack") {
-              g.fillStyle = "#cfd8ea";
-              g.strokeStyle = "#5b6b85";
-              g.lineWidth = 2;
-              g.beginPath();
-              g.roundRect(o.x, o.y, o.w, o.h, 4);
-              g.fill();
-              g.stroke();
-              const tones = ["#b08463", "#a8c8f0", "#d9b98c", "#cbb2e8"];
-              for (let y = o.y + 6, i = 0; y + 26 < o.y + o.h; y += 32, i++) {
-                g.fillStyle = tones[i % 4];
-                g.fillRect(o.x + 6, y, o.w - 12, 24);
-                g.strokeStyle = "rgba(20,33,61,.35)";
-                g.lineWidth = 1;
-                g.strokeRect(o.x + 6, y, o.w - 12, 24);
+            rrPath(isl, 0);
+            g.clip();
+            g.fillStyle = "rgba(255,255,255,.14)";
+            for (let x = isl.x; x < isl.x + isl.w; x += 44) g.fillRect(x, isl.y, 22, isl.h);
+            g.restore();
+            g.lineWidth = 9;
+            g.strokeStyle = "#ffffff";
+            rrPath(isl, 4);
+            g.stroke();
+            g.setLineDash([16, 16]);
+            g.strokeStyle = "#e23b3b";
+            g.stroke();
+            g.setLineDash([]);
+            g.font = '800 16px "Orbitron",sans-serif';
+            g.fillStyle = "rgba(21,94,48,.55)";
+            g.textAlign = "center";
+            g.textBaseline = "middle";
+            g.fillText("RC CAR TRACK", isl.x + isl.w / 2, isl.y + isl.h / 2);
+            g.textBaseline = "alphabetic";
+            // chequered start / finish line across the left straight, with the start box behind it
+            const x0 = b.x + 7,
+              x1 = isl.x - 4,
+              sy = 430,
+              sq = 10;
+            for (let x = x0, i = 0; x < x1; x += sq, i++)
+              for (let r = 0; r < 2; r++) {
+                g.fillStyle = (i + r) % 2 ? "#14213d" : "#ffffff";
+                g.fillRect(x, sy + r * sq, Math.min(sq, x1 - x), sq);
               }
-              // hazard stripes on the rack ends
-              [o.y, o.y + o.h - 8].forEach((y) => {
-                g.save();
-                g.beginPath();
-                g.rect(o.x, y, o.w, 8);
-                g.clip();
-                g.fillStyle = "#facc15";
-                g.fillRect(o.x, y, o.w, 8);
-                g.strokeStyle = "#1f2937";
-                g.lineWidth = 4;
-                for (let x = o.x - 10; x < o.x + o.w + 10; x += 12) {
-                  g.beginPath();
-                  g.moveTo(x, y + 8);
-                  g.lineTo(x + 8, y);
-                  g.stroke();
-                }
-                g.restore();
-              });
-            } else if (o.k === "pallet") {
-              g.fillStyle = "#d9b98c";
-              g.fillRect(o.x, o.y, o.w, o.h);
-              g.strokeStyle = "#8a6a43";
+            g.strokeStyle = "rgba(255,255,255,.9)";
+            g.lineWidth = 2;
+            g.strokeRect(m.start.x - 36, m.start.y - 40, 72, 84);
+            g.font = '700 10px "Orbitron",sans-serif';
+            g.fillStyle = "rgba(20,33,61,.6)";
+            g.textAlign = "center";
+            g.fillText("START / FINISH", (x0 + x1) / 2, sy - 8);
+            // painted chevrons showing the lap direction (up the left, across the top, down the right)
+            const chev = (x, y, ang) => {
+              g.save();
+              g.translate(x, y);
+              g.rotate(ang);
+              g.strokeStyle = "rgba(255,255,255,.75)";
+              g.lineWidth = 4;
+              g.lineJoin = "round";
+              g.beginPath();
+              g.moveTo(-6, -10);
+              g.lineTo(4, 0);
+              g.lineTo(-6, 10);
+              g.stroke();
+              g.restore();
+            };
+            chev(255, 300, -Math.PI / 2);
+            chev(255, 330, -Math.PI / 2);
+            chev(780, 300, Math.PI / 2);
+            chev(780, 330, Math.PI / 2);
+            chev(330, 590, Math.PI);
+            chev(300, 590, Math.PI);
+          }
+          // fixed obstacles
+          m.obs.forEach((o) => {
+            if (o.k === "island") return;
+            g.save();
+            // soft drop shadow
+            g.shadowColor = "rgba(20,30,60,.28)";
+            g.shadowBlur = 10;
+            g.shadowOffsetX = 4;
+            g.shadowOffsetY = 5;
+            if (o.k === "rack") {
+              rrPath(o, 0);
+              g.fillStyle = "#d5dceb";
+              g.fill();
+              g.shadowColor = "transparent";
+              // orange beams along both long sides, blue uprights at the bay ends
+              g.fillStyle = "#f08a24";
+              g.fillRect(o.x, o.y, 5, o.h);
+              g.fillRect(o.x + o.w - 5, o.y, 5, o.h);
+              g.fillStyle = "#2a5db0";
+              for (let y = o.y; y <= o.y + o.h - 6; y += (o.h - 6) / 4) {
+                g.fillRect(o.x - 1, y, 7, 6);
+                g.fillRect(o.x + o.w - 6, y, 7, 6);
+              }
+              // boxes on the shelves, seen from above
+              const tones = ["#c99a6b", "#a8c8f0", "#d9b98c", "#cbb2e8", "#b08463"];
+              for (let y = o.y + 9, i = 0; y + 28 < o.y + o.h - 6; y += 34, i++) {
+                g.fillStyle = tones[i % tones.length];
+                g.fillRect(o.x + 8, y, o.w - 16, 28);
+                g.strokeStyle = "rgba(20,33,61,.3)";
+                g.lineWidth = 1;
+                g.strokeRect(o.x + 8, y, o.w - 16, 28);
+                g.fillStyle = "rgba(255,255,255,.4)";
+                g.fillRect(o.x + o.w / 2 - 2, y, 4, 28);
+              }
+              g.strokeStyle = "#5b6b85";
               g.lineWidth = 1.5;
-              g.strokeRect(o.x, o.y, o.w, o.h);
-              for (let x = o.x + o.w / 6; x < o.x + o.w; x += o.w / 3) {
+              rrPath(o, 0);
+              g.stroke();
+              // painted yellow keep-clear line round the rack
+              g.strokeStyle = "rgba(234,179,8,.85)";
+              g.lineWidth = 3;
+              g.strokeRect(o.x - 12, o.y - 12, o.w + 24, o.h + 24);
+            } else if (o.k === "pallet") {
+              rrPath(o, 0);
+              g.fillStyle = "#d9b98c";
+              g.fill();
+              g.shadowColor = "transparent";
+              g.strokeStyle = "#9a7547";
+              g.lineWidth = 1.2;
+              for (let y = o.y + 6; y < o.y + o.h; y += 12) {
                 g.beginPath();
-                g.moveTo(x, o.y);
-                g.lineTo(x, o.y + o.h);
+                g.moveTo(o.x + 2, y);
+                g.lineTo(o.x + o.w - 2, y);
                 g.stroke();
               }
-              drawParcel(o.x + o.w * 0.18, o.y + o.h * 0.16, o.w * 0.64, o.h * 0.6, "brown");
-            } else if (o.k === "barrier" || o.k === "wall") {
-              g.beginPath();
-              g.roundRect(o.x, o.y, o.w, o.h, 4);
-              g.save();
-              g.clip();
+              // stretch-wrapped stack of parcels on top
+              drawParcel(o.x + 8, o.y + 8, o.w * 0.48, o.h * 0.42, "brown");
+              drawParcel(o.x + o.w * 0.5, o.y + 10, o.w * 0.4, o.h * 0.38, "blue");
+              drawParcel(o.x + 10, o.y + o.h * 0.52, o.w * 0.7, o.h * 0.36, "brown");
+              g.fillStyle = "rgba(255,255,255,.18)";
+              g.fillRect(o.x + 6, o.y + 6, o.w - 12, o.h - 12);
+            } else if (o.k === "barrier") {
+              rrPath(o, 0);
               g.fillStyle = "#ffffff";
-              g.fillRect(o.x, o.y, o.w, o.h);
-              g.fillStyle = "#ef4444";
-              const len = Math.max(o.w, o.h),
-                along = o.w >= o.h;
-              for (let p = 0; p < len; p += 28) along ? g.fillRect(o.x + p, o.y, 14, o.h) : g.fillRect(o.x, o.y + p, o.w, 14);
+              g.fill();
+              g.shadowColor = "transparent";
+              g.save();
+              rrPath(o, 0);
+              g.clip();
+              g.fillStyle = "#e23b3b";
+              for (let x = o.x - 20; x < o.x + o.w + 20; x += 28) {
+                g.beginPath();
+                g.moveTo(x, o.y + o.h);
+                g.lineTo(x + 14, o.y + o.h);
+                g.lineTo(x + 28, o.y);
+                g.lineTo(x + 14, o.y);
+                g.closePath();
+                g.fill();
+              }
               g.restore();
               g.strokeStyle = "#7f1d1d";
               g.lineWidth = 1.5;
+              rrPath(o, 0);
               g.stroke();
-            } else if (o.k === "island") {
-              // grass island with a red-white kerb
-              g.fillStyle = "#bfe3c3";
-              g.beginPath();
-              g.roundRect(o.x, o.y, o.w, o.h, 26);
-              g.fill();
-              g.lineWidth = 7;
-              g.strokeStyle = "#ffffff";
-              g.stroke();
-              g.setLineDash([14, 14]);
-              g.strokeStyle = "#ef4444";
-              g.stroke();
-              g.setLineDash([]);
-              g.font = '800 15px "Orbitron",sans-serif';
-              g.fillStyle = "rgba(21,94,48,.55)";
-              g.textAlign = "center";
-              g.textBaseline = "middle";
-              g.fillText("RC CAR TRACK", o.x + o.w / 2, o.y + o.h / 2);
             } else if (o.k === "cone") {
-              g.fillStyle = "rgba(0,0,0,.15)";
-              g.beginPath();
-              g.arc(o.cx + 3, o.cy + 4, o.r + 2, 0, TAU);
-              g.fill();
-              g.fillStyle = "#f97316";
-              g.beginPath();
-              g.arc(o.cx, o.cy, o.r, 0, TAU);
-              g.fill();
-              g.strokeStyle = "#ffffff";
-              g.lineWidth = 3;
-              g.beginPath();
-              g.arc(o.cx, o.cy, o.r * 0.6, 0, TAU);
-              g.stroke();
+              // top view: square rubber base, orange cone with a white reflective band and a tip
+              const cx = o.x + o.r,
+                cy = o.y + o.r;
               g.fillStyle = "#c2410c";
               g.beginPath();
-              g.arc(o.cx, o.cy, o.r * 0.25, 0, TAU);
+              g.roundRect(cx - o.r - 3, cy - o.r - 3, 2 * o.r + 6, 2 * o.r + 6, 5);
               g.fill();
-            } else if (o.k === "tyres") {
-              g.fillStyle = "rgba(0,0,0,.15)";
+              g.shadowColor = "transparent";
+              const gr = g.createRadialGradient(cx - 3, cy - 3, 1, cx, cy, o.r);
+              gr.addColorStop(0, "#ffb070");
+              gr.addColorStop(1, "#f97316");
+              g.fillStyle = gr;
               g.beginPath();
-              g.arc(o.cx + 3, o.cy + 4, o.r + 2, 0, TAU);
+              g.arc(cx, cy, o.r, 0, TAU);
               g.fill();
-              g.fillStyle = "#1f2937";
-              g.beginPath();
-              g.arc(o.cx, o.cy, o.r, 0, TAU);
-              g.fill();
-              g.strokeStyle = "#4b5563";
+              g.strokeStyle = "#ffffff";
               g.lineWidth = 3;
-              [0.72, 0.45].forEach((f) => {
-                g.beginPath();
-                g.arc(o.cx, o.cy, o.r * f, 0, TAU);
-                g.stroke();
-              });
+              g.beginPath();
+              g.arc(cx, cy, o.r * 0.58, 0, TAU);
+              g.stroke();
+              g.fillStyle = "#9a3412";
+              g.beginPath();
+              g.arc(cx, cy, 2.5, 0, TAU);
+              g.fill();
             }
             g.restore();
           });
-          // arena name, bottom-right corner
+        }
+        // arena name, bottom-right corner
+        function drawObstacles() {
           g.font = '700 10px "Orbitron",sans-serif';
           g.textAlign = "right";
           g.textBaseline = "alphabetic";
-          g.fillStyle = "rgba(37,99,235,.5)";
-          g.fillText("ARENA · " + MAP().name.toUpperCase(), W - 14, H - 12);
+          if (mapId === "rc") {
+            // the corner is taken by the tyre wall: label it in the pit instead
+            g.textAlign = "center";
+            g.fillStyle = "rgba(20,33,61,.55)";
+            g.fillText("RC CAR TRACK", 75, H - 14);
+          } else {
+            g.fillStyle = "rgba(37,99,235,.5)";
+            g.fillText("ARENA · " + MAP().name.toUpperCase(), W - 14, H - 12);
+          }
         }
         // flat 2D mail parcel: box, tape cross, address label — shared by the loading area, the boot and the drop zones
         function drawParcel(x, y, w, h, color) {
@@ -2298,10 +2437,24 @@
           g.translate(rover.x, rover.y);
           g.rotate(rover.a);
 
-          g.fillStyle = "rgba(0,0,0,.18)";
+          // a soft shadow under the body and wheels, lit from the same side as everything else in the arena
+          g.save();
+          g.shadowColor = "rgba(20,30,60,.26)";
+          g.shadowBlur = 9;
+          g.shadowOffsetX = 3;
+          g.shadowOffsetY = 4;
+          g.fillStyle = "#2a3050";
           g.beginPath();
-          g.ellipse(0, 26, 34, 9, 0, 0, TAU);
-          g.fill();
+          g.roundRect(-30, -20, 60, 40, 10);
+          WHEELS.forEach((d) => {
+            const wh = wheel[d.id], c = Math.cos(wh.steer), sn = Math.sin(wh.steer);
+            const P = [[-9, -5.5], [9, -5.5], [9, 5.5], [-9, 5.5]].map(([x, y]) => [d.x + c * x - sn * y, d.y + sn * x + c * y]);
+            g.moveTo(P[0][0], P[0][1]);
+            for (let i = 1; i < 4; i++) g.lineTo(P[i][0], P[i][1]);
+            g.closePath();
+          });
+          g.fill("nonzero");
+          g.restore();
 
           // body
           g.fillStyle = "#2a3050";
@@ -2319,32 +2472,42 @@
             g.fill();
           }
 
-          // wheels: tread bars roll with each motor; held wheels show red
+          // wheels: each one swings to its steering angle; the tread blocks roll forward over the
+          // top of the tyre as it spins; a held wheel turns red and its tread stands still
           WHEELS.forEach((d) => {
             const wh = wheel[d.id];
             g.save();
             g.translate(d.x, d.y);
+            g.rotate(wh.steer);
             g.beginPath();
-            g.roundRect(-8, -5, 16, 10, 3);
-            g.fillStyle = wh.lock ? "#7f1d1d" : "#111";
+            g.roundRect(-9, -5.5, 18, 11, 3.5);
+            g.fillStyle = wh.lock ? "#5b1414" : "#14161d";
             g.fill();
             g.save();
             g.clip();
-            g.strokeStyle = wh.lock ? "rgba(255,190,190,.45)" : "rgba(255,255,255,.3)";
-            g.lineWidth = 1.4;
-            const off = ((-wh.phase % 5) + 5) % 5;
-            for (let x = -10 + off; x < 10; x += 5) {
+            const P = 4.5,
+              off = ((wh.phase % P) + P) % P;
+            g.fillStyle = wh.lock ? "rgba(255,170,170,.4)" : "rgba(255,255,255,.26)";
+            for (let x = -9 - P + off; x < 9 + P; x += P) {
               g.beginPath();
-              g.moveTo(x, -5);
-              g.lineTo(x, 5);
-              g.stroke();
+              g.moveTo(x, -5.5);
+              g.lineTo(x + 1.9, -5.5);
+              g.lineTo(x + 0.7, 0);
+              g.lineTo(x + 1.9, 5.5);
+              g.lineTo(x, 5.5);
+              g.lineTo(x - 1.2, 0);
+              g.closePath();
+              g.fill();
             }
             g.restore();
+            // rim on the outer face of the wheel (blue on a wheel with a motor, grey on one that just rolls)
+            g.fillStyle = wh.lock ? "#ef4444" : driven(d.id) ? "#60a5fa" : "#a3b1c6";
+            g.fillRect(-4.5, d.y < 0 ? -5.5 : 3.5, 9, 2);
             if (wh.lock) {
               g.strokeStyle = "#dc2626";
               g.lineWidth = 2;
               g.beginPath();
-              g.roundRect(-9.5, -6.5, 19, 13, 4);
+              g.roundRect(-10.5, -7, 21, 14, 4.5);
               g.stroke();
             }
             g.restore();
@@ -2398,7 +2561,7 @@
           g.fillStyle = "#3d4a6b";
           g.textAlign = "center";
           g.textBaseline = "alphabetic";
-          g.fillText("ROVER · SLAVE", rover.x, rover.y + 46);
+          g.fillText("ROVER · SLAVE", rover.x, rover.y + 54);
         }
         function draw(t) {
           drawArena();
@@ -2425,25 +2588,33 @@
 
           $("cmdV").textContent = S.lastCmd;
           $("moveV").textContent = S.pairState === "connected" ? MOVE_WORD[S.activeCmd] : "Stopped";
-          const side = (a, b) => (wheel[a].cur + wheel[b].cur) / 2,
-            pct = (v) => (v < -0.005 ? "−" : "") + Math.round(Math.abs(v) * 100) + "%";
-          const sl = side("FL", "RL"),
-            sr = side("FR", "RR");
-          $("motorV").textContent = Math.abs(sl) + Math.abs(sr) > 0.01 ? `L ${pct(sl)} · R ${pct(sr)}` : "Stopped";
+          const drive = DRIVES[driveMode].ids.reduce((a, id) => a + wheel[id].cur, 0) / DRIVES[driveMode].ids.length,
+            steerDeg = Math.round(((wheel.FL.steer + wheel.FR.steer) / 2) * (180 / Math.PI));
+          const steerTxt = Math.abs(steerDeg) < 1 ? "straight" : `steer ${Math.abs(steerDeg)}° ${steerDeg < 0 ? "L" : "R"}`;
+          $("motorV").textContent = Math.abs(drive) > 0.01 ? `${drive < 0 ? "Reverse" : "Drive"} ${Math.round(Math.abs(drive) * 100)}% · ${steerTxt}` : "Stopped";
           const locked = WHEELS.filter((d) => wheel[d.id].lock).map((d) => d.id);
           $("brakeV").textContent = locked.length ? (locked.length === 4 ? "All held" : locked.join(", ") + " held") : "None";
+          $("driveV").textContent = DRIVES[driveMode].name;
+          $("driveModeV").textContent = driveMode;
+          $("carMode").textContent = driveMode;
+          $("driveHint").textContent = DRIVES[driveMode].hint;
+          document.querySelectorAll("#drives .mapbtn").forEach((b) => b.classList.toggle("on", b.dataset.d === driveMode));
+          const stalled = DRIVES[driveMode].ids.every((id) => wheel[id].lock);
           document.querySelectorAll(".wl").forEach((b) => {
             const on = wheel[b.dataset.w].lock;
             b.classList.toggle("on", on);
+            b.classList.toggle("driven", driven(b.dataset.w));
             b.textContent = (on ? "🔒 " : "") + b.dataset.w;
           });
           $("brakeHint").textContent =
             locked.length === 4
               ? "All four wheels are held — the rover can't move. Release a wheel."
+              : stalled
+                ? "Every wheel with a motor is held — nothing can drive the rover. Release one, or change the drive mode."
               : locked.length
                 ? "Held wheels grip the floor, so the rover pivots round them when it drives."
                 : "Tap a wheel to hold it still. Held wheels change how the rover turns.";
-          document.querySelectorAll(".mapbtn").forEach((b) => b.classList.toggle("on", b.dataset.map === mapId));
+          document.querySelectorAll("#maps .mapbtn").forEach((b) => b.classList.toggle("on", b.dataset.map === mapId));
           $("mapHint").textContent = MAP().hint;
           $("bootV").textContent = S.bootState === "empty" ? "Empty" : S.bootState === "loaded" ? `Loaded ${S.cargo.length} / ${BOOT_CAP}` : "Delivered";
           $("okV").textContent = S.correct;
@@ -2593,6 +2764,12 @@
             );
           })
         );
+        document.querySelectorAll("#drives .mapbtn").forEach((b) =>
+          b.addEventListener("click", () => {
+            driveMode = b.dataset.d;
+            setFeedback(`${DRIVES[driveMode].name} — ${DRIVES[driveMode].hint}`);
+          })
+        );
         Object.keys(MAPS).forEach((id) => {
           const b = document.createElement("button");
           b.type = "button";
@@ -2632,8 +2809,11 @@
             return;
           }
           cv.style.cursor = "grabbing";
-          drag.zone.x = clamp(p.x - drag.dx, 0, W - drag.zone.w);
-          drag.zone.y = clamp(p.y - drag.dy, 0, H - drag.zone.h - (drag.zone === LOAD ? 22 : 0)); // keep its label on screen
+          const nx = clamp(p.x - drag.dx, 0, W - drag.zone.w),
+            ny = clamp(p.y - drag.dy, 0, H - drag.zone.h - (drag.zone === LOAD ? 22 : 0)); // keep its label on screen
+          // zones are floor markings: they stop at racks, cones and the track edge
+          if (!overlapsObstacle({ x: nx, y: drag.zone.y, w: drag.zone.w, h: drag.zone.h })) drag.zone.x = nx;
+          if (!overlapsObstacle({ x: drag.zone.x, y: ny, w: drag.zone.w, h: drag.zone.h })) drag.zone.y = ny;
         });
         const endDrag = () => {
           drag = null;
@@ -2676,7 +2856,6 @@
           panel();
           requestAnimationFrame(frame);
         }
-        dropMarks(true);
         panel();
         requestAnimationFrame(frame);
       })();
