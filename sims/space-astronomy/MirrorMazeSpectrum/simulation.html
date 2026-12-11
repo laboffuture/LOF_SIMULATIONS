@@ -1194,7 +1194,7 @@
     <script id="lof-help-js">
       /* Settings help: an (i) next to every setting's label explains what it does and why. Hover, focus or tap it. */
       (() => {
-        const HELP = {"Brightness": "How strong the light source is (100 % = 5 mW). Each mirror, prism or lens loses a little light, so long paths need a brighter source.", "Wavelength": "The colour of single-colour light (400 nm violet to 700 nm red). Prisms bend shorter wavelengths more.", "Auto-aim screen at beam centroid": "Turns the screen automatically to face where the light lands.", "Screen Angle": "Rotates the screen. Light hitting it at a slant spreads out and looks dimmer.", "Beam Emission Mode": "White light contains all colours and splits into a spectrum in a prism; monochromatic light is one colour and doesn't split.", "Active Slot Target for Placement": "Which slot the next mirror or prism goes into.", "Beam Width": "How wide the slit beam is. A narrow beam gives sharp, pure colours; a wide one is brighter but its colours overlap (white in the middle).", "Screen Distance": "How far the screen is from the last element. Spreading light gets dimmer and wider further away.", "Detection Threshold": "The weakest light the detector counts as a signal. Real detectors need one so that faint stray light and noise are ignored.", "Zoom": "Magnifies part of the screen so you can see a narrow spectrum in detail.", "Intensity Scale": "Linear shows brightness as it is; Log squeezes it so that faint and bright light both show."};
+        const HELP = {"Brightness": "How strong the light source is (100 % = 5 mW). Each mirror, prism or lens loses a little light, so long paths need a brighter source.", "Wavelength": "The colour of single-colour light (400 nm violet to 700 nm red). Prisms bend shorter wavelengths more.", "Auto-aim screen at beam centroid": "Turns the screen automatically to face where the light lands.", "Screen Angle": "Rotates the screen. Light hitting it at a slant spreads out and looks dimmer.", "Beam Emission Mode": "White light contains all colours and splits into a spectrum in a prism; monochromatic light is one colour and doesn't split.", "Active Slot Target for Placement": "Which slot the next mirror or prism goes into.", "Beam Width": "How wide the light beam is. The source sends a flat, ribbon-shaped beam (like light through a slit), and this sets its width. A narrow beam gives sharp, separate spots and pure colours; a wide beam spreads the same power over more of the screen, so neighbouring spots and colours overlap.", "Slit Width": "An adjustable slit in front of the source. Only the part of the beam that fits through the opening gets through: closing the slit makes the beam narrower, so spots are sharper and colours purer, but less light reaches the screen (the power drops in step with the opening). When the slit is wider than the beam it is fully open and changes nothing.", "Screen Distance": "How far the screen is from the last element. Spreading light gets dimmer and wider further away.", "Detection Threshold": "The weakest light the detector counts as a signal. Real detectors need one so that faint stray light and noise are ignored.", "Zoom": "Magnifies part of the screen so you can see a narrow spectrum in detail.", "Intensity Scale": "Linear shows brightness as it is; Log squeezes it so that faint and bright light both show."};
         const norm = (s) => s.replace(/\s+/g, " ").trim().replace(/[:：]$/, "").trim().toLowerCase();
         const byText = new Map(), bySel = [];
         let SKIP = "script,style,svg,canvas,button,#lof-tip,.lof-i,p,li,td,th,h1,h2,.lof-nohelp";
@@ -1253,7 +1253,10 @@
           for (const n of el.childNodes) if (n.nodeType === 3 && n.nodeValue.trim()) after = n;
           const i = make(title, text);
           if (corner) i.classList.add("corner");
-          if (after && after.nextSibling) el.insertBefore(i, after.nextSibling); else el.appendChild(i);
+          // keep a label's symbol, e.g. "(λ)", together with its name: the icon goes after it
+          let ref = after ? after.nextSibling : null;
+          while (ref && ((ref.nodeType === 3 && !ref.nodeValue.trim()) || (ref.nodeType === 1 && ref.classList.contains("sym")))) ref = ref.nextSibling;
+          if (ref) el.insertBefore(i, ref); else el.appendChild(i);
         }
         // only labels that sit next to a real control (not readouts or help text)
         const nearCtrl = (el) => { for (let n = el, i = 0; n && i < 3; n = n.parentElement, i++) if (n.querySelector("input:not([type=hidden]),select,[role=slider]") || n.querySelectorAll("button").length >= 2) return true; return false; };
@@ -1436,10 +1439,17 @@
           </div>
           <div class="ctl">
             <div class="ctl-top">
-              <span class="ctl-name">Beam Width <span class="sym">(slit)</span></span
-              ><span class="ctl-val" id="bwVal">0.5 cm</span>
+              <span class="ctl-name">Beam Width</span
+              ><span class="ctl-val" id="bwVal">0.2 cm</span>
             </div>
-            <input type="range" id="beamW" min="0.2" max="4" step="0.1" value="0.5" />
+            <input type="range" id="beamW" min="0.2" max="8" step="0.1" value="0.2" />
+          </div>
+          <div class="ctl">
+            <div class="ctl-top">
+              <span class="ctl-name">Slit Width</span
+              ><span class="ctl-val" id="slitVal">0.1 cm · 50% passes</span>
+            </div>
+            <input type="range" id="slitW" min="0.1" max="8" step="0.1" value="0.1" />
           </div>
           <div class="ctl">
             <div class="ctl-top">
@@ -1604,12 +1614,16 @@
       const APER2 = 5, MIRROR_HALF2 = 5.5; // slot 2 holds wider optics, wide enough to catch a spread-out fan
       const SHEET2 = 10;        // in slot 2 a filter, blocker or diffuser is a 20 cm sheet (it covers a scattered cone)
       const PLATES = { filter: 1, blocker: 1, diffuser: 1 };
-      const halfAp = (o, g) => (o.type === "mirror" ? (g.big ? MIRROR_HALF2 : MIRROR_HALF) : g.big ? (PLATES[o.type] ? SHEET2 : APER2) : APER);
+      // beams wider than 4 cm get bigger optics, so the whole beam still fits through them
+      const beamEff = () => Math.min(S.beamW, S.slitW); // the width that gets through the slit
+      const apExtra = () => Math.max(0, 0.6 * beamEff() - 2.4);
+      const halfAp = (o, g) => apExtra() + (o.type === "mirror" ? (g.big ? MIRROR_HALF2 : MIRROR_HALF) : g.big ? (PLATES[o.type] ? SHEET2 : APER2) : APER);
       const SW = 18;            // half-width of the screen
       const L_REF = 50;         // distance at which the graph's full scale is set
       const SLIT_H = 1;         // the beam is a slit 1 cm tall (out of the page)
       const P_MAX = 5;          // source power at 100 % brightness, mW
-      const NH = 7;             // rays across the beam width
+      const NH = 13;            // rays across the beam width (fine enough that a wide beam's image has a smooth flat top)
+      const NH_IMG = 7;         // the slit image (its width and edge blur) is the one set for 7 strips; NH only refines it
       const PRISM_APEX = 60;    // equilateral prism apex angle, deg
       const CAUCHY_A = 1.5046, CAUCHY_B = 0.0042; // crown glass
       const WL_MIN = 380, WL_MAX = 720, WL_STEP = 2;
@@ -1795,7 +1809,8 @@
         intensity: 75,
         lightType: "white", // 'white' | 'mono'
         wl: 550,
-        beamW: 0.5,
+        beamW: 0.2,
+        slitW: 0.1,
         slots: [null, null],
         targetSlot: 0,
         autoAim: true,
@@ -1988,16 +2003,18 @@
         S.blocked = 0;
         S.dead = [];
         const rays = [];
-        const sig0 = Math.max(0.03, (S.beamW / NH) * 0.6);
+        const W = beamEff(), pass = W / S.beamW; // the slit lets through only the part of the beam that fits
+        const sig0 = Math.max(0.03, (W / NH_IMG) * 0.6);
+        const step = (W * NH_IMG) / (NH_IMG - 1) / NH; // ray spacing: same overall image width as before
         const list = S.lightType === "mono" ? [[S.wl, 1]] : WHITE;
         const mid = NH >> 1;
         for (const [wl, fr] of list) {
           const drawWl = S.lightType === "mono" || (wl - WL_MIN) % 20 === 0;
           for (let k = 0; k < NH; k++) {
-            const h = (k / (NH - 1) - 0.5) * S.beamW, p = (P_MAX * fr) / NH;
+            const h = (k - (NH - 1) / 2) * step, p = (P_MAX * fr * pass) / NH;
             rays.push({
               x: 0, y: h, a: 0, wl, p, p0: p, sig: sig0, spr: 0, path: [[0, h, 0, 1]], from: 0,
-              draw: drawWl && (S.lightType === "mono" || k === 0 || k === mid || k === NH - 1),
+              draw: drawWl && (S.lightType === "mono" ? k % 2 === 0 : k === 0 || k === mid || k === NH - 1),
               mid: k === mid, order: 0,
             });
           }
@@ -2066,8 +2083,13 @@
         // centre instead, as long as the screen still catches almost all of the same light
         let pk = -1, pi = bi;
         for (let j = -WS; j <= WS; j++) { const i = (bi + j + NB) % NB; if (A[i] > pk) { pk = A[i]; pi = i; } }
+        let twin = false;
+        for (let j = -WS; j <= WS && !twin; j++) {
+          const i = (bi + j + NB) % NB, sep = Math.abs(((i - pi + NB + NB / 2) % NB) - NB / 2);
+          if (sep > 4 && A[i] >= pk * 0.985 && A[i] >= A[(i + 1) % NB] && A[i] >= A[(i - 1 + NB) % NB]) twin = true;
+        }
         const pa = pi * bw - 180, dd = ((pa - aim + 540) % 360) - 180;
-        if (Math.abs(dd) <= (WS * bw) / 3) {
+        if (!twin && Math.abs(dd) <= (WS * bw) / 3) {
           let cap = 0;
           for (let j = -WS; j <= WS; j++) cap += A[(pi + j + NB) % NB];
           if (cap >= 0.97 * best) aim = pa;
@@ -2096,8 +2118,8 @@
           if (Math.abs(x) <= SW) r.end = [hx, hy];
           // footprint on the screen: wider when the light arrives at a slant (it spreads and dims)
           const sg = Math.max(0.025, (r.spr > 0 ? Math.hypot(r.sig, s * Math.tan(r.spr)) : r.sig) / den);
-          if (Math.abs(x) - 4 * sg > SW) continue;
-          hits.push({ x, sg, p: r.p, wl: r.wl, col: colLin(r.wl) });
+          if (Math.abs(x) - 5 * sg > SW) continue;
+          hits.push({ x, sg, p: r.p, wl: r.wl, col: colLin(r.wl), order: r.order || 0 });
         }
         S.hits = hits;
       }
@@ -2109,8 +2131,8 @@
         if (bright > 0)
           for (const h of S.hits) {
             const sg = Math.max(h.sg, dx * 0.75);
-            const lo = Math.max(0, Math.ceil((Math.max(h.x - 4 * sg, -SW) - x0) / dx));
-            const hi = Math.min(N - 1, Math.floor((Math.min(h.x + 4 * sg, SW) - x0) / dx));
+            const lo = Math.max(0, Math.ceil((Math.max(h.x - 5 * sg, -SW) - x0) / dx));
+            const hi = Math.min(N - 1, Math.floor((Math.min(h.x + 5 * sg, SW) - x0) / dx));
             if (hi < lo) continue;
             const k = (bright * h.p * 1000) / SLIT_H / (sg * Math.sqrt(2 * Math.PI)), c = h.col;
             // the Gaussian by recurrence (no exp() per sample): e(i+1) = e(i) * q, q(i+1) = q(i) * cc
@@ -2124,6 +2146,24 @@
             }
           }
         return { E, R, G: Gc, B, LW, LW2, x0, x1, N, dx };
+      }
+      // each diffraction order's own light across the screen (single colour only), to show how the orders overlap
+      function orderCurves(x0, x1, N, bright) {
+        if (!S.hitTypes.has("grating") || bright <= 0 || S.hits.length > 400) return null;
+        let w0 = Infinity, w1 = -Infinity;
+        for (const h of S.hits) { w0 = Math.min(w0, h.wl); w1 = Math.max(w1, h.wl); }
+        if (w1 - w0 > 3) return null;
+        const all = S.hits, out = [];
+        const orders = [...new Set(all.map((h) => h.order))].sort((a, b) => a - b);
+        for (const m of orders) {
+          S.hits = all.filter((h) => h.order === m);
+          const P = profile(x0, x1, N, bright);
+          let pk = 0, pi = 0;
+          for (let i = 0; i < N; i++) if (P.E[i] > pk) { pk = P.E[i]; pi = i; }
+          if (pk > 1e-6) out.push({ m, E: P.E, pk });
+        }
+        S.hits = all;
+        return out.length > 1 ? out : null;
       }
       function viewWindow() {
         const Z = SW / S.zoom;
@@ -2166,7 +2206,75 @@
         }
         let vpeak = 0;
         for (let i = 0; i < S.view.N; i++) vpeak = Math.max(vpeak, S.view.E[i]);
-        S.stats = { peak, peakX: px, total: tot, detected: on, centre, vpeak, lit };
+        // a flat top is one maximum, placed at its middle; a second maximum as bright (within 1.5 %) and separated
+        // by a real dip is reported too (e.g. at ±1.3 cm)
+        const flat = (i, v) => {
+          let a = i, b = i;
+          while (a > 0 && F.E[a - 1] >= v * (1 - 5e-4)) a--;
+          while (b < F.N - 1 && F.E[b + 1] >= v * (1 - 5e-4)) b++;
+          return [a, b];
+        };
+        let twinX = null;
+        if (peak > 0) {
+          const [pa, pb] = flat(Math.round((px - F.x0) / F.dx), peak);
+          px = F.x0 + ((pa + pb) / 2) * F.dx;
+          for (let i = 1; i < F.N - 1; i++) {
+            if (i >= pa && i <= pb) continue;
+            const v = F.E[i];
+            if (v < peak * 0.985 || v < F.E[i - 1] || v < F.E[i + 1]) continue;
+            const [a, b] = flat(i, v);
+            i = b;
+            if ((a > 0 && F.E[a - 1] > v) || (b < F.N - 1 && F.E[b + 1] > v)) continue;
+            let lo = Infinity;
+            for (let k = Math.min(b, pb); k <= Math.max(a, pa); k++) lo = Math.min(lo, F.E[k]);
+            if (lo < v * 0.998) {
+              const x = F.x0 + ((a + b) / 2) * F.dx;
+              if (twinX == null || Math.abs(x + px) < Math.abs(twinX + px)) twinX = x;
+            }
+          }
+        }
+        S.stats = { peak, peakX: px, twinX, total: tot, detected: on, centre, vpeak, lit, orders: orderImages() };
+      }
+      // diffraction orders on the screen: each order is an image of the beam. They overlap when an order's image
+      // (its full width) is wider than the gap between neighbouring order centres.
+      function orderImages() {
+        if (!S.hitTypes.has("grating")) return null;
+        const by = new Map();
+        for (const h of S.hits) {
+          let g = by.get(h.order);
+          if (!g) by.set(h.order, (g = { p: 0, px: 0, sg: 0, pmax: 0, lo: Infinity, hi: -Infinity }));
+          g.p += h.p; g.px += h.p * h.x; g.sg += h.p * h.sg; g.pmax = Math.max(g.pmax, h.p);
+        }
+        for (const h of S.hits) {
+          const g = by.get(h.order);
+          if (h.p < g.pmax * 0.02) continue;
+          g.lo = Math.min(g.lo, h.x); g.hi = Math.max(g.hi, h.x);
+        }
+        const list = [...by.values()].filter((g) => g.p > 0).map((g) => ({
+          x: g.px / g.p,
+          w: Math.max((g.hi - g.lo) * (NH / (NH - 1)), 2.355 * (g.sg / g.p)),
+        })).filter((g) => Math.abs(g.x) <= SW).sort((a, b) => a.x - b.x);
+        let overlap = false;
+        for (let i = 0; i + 1 < list.length; i++) if ((list[i].w + list[i + 1].w) / 2 > list[i + 1].x - list[i].x) overlap = true;
+        return list.length > 1 ? { overlap } : null;
+      }
+      // the brightest point on the screen when it stands at L_REF (full brightness): the graph's full scale.
+      // Measured on the real flat screen, finely around each bright point, so the scale is never too small at 50 cm.
+      function refPeak() {
+        const d = S.detDist;
+        S.detDist = L_REF;
+        screenHits();
+        S.detDist = d;
+        const P = profile(-SW, SW, NP, 1), E = P.E;
+        let top = 0;
+        for (let i = 0; i < P.N; i++) top = Math.max(top, E[i]);
+        let pk = top;
+        for (let i = 0; i < P.N; i++) {
+          if (E[i] < top * 0.7 || (i > 0 && E[i] < E[i - 1]) || (i < P.N - 1 && E[i] < E[i + 1])) continue;
+          const x = P.x0 + i * P.dx, F = profile(x - P.dx, x + P.dx, 41, 1);
+          for (let j = 0; j < F.N; j++) pk = Math.max(pk, F.E[j]);
+        }
+        return pk;
       }
       function setAimUI() {
         $("scAngle").value = S.screenAngle.toFixed(1);
@@ -2177,11 +2285,11 @@
         if (level >= 3) {
           trace();
           const ref = arcRef();
-          S.fs = niceUp(Math.max(ref.peak * 1.12, 1));
           if (S.autoAim && ref.aim != null) {
             S.screenAngle = Math.round(ref.aim * 10) / 10;
             setAimUI();
           }
+          S.fs = niceUp(Math.max(Math.max(ref.peak, refPeak()) * 1.12, 1));
         }
         if (level >= 3) {
           // the colour of scattered white light along each stretch of the path (before and after a filter differ)
@@ -2210,6 +2318,7 @@
         S.full = profile(-SW, SW, NP, b);
         const [v0, v1] = viewWindow();
         S.view = S.zoom <= 1.0001 ? S.full : profile(v0, v1, NP, b);
+        S.orderCurves = orderCurves(S.view.x0, S.view.x1, S.view.N, b);
         stats();
         S.describe = describe();
       }
@@ -2235,6 +2344,7 @@
         const filterObj = S.slots.find((o) => o && o.type === "filter");
         const lensObj = S.slots.find((o) => o && o.type === "lens");
         const fName = filterObj ? filterObj.color : "";
+        const ov = st.orders && st.orders.overlap;
         if (has("diffuser")) {
           if (has("filter")) return `Pattern: <b>Scattered ${fName} Diffuse Field</b> — filtered light spread out by frosted glass.`;
           if (single) return `Pattern: <b>Scattered ${colorName(S.wl)} Diffuse Field</b> — laser light spread out by frosted glass.`;
@@ -2242,7 +2352,7 @@
         }
         if (has("lens") && has("grating")) {
           if (has("filter")) return `Pattern: <b>Focused ${fName} Orders</b> — diffraction orders in the ${fName} band, brought to a focus.`;
-          if (single) return `Pattern: <b>Focused ${colorName(S.wl)} Orders</b> — sharp, separate diffraction spots.`;
+          if (single) return `Pattern: <b>Focused ${colorName(S.wl)} Orders</b> — ${ov ? "the orders overlap and add together." : "sharp, separate diffraction spots."}`;
           return "Pattern: <b>Focused Spectral Orders</b> — a white centre with focused spectra on each side.";
         }
         if (has("lens") && has("prism")) {
@@ -2251,8 +2361,8 @@
           return "Pattern: <b>Focused Rainbow</b> — the prism's spectrum, sharpened by the lens.";
         }
         if (has("grating")) {
-          if (has("filter")) return `Pattern: <b>${fName} Diffraction Orders</b> — only the ${fName} band survives in each order.`;
-          if (single) return `Pattern: <b>${colorName(S.wl)} Diffraction Orders</b> — separate spots, one per order.`;
+          if (has("filter")) return `Pattern: <b>${fName} Diffraction Orders</b> — only the ${fName} band survives in each order${ov ? "; the orders overlap" : ""}.`;
+          if (single) return `Pattern: <b>${colorName(S.wl)} Diffraction Orders</b> — ${ov ? "overlapping orders: each spot is wider than the gap between spots, so they run together and add." : "separate spots, one per order."}`;
           return "Pattern: <b>Diffraction Spectrum</b> — a white centre spot with a rainbow on each side (red furthest out).";
         }
         if (has("prism")) {
@@ -2441,25 +2551,38 @@
         bx.strokeStyle = "#00f2fe";
         bx.lineWidth = 2;
         bx.beginPath();
-        bx.roundRect(X(-9), Y(2.6), 9 * V.s, 5.2 * V.s, 5);
+        const srcH = Math.max(2.6, S.beamW / 2 + 0.6);
+        bx.roundRect(X(-9), Y(srcH), 9 * V.s, 2 * srcH * V.s, 5);
         bx.fill(); bx.stroke();
         bx.fillStyle = `rgba(${srcCol[0]},${srcCol[1]},${srcCol[2]},${0.25 + 0.75 * bright})`;
         bx.fillRect(X(-0.6), Y(Math.max(S.beamW / 2, 0.3)), Math.max(3, 0.6 * V.s), Math.max(2, Math.max(S.beamW, 0.6) * V.s));
-        label(X(-4.5), Y(-2.6) + 14, mono ? `${S.wl} nm` : "WHITE");
+        // the slit: two jaws just in front of the source; the gap is the opening
+        {
+          const g = beamEff() / 2, outer = Math.max(S.beamW, S.slitW) / 2 + 1, jw = Math.max(3, 0.5 * V.s);
+          bx.fillStyle = "#334155";
+          bx.strokeStyle = "#94a3b8";
+          bx.lineWidth = 1;
+          for (const sgn of [1, -1]) {
+            const ya = Y(sgn * g), yb = Y(sgn * outer);
+            bx.fillRect(X(0.5), Math.min(ya, yb), jw, Math.max(2, Math.abs(yb - ya)));
+            bx.strokeRect(X(0.5), Math.min(ya, yb), jw, Math.max(2, Math.abs(yb - ya)));
+          }
+        }
+        label(X(-4.5), Y(-srcH) + 14, mono ? `${S.wl} nm` : "WHITE");
 
         // elements
         G.slots.forEach((g, i) => {
           const o = S.slots[i];
           if (o) drawElement(o, g, X, Y, V.s);
           else {
-            const u = Math.max(14, (g.big ? APER2 : APER) * V.s);
+            const u = Math.max(14, ((g.big ? APER2 : APER) + apExtra()) * V.s);
             bx.strokeStyle = "rgba(148,163,184,0.4)";
             bx.setLineDash([4, 4]);
             bx.lineWidth = 1.2;
             bx.strokeRect(X(g.x) - u, Y(g.y) - u, 2 * u, 2 * u);
             bx.setLineDash([]);
           }
-          const u = Math.max(16, (o ? halfAp(o, g) : g.big ? APER2 : APER) * V.s);
+          const u = Math.max(16, (o ? halfAp(o, g) : (g.big ? APER2 : APER) + apExtra()) * V.s);
           // slot 1 is labelled below its element, slot 2 above, so the two never collide
           label(X(g.x), Y(g.y) + (i ? -(u + 11) : u + 13), `SLOT ${i + 1}${o ? " · " + TRAY[o.type].name.toUpperCase() : ""}`, i === S.targetSlot ? "#00f2fe" : "#94a3b8");
         });
@@ -2510,7 +2633,9 @@
           }
           bx.fillStyle = "#ff6b35";
           bx.beginPath(); bx.arc(X(D.cx), Y(D.cy), 5, 0, Math.PI * 2); bx.fill();
-          const lx = X(D.cx + D.nx * 5), ly = Y(D.cy + D.ny * 5);
+          // the label sits a fixed distance in pixels behind the screen, clear of the bar and its glow
+          const ux = X(D.cx + D.nx) - X(D.cx), uy = Y(D.cy + D.ny) - Y(D.cy), ul = Math.hypot(ux, uy) || 1;
+          const lx = X(D.cx) + (ux / ul) * 34, ly = Y(D.cy) + (uy / ul) * 34;
           label(lx, ly, "SCREEN", "#00f2fe");
           S.screenPx = { x: X(D.cx), y: Y(D.cy), e1: [X(e1[0]), Y(e1[1])], e2: [X(e2[0]), Y(e2[1])] };
         }
@@ -2643,7 +2768,8 @@
          ================================================================= */
       const bandCv = document.createElement("canvas"), hueCv = document.createElement("canvas");
       bandCv.width = hueCv.width = NP; bandCv.height = hueCv.height = 1;
-      const EXPO = 2.2;
+
+      const TONE = 1.4; // strip tone curve (display only)
 
       function drawScreen() {
         const W = screenC.width / DPR, H = screenC.height / DPR;
@@ -2668,12 +2794,19 @@
 
         // colour strips: what the eye sees on the screen, and the pure hue at each point
         const bi = bandCv.getContext("2d").createImageData(N, 1), hi = hueCv.getContext("2d").createImageData(N, 1);
+        // the strip shows brightness in proportion to the light (like a photo of the screen), scaled to the brightest
+        // point in view, so places where light adds up (overlapping orders) look brighter. Very faint light is not
+        // stretched up: the scale never drops below 30 % of the graph's full scale.
+        let chMax = 0, eMax = 0;
+        for (let i = 0; i < N; i++) { chMax = Math.max(chMax, V.R[i], V.G[i], V.B[i]); eMax = Math.max(eMax, V.E[i]); }
+        const chNorm = Math.max(chMax, eMax > 0 ? fs * 0.3 * (chMax / eMax) : 0, 1e-12);
         for (let i = 0; i < N; i++) {
           const e = V.E[i], j = i * 4;
-          let r = V.R[i] / fs, g = V.G[i] / fs, b = V.B[i] / fs;
+          let r = V.R[i] / chNorm, g = V.G[i] / chNorm, b = V.B[i] / chNorm;
           const m = Math.max(r, g, b);
           if (m > 1e-9) {
-            const t = (1 - Math.exp(-EXPO * m)) / m;
+            // a gentle curve: brighter places stay clearly brighter, faint colours stay visible
+            const t = (1 - Math.exp(-TONE * m)) / (1 - Math.exp(-TONE)) / m;
             bi.data[j] = enc(r * t); bi.data[j + 1] = enc(g * t); bi.data[j + 2] = enc(b * t);
             hi.data[j] = enc(r / m); hi.data[j + 1] = enc(g / m); hi.data[j + 2] = enc(b / m);
           }
@@ -2704,7 +2837,11 @@
         // wavelength marks where the light is a clean spectrum (calibrated from the trace itself)
         sx.textAlign = "center";
         let lastX = -1e9;
-        const ok = (i) => V.E[i] >= Math.max(S.thr, fs * 0.01) && Math.sqrt(Math.max(0, V.LW2[i] / V.E[i] - (V.LW[i] / V.E[i]) ** 2)) < 40;
+        // a single colour (laser, or one narrow band) has no wavelength scale to mark: skip the ticks
+        let wLo = Infinity, wHi = -Infinity;
+        for (let i = 0; i < N; i++) if (V.E[i] >= Math.max(S.thr, fs * 0.01)) { const l = V.LW[i] / V.E[i]; wLo = Math.min(wLo, l); wHi = Math.max(wHi, l); }
+        const oneColour = !(wHi - wLo >= 3);
+        const ok = (i) => !oneColour && V.E[i] >= Math.max(S.thr, fs * 0.01) && Math.sqrt(Math.max(0, V.LW2[i] / V.E[i] - (V.LW[i] / V.E[i]) ** 2)) < 40;
         for (let i = 0; i + 1 < N; i++) {
           if (!ok(i) || !ok(i + 1)) continue;
           const l0 = V.LW[i] / V.E[i], l1 = V.LW[i + 1] / V.E[i + 1];
@@ -2777,6 +2914,33 @@
           if (!below && run >= 0) { sx.fillRect(xOf(run) - 0.5, gTop - 6, xOf(i - 1) - xOf(run) + 1.5, gH + 6); run = -1; }
         }
         sx.restore();
+        // each order's own spot as a dashed outline, so you can see where neighbouring orders overlap and add up
+        if (S.orderCurves && !S.logScale) {
+          sx.save();
+          sx.beginPath(); sx.rect(padL, gTop - 8, pw, gH + 8); sx.clip();
+          sx.setLineDash([4, 3]);
+          sx.lineWidth = 1.2;
+          sx.strokeStyle = "rgba(255,255,255,0.75)";
+          sx.font = '700 9px "Roboto Mono", monospace';
+          sx.textAlign = "center";
+          for (const c of S.orderCurves) {
+            sx.beginPath();
+            let started = false, sxw = 0, sw = 0;
+            for (let i = 0; i < N; i++) {
+              const e = c.E[i];
+              if (e > c.pk * 0.5) { sxw += i * e; sw += e; }
+              if (e < c.pk * 1e-3) { started = false; continue; }
+              if (!started) { sx.moveTo(xOf(i), yOf(e)); started = true; } else sx.lineTo(xOf(i), yOf(e));
+            }
+            sx.stroke();
+            if (sw > 0 && gBot - yOf(c.pk) > 14) {
+              // the order's name just inside the top of its own outline
+              sx.fillStyle = "rgba(4,30,10,0.9)";
+              sx.fillText(c.m === 0 ? "0" : (c.m > 0 ? "+" : "−") + Math.abs(c.m), xOf(sxw / sw), yOf(c.pk) + 11);
+            }
+          }
+          sx.restore();
+        }
         sx.strokeStyle = "rgba(255,255,255,0.92)";
         sx.lineWidth = 1.5;
         sx.lineJoin = "round";
@@ -2812,7 +2976,7 @@
         if (over) {
           sx.fillStyle = "#ff2a85";
           sx.textAlign = "left";
-          sx.fillText("OVER RANGE (screen too close / too bright)", padL + 6, gTop + 11);
+          sx.fillText("OVER RANGE (brighter than with the screen at 50 cm)", padL + 6, gTop + 11);
         }
         if (S.stats.vpeak < Math.min(S.thr, fs * 1e-3) * 0.1) {
           sx.fillStyle = "#475569";
@@ -2850,6 +3014,12 @@
         if (L.mixed) t += " + white";
         return t;
       }
+      function peakAt(st) {
+        const f = (v) => (Math.abs(v) < 0.05 ? "0.0" : v.toFixed(1));
+        if (st.twinX == null) return f(st.peakX) + " cm";
+        if (Math.abs(st.twinX + st.peakX) < 0.15) return "±" + Math.abs(st.peakX).toFixed(1) + " cm";
+        return f(Math.min(st.peakX, st.twinX)) + " and " + f(Math.max(st.peakX, st.twinX)) + " cm";
+      }
       function readoutLine() {
         const st = S.stats;
         if (!st) return "";
@@ -2857,7 +3027,7 @@
         if (st.centre && st.centre.e >= S.thr) c = st.centre.sd < 45 ? `≈ ${st.centre.wl.toFixed(0)} nm (${colorName(st.centre.wl)})` : "mixed colours (white)";
         else if (st.centre && st.centre.e > 1e-6) c = "below threshold";
         return (
-          `<div class="ro2"><span>Peak <b>${fmtE(st.peak)}</b> at ${st.peakX.toFixed(1)} cm</span>` +
+          `<div class="ro2"><span>Peak <b>${fmtE(st.peak)}</b> at ${peakAt(st)}</span>` +
           `<span>On screen <b>${fmtP(st.total)}</b> of ${fmtP((P_MAX * S.intensity) / 100)}</span>` +
           `<span>Lit <b>${litTxt(st)}</b></span>` +
           `<span>Colours <b>${colTxt(st)}</b></span>` +
@@ -3109,9 +3279,18 @@
         $("intVal").textContent = S.intensity + "%";
         recompute(1);
       };
+      function slitUI() {
+        $("slitVal").textContent = S.slitW.toFixed(1) + " cm" + (S.slitW >= S.beamW ? " (open)" : " · " + Math.round((100 * S.slitW) / S.beamW) + "% passes");
+      }
+      $("slitW").oninput = (e) => {
+        S.slitW = +e.target.value;
+        slitUI();
+        recompute(3);
+      };
       $("beamW").oninput = (e) => {
         S.beamW = +e.target.value;
         $("bwVal").textContent = S.beamW.toFixed(1) + " cm";
+        slitUI();
         recompute(3);
       };
       $("typeSeg").querySelectorAll("button").forEach((b) => (b.onclick = () => {
@@ -3290,6 +3469,7 @@
       syncSourceUI();
       setThr(S.thrPos);
       $("bwVal").textContent = S.beamW.toFixed(1) + " cm";
+      slitUI();
       $("scAngle").disabled = false;
       fit();
       compute(3);
