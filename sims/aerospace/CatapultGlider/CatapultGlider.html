@@ -1175,6 +1175,7 @@
         v.el = name === "side" ? 0.12 : 0;
         v.zoom = v.zoomT = 1;
         v.anchor = null;
+        v.panGoal = null;
         v.pan.set(0, 0, 0);
       }, true);
       if (name === "side")
@@ -1234,23 +1235,13 @@
       if (Math.abs(z1 / v.zoomT - 1) < 1e-6) return;
       v.zoomT = z1;
       v.anchor = null;
+      v.panGoal = null;
       if (px != null && name === "side") {
         const nx = ((px - rc.x) / rc.w) * 2 - 1,
           ny = 1 - ((py - rc.y) / rc.h) * 2;
         const dir = new T.Vector3(nx, ny, 0.5).unproject(cam).sub(cam.position).normalize();
         // the thing under the pointer (ground, tree, person ...); if it is only sky, a point as far away as the view's centre
-        let P = null;
-        rayc.set(cam.position, dir);
-        rayc.camera = cam; // needed for the park's sprites
-        rayc.far = 2000;
-        for (const h of rayc.intersectObjects(scene.children, true)) {
-          let shown = true;
-          for (let ob = h.object; ob; ob = ob.parent) if (!ob.visible) shown = false;
-          if (h.object.isMesh && shown && !(h.object.material && h.object.material.isShaderMaterial)) {
-            P = h.point.clone();
-            break;
-          }
-        }
+        let P = pickAt(name, px, py);
         if (!P) {
           const fwd = new T.Vector3();
           cam.getWorldDirection(fwd);
@@ -1270,6 +1261,13 @@
     function stepZoom(dt) {
       for (const name of ["side", "chase"]) {
         const v = views[name];
+        if (v.panGoal) {
+          v.pan.lerp(v.panGoal, 1 - Math.exp(-dt * 6));
+          if (v.pan.distanceTo(v.panGoal) < 1e-3) {
+            v.pan.copy(v.panGoal);
+            v.panGoal = null;
+          }
+        }
         if (Math.abs(v.zoom / v.zoomT - 1) < 1e-4) {
           if (v.zoom !== v.zoomT && v.anchor) v.pan.addScaledVector(_za.copy(v.anchor).sub(v.look), 1 - v.zoomT / v.zoom);
           v.zoom = v.zoomT;
@@ -1282,6 +1280,60 @@
       }
     }
     const rayc = new T.Raycaster();
+    // the visible thing (ground, tree, flag, person ...) under a point of a view, or null for open sky
+    function pickAt(name, px, py) {
+      const v = views[name],
+        cam = v.cam,
+        rc = v.rect;
+      const nx = ((px - rc.x) / rc.w) * 2 - 1,
+        ny = 1 - ((py - rc.y) / rc.h) * 2;
+      const dir = new T.Vector3(nx, ny, 0.5).unproject(cam).sub(cam.position).normalize();
+      rayc.set(cam.position, dir);
+      rayc.camera = cam; // needed for the park's sprites
+      rayc.far = 2000;
+      for (const h of rayc.intersectObjects(scene.children, true)) {
+        let shown = true;
+        for (let ob = h.object; ob; ob = ob.parent) if (!ob.visible) shown = false;
+        if (h.object.isMesh && shown && !(h.object.material && h.object.material.isShaderMaterial)) return h.point.clone();
+      }
+      return null;
+    }
+    // click (no drag) on a view: glide there. A click on or near a landing flag (or its label) closes in on that flag;
+    // a click anywhere else centres the view on that spot and moves a little closer.
+    function goTo(name, px, py) {
+      const v = views[name],
+        cam = v.cam,
+        rc = v.rect;
+      let P = null,
+        flagHit = false,
+        best = 30; // pixels
+      st.marks.forEach((m, i) => {
+        const sc = name === "side" ? m.sideS || 1 : 1;
+        for (const hy of [0.45 * sc, 0.9 * sc, 0.9 * sc + (name === "side" ? 0.25 * sc : 0.12)]) {
+          const q = proj(cam, rc, m.x, hy * (m.k || 1), m.z);
+          const dd = Math.hypot(q.x - px, q.y - py);
+          if (q.ok && dd < best) {
+            best = dd;
+            P = flags[i].g.position.clone().setY(0.5);
+            flagHit = true;
+          }
+        }
+      });
+      if (!P) P = pickAt(name, px, py);
+      if (!P) return false;
+      v.used = true;
+      v.anchor = null;
+      // the orbit centre moves to P (pan is relative to the view's own centre, which may itself be moving)
+      v.panGoal = v.pan.clone().add(P.clone().sub(v.look));
+      if (name === "side") {
+        const d = sideCur.d || 30;
+        v.zoomT = clamp(flagHit ? 7 / d : v.zoomT * 0.7, ZMIN.side, ZMAX.side);
+      } else {
+        const d = chase.dist || 1.8;
+        v.zoomT = clamp(flagHit ? 2.6 / d : Math.max(v.zoomT * 0.8, 0.8), ZMIN.chase, ZMAX.chase);
+      }
+      return true;
+    }
     // move the view sideways / up and down by a screen drag of (dx, dy) pixels
     function panBy(name, dx, dy) {
       const v = views[name],
@@ -1290,6 +1342,7 @@
       const wpp = (2 * d * Math.tan((cam.fov * D2R) / 2)) / Math.max(1, v.rect.h);
       const right = new T.Vector3().setFromMatrixColumn(cam.matrixWorld, 0);
       const upv = new T.Vector3().setFromMatrixColumn(cam.matrixWorld, 1);
+      v.panGoal = null;
       v.pan.addScaledVector(right, -dx * wpp).addScaledVector(upv, dy * wpp);
       v.pan.clampLength(0, 400);
       v.used = true;
@@ -1298,6 +1351,7 @@
     // ---------------- pointer: drag to orbit, right-drag / shift-drag / two fingers to pan, wheel / pinch to zoom ----------------
     const ptrs = new Map();
     let dragView = null,
+      click = null, // a press that has not moved (yet): a click navigates
       dragMode = "orbit",
       pinch = null;
     const local = (e) => {
@@ -1309,12 +1363,14 @@
       const q = local(e);
       ptrs.set(e.pointerId, q);
       if (ptrs.size === 1) {
+        click = { x: q.x, y: q.y, moved: 0, button: e.button };
         dragView = viewAt(q.x, q.y);
         dragMode = e.button === 2 || e.button === 1 || e.shiftKey || e.ctrlKey || e.metaKey ? "pan" : "orbit";
       }
       if (ptrs.size === 2) {
         const [a, b] = [...ptrs.values()];
         pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
+        click = null;
       }
       try {
         gl.setPointerCapture(e.pointerId);
@@ -1329,6 +1385,8 @@
         dy = q.y - p.y;
       p.x = q.x;
       p.y = q.y;
+      if (click) click.moved += Math.hypot(dx, dy);
+      if (click && click.moved < 5 && ptrs.size < 2) return; // still a click, not a drag yet
       const v = views[dragView];
       if (ptrs.size >= 2) {
         // two fingers: pinch to zoom at the middle of the fingers, move them together to pan
@@ -1351,6 +1409,8 @@
       }
     });
     const up = (e) => {
+      if (e.type === "pointerup" && click && ptrs.size === 1 && click.moved < 5 && click.button === 0 && dragView) goTo(dragView, click.x, click.y);
+      if (ptrs.size > 1) click = null;
       ptrs.delete(e.pointerId);
       if (ptrs.size < 2) pinch = null;
       if (!ptrs.size) {
@@ -2288,11 +2348,11 @@
         o.fillStyle = "rgba(23,41,59,0.6)";
         // narrow screens: one short line above the view buttons instead of beside them
         // one line beside the view buttons if it fits there, otherwise two short lines above them
-        const long = "drag: turn · right-drag or shift-drag: move · scroll: zoom where you point";
+        const long = "click: go to a spot or flag · drag: turn · right-drag: move · scroll: zoom";
         if (o.measureText(long).width <= rs.w - toolS.offsetWidth - 34) o.fillText(long, rs.x + 12, rs.y + rs.h - 12);
         else {
-          o.fillText("drag: turn · right-drag: move", rs.x + 12, rs.y + rs.h - 64);
-          o.fillText("scroll: zoom where you point", rs.x + 12, rs.y + rs.h - 50);
+          o.fillText("click: go to a spot or flag", rs.x + 12, rs.y + rs.h - 64);
+          o.fillText("drag: turn · right-drag: move · scroll: zoom", rs.x + 12, rs.y + rs.h - 50);
         }
       }
       o.restore();
@@ -14679,10 +14739,11 @@ Error generating stack: ` +
               Press <b>Launch</b>: the person pulls the trigger and the
               launching arm throws the glider. The <b>Side view</b> shows the
               whole flight; the <b>Chase view</b> follows behind the glider.
-              Drag either view to turn it, right-drag (or shift-drag, or two
-              fingers) to move it, and scroll, pinch or use <b>+</b> / <b>−</b>
-              to zoom in on the spot you point at (<b>Reset view</b> puts it
-              back). <b>Side by side</b> places the two views next to each other;
+              Click a spot in either view to glide there; click a landing flag
+              (or its label) to close in on it. Drag a view to turn it,
+              right-drag (or shift-drag, or two fingers) to move it, and scroll,
+              pinch or use <b>+</b> / <b>−</b> to zoom (<b>Reset view</b> puts
+              it back). <b>Side by side</b> places the two views next to each other;
               <b>Stacked</b> puts them one above the other again. The
               arrows on the glider in the side view show the forces acting on it —
               <b>Launch</b>, <b>Lift</b>, <b>Drag</b> and <b>Gravity</b>. A
