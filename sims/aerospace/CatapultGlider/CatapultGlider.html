@@ -8,6 +8,2376 @@
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M2 20 L30 6 L18 20 L22 26 L14 22 L6 26 Z' fill='%232a78d6'/%3E%3C/svg%3E"
     />
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+    <script id="cg3d">
+/* Catapult Glider — 3D park range. Two views of one scene: the side view (the original range, now in 3D) and a
+   chase view behind the glider. Both can be dragged to look around and zoomed. If three.js or WebGL is missing,
+   window.CG3D stays undefined and the page keeps its original 2D range. */
+(function () {
+  "use strict";
+  if (!window.THREE) return;
+  try {
+    const c = document.createElement("canvas");
+    if (!(c.getContext("webgl2") || c.getContext("webgl"))) return;
+  } catch (e) {
+    return;
+  }
+  const T = window.THREE;
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const smooth = (t) => {
+    t = clamp(t, 0, 1);
+    return t * t * (3 - 2 * t);
+  };
+  const D2R = Math.PI / 180;
+  const col = (h) => new T.Color(h).convertSRGBToLinear();
+  const WIND_SPEED = { none: 0, mild: 1.5, strong: 3.5 }; // same as the flight model
+  const LAUNCH_H = 1.2; // glider leaves the launcher 1.2 m up (wt.railHeightM)
+  const UP = new T.Vector3(0, 1, 0);
+  const FOG_HEX = "#dceaf6";
+
+  // ---------- deterministic noise for textures and placement ----------
+  let seed = 7;
+  const rnd = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+
+  // ---------- canvas textures ----------
+  function canvasTex(w, h, draw, repeat) {
+    const c = document.createElement("canvas");
+    c.width = w;
+    c.height = h;
+    draw(c.getContext("2d"), w, h);
+    const t = new T.CanvasTexture(c);
+    t.encoding = T.sRGBEncoding;
+    t.anisotropy = 8;
+    if (repeat) t.wrapS = t.wrapT = T.RepeatWrapping;
+    return t;
+  }
+  const grassTex = () =>
+    canvasTex(
+      512,
+      512,
+      (g, w, h) => {
+        g.fillStyle = "#6c9c48";
+        g.fillRect(0, 0, w, h);
+        // soft blotches (drawn wrapped so the tile is seamless)
+        for (let i = 0; i < 70; i++) {
+          const x = rnd() * w,
+            y = rnd() * h,
+            r = 20 + rnd() * 70;
+          const light = rnd() < 0.5;
+          for (const ox of [-w, 0, w])
+            for (const oy of [-h, 0, h]) {
+              const gr = g.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, r);
+              gr.addColorStop(0, light ? "rgba(150,190,95,0.09)" : "rgba(60,100,40,0.09)");
+              gr.addColorStop(1, "rgba(0,0,0,0)");
+              g.fillStyle = gr;
+              g.fillRect(x + ox - r, y + oy - r, 2 * r, 2 * r);
+            }
+        }
+        // blades
+        for (let i = 0; i < 26000; i++) {
+          const x = rnd() * w,
+            y = rnd() * h,
+            l = 2 + rnd() * 5;
+          const hue = 78 + rnd() * 34,
+            sat = 32 + rnd() * 26,
+            lig = 26 + rnd() * 26;
+          g.strokeStyle = `hsla(${hue},${sat}%,${lig}%,0.55)`;
+          g.lineWidth = 1;
+          g.beginPath();
+          g.moveTo(x, y);
+          g.lineTo(x + (rnd() - 0.5) * 2, y - l);
+          g.stroke();
+        }
+      },
+      true
+    );
+  const gravelTex = () =>
+    canvasTex(
+      256,
+      256,
+      (g, w, h) => {
+        g.fillStyle = "#cbb89a";
+        g.fillRect(0, 0, w, h);
+        for (let i = 0; i < 9000; i++) {
+          const l = 45 + rnd() * 35;
+          g.fillStyle = `hsla(${30 + rnd() * 15},${12 + rnd() * 14}%,${l}%,0.7)`;
+          const s = 1 + rnd() * 2.2;
+          g.fillRect(rnd() * w, rnd() * h, s, s);
+        }
+      },
+      true
+    );
+  const woodTex = (base) =>
+    canvasTex(
+      256,
+      64,
+      (g, w, h) => {
+        g.fillStyle = base;
+        g.fillRect(0, 0, w, h);
+        for (let i = 0; i < 60; i++) {
+          const y = rnd() * h;
+          g.strokeStyle = `rgba(${90 + rnd() * 40},${55 + rnd() * 30},${25 + rnd() * 20},${0.12 + rnd() * 0.22})`;
+          g.lineWidth = 0.6 + rnd() * 1.6;
+          g.beginPath();
+          g.moveTo(0, y);
+          for (let x = 0; x <= w; x += 16) g.lineTo(x, y + Math.sin(x * 0.03 + i) * (1 + rnd() * 1.5));
+          g.stroke();
+        }
+      },
+      true
+    );
+  const barkTex = () =>
+    canvasTex(
+      64,
+      256,
+      (g, w, h) => {
+        g.fillStyle = "#6b5039";
+        g.fillRect(0, 0, w, h);
+        for (let i = 0; i < 260; i++) {
+          g.fillStyle = `rgba(${40 + rnd() * 50},${28 + rnd() * 30},${18 + rnd() * 20},0.5)`;
+          g.fillRect(rnd() * w, rnd() * h, 1 + rnd() * 3, 6 + rnd() * 30);
+        }
+      },
+      true
+    );
+  const sockTex = () =>
+    canvasTex(256, 32, (g, w, h) => {
+      for (let i = 0; i < 5; i++) {
+        g.fillStyle = i % 2 ? "#f4f4f4" : "#e2462e";
+        g.fillRect((i * w) / 5, 0, w / 5 + 1, h);
+      }
+    });
+  const boardTex = (txt) =>
+    canvasTex(256, 144, (g, w, h) => {
+      g.fillStyle = "#fbfcfd";
+      g.fillRect(0, 0, w, h);
+      g.strokeStyle = "#2a78d6";
+      g.lineWidth = 10;
+      g.strokeRect(5, 5, w - 10, h - 10);
+      g.fillStyle = "#17293b";
+      g.font = "700 72px 'Rajdhani','Segoe UI',sans-serif";
+      g.textAlign = "center";
+      g.textBaseline = "middle";
+      g.fillText(txt, w / 2, h / 2 + 4);
+    });
+  const blobTex = (draw) => canvasTex(256, 256, draw);
+
+  // ---------- geometry helpers ----------
+  // capsule along +y from 0 to len (cap centres), radius r1 at the bottom and r2 at the top
+  function capsule(r1, r2, len, seg = 16) {
+    const pts = [];
+    const n = 7;
+    for (let i = 0; i <= n; i++) {
+      const a = -Math.PI / 2 + (i / n) * (Math.PI / 2);
+      pts.push(new T.Vector2(Math.max(1e-4, Math.cos(a) * r1), Math.sin(a) * r1));
+    }
+    for (let i = 0; i <= n; i++) {
+      const a = (i / n) * (Math.PI / 2);
+      pts.push(new T.Vector2(Math.max(1e-4, Math.cos(a) * r2), len + Math.sin(a) * r2));
+    }
+    return new T.LatheGeometry(pts, seg);
+  }
+  // flat plane on the ground with UVs in world metres / tile (so neighbouring pieces share the same grass grain)
+  function groundPiece(x0, x1, z0, z1, tile, y = 0) {
+    const g = new T.BufferGeometry();
+    const p = [x0, y, z0, x1, y, z0, x1, y, z1, x0, y, z1];
+    const uv = [x0 / tile, -z0 / tile, x1 / tile, -z0 / tile, x1 / tile, -z1 / tile, x0 / tile, -z1 / tile];
+    g.setAttribute("position", new T.Float32BufferAttribute(p, 3));
+    g.setAttribute("uv", new T.Float32BufferAttribute(uv, 2));
+    g.setAttribute("normal", new T.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0], 3));
+    g.setIndex([0, 2, 1, 0, 3, 2]);
+    return g;
+  }
+  function extrudeXY(points, depth, bevel = 0) {
+    const s = new T.Shape();
+    points.forEach(([x, y], i) => (i ? s.lineTo(x, y) : s.moveTo(x, y)));
+    s.closePath();
+    const g = new T.ExtrudeGeometry(s, {
+      depth,
+      bevelEnabled: bevel > 0,
+      bevelThickness: bevel,
+      bevelSize: bevel,
+      bevelSegments: 2,
+    });
+    g.translate(0, 0, -depth / 2);
+    return g;
+  }
+  const std = (hex, rough = 0.8, extra = {}) => new T.MeshStandardMaterial(Object.assign({ color: col(hex), roughness: rough, metalness: 0 }, extra));
+  // join many meshes that share one material into a single mesh (fewer draw calls = smoother frames).
+  // Positions and normals are moved into root's space; an optional colour per piece is baked in as vertex colour.
+  const _mv = new T.Vector3(),
+    _mn = new T.Vector3(),
+    _mm = new T.Matrix4(),
+    _mi = new T.Matrix4(),
+    _m3 = new T.Matrix3();
+  function mergeMeshes(list, root) {
+    root.updateMatrixWorld(true);
+    _mi.copy(root.matrixWorld).invert();
+    let n = 0;
+    for (const it of list) n += it.mesh.geometry.attributes.position.count;
+    const pos = new Float32Array(n * 3),
+      nor = new Float32Array(n * 3),
+      uv = new Float32Array(n * 2),
+      colr = new Float32Array(n * 3),
+      idx = [];
+    let off = 0;
+    for (const it of list) {
+      const m = it.mesh,
+        g = m.geometry;
+      m.updateMatrixWorld(true);
+      _mm.multiplyMatrices(_mi, m.matrixWorld);
+      _m3.getNormalMatrix(_mm);
+      const P = g.attributes.position,
+        N = g.attributes.normal,
+        U = g.attributes.uv;
+      for (let i = 0; i < P.count; i++) {
+        _mv.fromBufferAttribute(P, i).applyMatrix4(_mm);
+        pos.set([_mv.x, _mv.y, _mv.z], (off + i) * 3);
+        _mn.fromBufferAttribute(N, i).applyMatrix3(_m3).normalize();
+        nor.set([_mn.x, _mn.y, _mn.z], (off + i) * 3);
+        if (U) uv.set([U.getX(i), U.getY(i)], (off + i) * 2);
+        const c = it.color;
+        // a touch darker underneath (soft self-shadow inside crowns and hedges)
+        const ao = it.ao ? 0.72 + 0.28 * (_mn.y * 0.5 + 0.5) : 1;
+        colr.set(c ? [c.r * ao, c.g * ao, c.b * ao] : [ao, ao, ao], (off + i) * 3);
+      }
+      if (g.index) for (let i = 0; i < g.index.count; i++) idx.push(g.index.getX(i) + off);
+      else for (let i = 0; i < P.count; i++) idx.push(i + off);
+      off += P.count;
+    }
+    const out = new T.BufferGeometry();
+    out.setAttribute("position", new T.BufferAttribute(pos, 3));
+    out.setAttribute("normal", new T.BufferAttribute(nor, 3));
+    out.setAttribute("uv", new T.BufferAttribute(uv, 2));
+    out.setAttribute("color", new T.BufferAttribute(colr, 3));
+    out.setIndex(n > 65535 ? new T.Uint32BufferAttribute(idx, 1) : new T.Uint16BufferAttribute(idx, 1));
+    out.computeBoundingSphere();
+    return out;
+  }
+  function mesh(geo, mat, cast = true, recv = true) {
+    const m = new T.Mesh(geo, mat);
+    m.castShadow = cast;
+    m.receiveShadow = recv;
+    return m;
+  }
+
+  // =====================================================================================
+  //                                       SCENE
+  // =====================================================================================
+  function buildPark(scene) {
+    const sway = []; // tree crowns that move in the wind
+    // ---- sky dome ----
+    const skyGeo = new T.SphereGeometry(950, 32, 16);
+    const skyMat = new T.ShaderMaterial({
+      side: T.BackSide,
+      depthWrite: false,
+      fog: false,
+      uniforms: {
+        top: { value: col("#4f93d6") },
+        mid: { value: col("#a6cdef") },
+        hor: { value: col(FOG_HEX) },
+        sunDir: { value: new T.Vector3(-26, 44, 30).normalize() },
+        sunCol: { value: col("#fff1d6") },
+      },
+      vertexShader: "varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }",
+      // the horizon colour is the fog colour, so far grass and hills melt into the sky with no seam
+      fragmentShader:
+        "uniform vec3 top; uniform vec3 mid; uniform vec3 hor; uniform vec3 sunDir; uniform vec3 sunCol; varying vec3 vP; void main(){ float h = max(vP.y, 0.0); vec3 c = mix(hor, mid, smoothstep(0.0, 0.2, h)); c = mix(c, top, smoothstep(0.2, 0.8, h)); float s = max(dot(normalize(vP), sunDir), 0.0); c += sunCol * (pow(s, 600.0) * 3.0 + pow(s, 30.0) * 0.25 + pow(s, 4.0) * 0.08); gl_FragColor = vec4(c, 1.0);\n#include <tonemapping_fragment>\n#include <encodings_fragment>\n}",
+    });
+    const skyMesh = new T.Mesh(skyGeo, skyMat);
+    skyMesh.renderOrder = -1;
+    scene.add(skyMesh);
+    // clouds
+    const cloudT = blobTex((g, w, h) => {
+      for (let i = 0; i < 14; i++) {
+        const x = w * (0.2 + rnd() * 0.6),
+          y = h * (0.45 + rnd() * 0.2),
+          r = w * (0.1 + rnd() * 0.16);
+        const gr = g.createRadialGradient(x, y, 0, x, y, r);
+        gr.addColorStop(0, "rgba(255,255,255,0.85)");
+        gr.addColorStop(1, "rgba(255,255,255,0)");
+        g.fillStyle = gr;
+        g.fillRect(0, 0, w, h);
+      }
+    });
+    for (let i = 0; i < 12; i++) {
+      const sp = new T.Sprite(new T.SpriteMaterial({ map: cloudT, transparent: true, depthWrite: false, fog: false, opacity: 0.85 }));
+      const a = rnd() * Math.PI * 2,
+        r = 520 + rnd() * 260;
+      sp.position.set(Math.cos(a) * r, 95 + rnd() * 110, Math.sin(a) * r);
+      const s = 150 + rnd() * 160;
+      sp.scale.set(s, s * 0.45, 1);
+      scene.add(sp);
+    }
+
+    // ---- ground ----
+    const gTex = grassTex();
+    // the field: a fine grass texture, plus broad soft light and dark patches over tens of metres (vertex colours)
+    // so the 5 m texture tile never shows as a repeating pattern
+    const gGeo = new T.PlaneGeometry(1200, 1200, 120, 120);
+    gGeo.rotateX(-Math.PI / 2);
+    {
+      const pos = gGeo.attributes.position,
+        uv = gGeo.attributes.uv,
+        cols = new Float32Array(pos.count * 3);
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i),
+          z = pos.getZ(i);
+        uv.setXY(i, x / 5, -z / 5);
+        const n = 0.5 * Math.sin(x * 0.045 + 1.3) * Math.cos(z * 0.06 + 0.4) + 0.3 * Math.sin(x * 0.11 - z * 0.08 + 2) + 0.2 * Math.sin((x + z) * 0.21);
+        const c = 1 + 0.075 * n;
+        cols[i * 3] = c * (1 - 0.025 * n);
+        cols[i * 3 + 1] = c;
+        cols[i * 3 + 2] = c * (1 - 0.035 * n);
+      }
+      gGeo.setAttribute("color", new T.BufferAttribute(cols, 3));
+    }
+    const grassMat = std("#ffffff", 1, { map: gTex, vertexColors: true });
+    grassMat.onBeforeCompile = (sh) => {
+      sh.fragmentShader = sh.fragmentShader.replace(
+        "#include <map_fragment>",
+        "vec4 texelColor = texture2D( map, vUv ) * 0.6 + texture2D( map, vUv * 0.127 + vec2( 0.37, 0.71 ) ) * 0.4; texelColor = mapTexelToLinear( texelColor ); diffuseColor *= texelColor;"
+      );
+    };
+    const ground = mesh(gGeo, grassMat, false, true);
+    scene.add(ground);
+    // the flying lane: mown stripes, a little lighter / darker
+    const stripeA = std("#f2ffe4", 1, { map: gTex, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    const stripeB = std("#d6e8c4", 1, { map: gTex, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    for (let i = 0, x = -6; x < 78; x += 4, i++) scene.add(mesh(groundPiece(x, x + 4, -6, 6, 5, 0.002), i % 2 ? stripeA : stripeB, false, true));
+    // chalk lines every 5 m and the launch line
+    const chalk = std("#ffffff", 0.9, { transparent: true, opacity: 0.85, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    for (let x = 0; x <= 70; x += 5) {
+      const w = x === 0 ? 0.1 : x % 10 ? 0.04 : 0.07;
+      scene.add(mesh(groundPiece(x - w / 2, x + w / 2, -5.6, 5.6, 5, 0.004), chalk, false, true));
+    }
+    // distance boards every 10 m along the far edge of the lane, angled to face both cameras
+    const postMat = std("#8d949b", 0.5, { metalness: 0.3 });
+    for (let x = 10; x <= 70; x += 10) {
+      const g = new T.Group();
+      const post = mesh(new T.CylinderGeometry(0.025, 0.025, 0.75, 8), postMat);
+      post.position.y = 0.375;
+      g.add(post);
+      const board = mesh(new T.PlaneGeometry(0.62, 0.35), std("#ffffff", 0.7, { map: boardTex(x + " m"), side: T.DoubleSide }));
+      board.position.y = 0.85;
+      g.add(board);
+      g.position.set(x, 0, -6.4);
+      g.rotation.y = -0.55;
+      scene.add(g);
+    }
+
+    // ---- paths ----
+    const gravel = std("#ffffff", 1, { map: gravelTex(), polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    gravel.map.repeat.set(1, 1);
+    scene.add(mesh(groundPiece(-60, 150, -26.7, -25.0, 1.5, 0.003), gravel, false, true)); // along the lane, far enough out that a crosswind landing stays on open grass
+    scene.add(mesh(groundPiece(-10.2, -8.6, -120, 120, 1.5, 0.003), gravel, false, true)); // crossing behind the launch spot
+
+    // ---- trees ----
+    const bark = std("#ffffff", 1, { map: barkTex() });
+    const leafCols = ["#4f8a3a", "#5c9842", "#44803a", "#6aa24a", "#3f7536"].map((c) => col(c));
+    const leafMat = std("#ffffff", 0.95, { vertexColors: true });
+    function blobGeo(r) {
+      const g = new T.SphereGeometry(r, 20, 14); // indexed, so the crowns shade smoothly instead of in facets
+      const p = g.attributes.position;
+      const v = new T.Vector3();
+      const ph = rnd() * 10;
+      for (let i = 0; i < p.count; i++) {
+        v.fromBufferAttribute(p, i);
+        const n = 1 + 0.12 * Math.sin(v.x * 3.1 + ph) * Math.cos(v.y * 2.7 + ph) + 0.08 * Math.sin(v.z * 4.3 + ph * 2);
+        v.multiplyScalar(n);
+        p.setXYZ(i, v.x, v.y, v.z);
+      }
+      g.computeVertexNormals();
+      return g;
+    }
+    function tree(x, z, s) {
+      const g = new T.Group();
+      const h = (2.6 + rnd() * 1.4) * s;
+      const trunk = mesh(new T.CylinderGeometry(0.13 * s, 0.22 * s, h, 9), bark);
+      trunk.position.y = h / 2;
+      g.add(trunk);
+      const n = 5 + Math.floor(rnd() * 3);
+      const tmpRoot = new T.Group(),
+        parts = [];
+      for (let i = 0; i < n; i++) {
+        const r = (1.1 + rnd() * 0.8) * s;
+        const b = new T.Mesh(blobGeo(r));
+        const c = leafCols[Math.floor(rnd() * leafCols.length)];
+        const a = rnd() * Math.PI * 2,
+          d = i === 0 ? 0 : (0.7 + rnd() * 0.7) * s;
+        b.position.set(Math.cos(a) * d, (i === 0 ? 1.0 : 0.4 + rnd() * 1.4) * s, Math.sin(a) * d);
+        tmpRoot.add(b);
+        parts.push({ mesh: b, color: c, ao: true });
+      }
+      const crown = mesh(mergeMeshes(parts, tmpRoot), leafMat); // one mesh per crown; it still sways as a whole
+      crown.position.y = h;
+      g.add(crown);
+      g.position.set(x, 0, z);
+      g.rotation.y = rnd() * 6.28;
+      scene.add(g);
+      sway.push({ o: crown, ph: rnd() * 6.28, k: 0.6 + rnd() * 0.6 });
+    }
+    // far side of the lane (behind the paths and benches)
+    for (let x = -30; x < 120; x += 6 + rnd() * 5) tree(x, -32 - rnd() * 9, 0.9 + rnd() * 0.5);
+    for (let x = -24; x < 120; x += 9 + rnd() * 7) tree(x, -46 - rnd() * 14, 1.0 + rnd() * 0.6);
+    // beyond the end of the lane
+    for (let z = -46; z < 40; z += 6 + rnd() * 5) tree(95 + rnd() * 14, z, 0.9 + rnd() * 0.6);
+    // behind the launch spot, and far away on the near side (never between the side camera and the lane)
+    for (let z = -56; z < 30; z += 7 + rnd() * 5) tree(-18 - rnd() * 10, z, 0.9 + rnd() * 0.5);
+    for (let x = -20; x < 120; x += 10 + rnd() * 8) tree(x, 70 + rnd() * 25, 1.0 + rnd() * 0.6);
+
+    // hedge behind the benches
+    const hedgeMat = std("#4b7f37", 0.95);
+    for (let x = -6; x < 92; x += 2.2) {
+      const b = mesh(blobGeo(0.9), hedgeMat);
+      b.scale.set(1.5, 0.75, 0.8);
+      b.position.set(x + rnd() * 0.6, 0.55, -29.6 + rnd() * 0.4);
+      scene.add(b);
+    }
+    // flower beds
+    const petals = ["#f2c14e", "#f07167", "#ffffff", "#c77dff"].map((c) => std(c, 0.7));
+    const fGeo = new T.SphereGeometry(0.05, 6, 4);
+    for (let k = 0; k < 6; k++) {
+      const cx = 4 + k * 15 + rnd() * 4,
+        cz = -28.2;
+      for (let i = 0; i < 26; i++) {
+        const f = mesh(fGeo, petals[Math.floor(rnd() * petals.length)], false, false);
+        f.position.set(cx + (rnd() - 0.5) * 2.6, 0.07 + rnd() * 0.08, cz + (rnd() - 0.5) * 0.9);
+        scene.add(f);
+      }
+    }
+
+    // ---- benches facing the lane ----
+    const slat = std("#ffffff", 0.75, { map: woodTex("#a8743f") });
+    const iron = std("#2d3436", 0.55, { metalness: 0.4 });
+    function bench(x, z) {
+      const g = new T.Group();
+      for (let i = 0; i < 3; i++) {
+        const s = mesh(new T.BoxGeometry(1.6, 0.035, 0.11), slat);
+        s.position.set(0, 0.45, -0.13 + i * 0.13);
+        g.add(s);
+      }
+      for (let i = 0; i < 2; i++) {
+        const s = mesh(new T.BoxGeometry(1.6, 0.1, 0.03), slat);
+        s.position.set(0, 0.62 + i * 0.15, -0.23);
+        s.rotation.x = -0.15;
+        g.add(s);
+      }
+      for (const sx of [-0.68, 0.68]) {
+        const leg = mesh(new T.BoxGeometry(0.05, 0.45, 0.4), iron);
+        leg.position.set(sx, 0.225, -0.03);
+        g.add(leg);
+        const back = mesh(new T.BoxGeometry(0.05, 0.45, 0.04), iron);
+        back.position.set(sx, 0.67, -0.25);
+        back.rotation.x = -0.15;
+        g.add(back);
+      }
+      g.position.set(x, 0, z);
+      scene.add(g);
+    }
+    for (const x of [6, 22, 38, 54, 70]) bench(x, -27.6);
+    // lamp posts
+    const lampMat = std("#2f4a3a", 0.5, { metalness: 0.5 });
+    const glass = std("#fff7da", 0.3, { emissive: col("#fff1c4"), emissiveIntensity: 0.25 });
+    for (const x of [-2, 30, 62]) {
+      const g = new T.Group();
+      const pole = mesh(new T.CylinderGeometry(0.05, 0.08, 3.4, 10), lampMat);
+      pole.position.y = 1.7;
+      g.add(pole);
+      const head = mesh(new T.CylinderGeometry(0.16, 0.1, 0.32, 8), glass);
+      head.position.y = 3.55;
+      g.add(head);
+      const cap = mesh(new T.ConeGeometry(0.24, 0.16, 8), lampMat);
+      cap.position.y = 3.78;
+      g.add(cap);
+      g.position.set(x, 0, -27.9);
+      scene.add(g);
+    }
+    // distant hills (soft in the haze)
+    const hillMat = std("#7fa36a", 1);
+    // low, wide and overlapping, so they read as one rolling horizon rather than single domes; a bell-shaped
+    // profile so each hill slopes gently into the ground instead of ending in a steep edge
+    const bellPts = [];
+    for (let i = 0; i <= 16; i++) {
+      const t = i / 16;
+      bellPts.push(new T.Vector2(Math.max(1e-4, t), Math.pow(Math.cos((t * Math.PI) / 2), 2)));
+    }
+    const bellGeo = new T.LatheGeometry(bellPts.reverse(), 32);
+    for (let i = 0; i < 24; i++) {
+      const a = (i / 24) * Math.PI * 2 + rnd() * 0.2,
+        r = 420 + rnd() * 120;
+      const hll = mesh(bellGeo, hillMat, false, false);
+      hll.scale.set(120 + rnd() * 80, 16 + rnd() * 16, 100 + rnd() * 60);
+      hll.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+      scene.add(hll);
+    }
+    // merge the static scenery by material: hundreds of small meshes become a handful
+    scene.updateMatrixWorld(true);
+    const groups = new Map();
+    const crowns = new Set(sway.map((t) => t.o));
+    scene.traverse((o) => {
+      // (each distance board has its own material, so it stays a group of one and is left alone)
+      if (!o.isMesh || crowns.has(o) || o.material === leafMat || o === ground || o.material.isShaderMaterial) return;
+      let gList = groups.get(o.material);
+      if (!gList) groups.set(o.material, (gList = []));
+      gList.push(o);
+    });
+    for (const [mat, list] of groups) {
+      if (list.length < 3) continue;
+      const geo = mergeMeshes(list.map((m) => ({ mesh: m, ao: mat === hedgeMat })), scene);
+      if (mat === hedgeMat) {
+        const c2 = mat.clone();
+        c2.vertexColors = true;
+        list.forEach((m) => m.parent.remove(m));
+        scene.add(mesh(geo, c2, true, true));
+        continue;
+      }
+      geo.deleteAttribute("color");
+      const cast = list[0].castShadow,
+        recv = list[0].receiveShadow;
+      list.forEach((m) => m.parent.remove(m));
+      scene.add(mesh(geo, mat, cast, recv));
+    }
+    return { sway, skyMat };
+  }
+
+  // ---------- windsock ----------
+  function buildWindsock(scene) {
+    const g = new T.Group();
+    const pole = mesh(new T.CylinderGeometry(0.035, 0.045, 3.2, 10), std("#e9ecef", 0.5, { metalness: 0.3 }));
+    pole.position.y = 1.6;
+    g.add(pole);
+    const pivot = new T.Group();
+    pivot.position.y = 3.15;
+    const ring = mesh(new T.TorusGeometry(0.16, 0.012, 6, 20), std("#9aa3ab", 0.4, { metalness: 0.6 }));
+    ring.rotation.y = Math.PI / 2;
+    pivot.add(ring);
+    const sockGeo = new T.CylinderGeometry(0.16, 0.07, 1.1, 20, 6, true);
+    sockGeo.rotateZ(Math.PI / 2); // along -x … +x (top radius at +x side after rotation)
+    sockGeo.translate(0.55, 0, 0);
+    // radius 0.16 at the ring (x=0) narrowing to 0.07 at the tail (x=1.1)
+    const pos = sockGeo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const r = lerp(0.16, 0.07, x / 1.1);
+      const y = pos.getY(i),
+        z = pos.getZ(i);
+      const l = Math.hypot(y, z) || 1;
+      pos.setY(i, (y / l) * r);
+      pos.setZ(i, (z / l) * r);
+    }
+    sockGeo.computeVertexNormals();
+    const sock = mesh(sockGeo, std("#ffffff", 0.8, { map: sockTex(), side: T.DoubleSide }));
+    pivot.add(sock);
+    g.add(pivot);
+    g.position.set(-3.2, 0, -7.4);
+    scene.add(g);
+    return { pivot, sock };
+  }
+
+  // ---------- wind seeds ----------
+  function buildSeeds(scene) {
+    const N = 220;
+    const geo = new T.BufferGeometry();
+    const p = new Float32Array(N * 3);
+    for (let i = 0; i < N; i++) {
+      p[i * 3] = -10 + rnd() * 80;
+      p[i * 3 + 1] = 0.3 + rnd() * 6;
+      p[i * 3 + 2] = -9 + rnd() * 18;
+    }
+    geo.setAttribute("position", new T.BufferAttribute(p, 3));
+    const dot = blobTex((g, w, h) => {
+      const gr = g.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
+      gr.addColorStop(0, "rgba(255,255,255,1)");
+      gr.addColorStop(0.4, "rgba(255,255,255,0.6)");
+      gr.addColorStop(1, "rgba(255,255,255,0)");
+      g.fillStyle = gr;
+      g.fillRect(0, 0, w, h);
+    });
+    const mat = new T.PointsMaterial({ size: 0.07, map: dot, transparent: true, depthWrite: false, opacity: 0.0, sizeAttenuation: true });
+    const pts = new T.Points(geo, mat);
+    pts.frustumCulled = false;
+    scene.add(pts);
+    return { pts, p, N, ph: Array.from({ length: N }, () => rnd() * 6.28) };
+  }
+
+  // =====================================================================================
+  //                                LAUNCHER (the "gun")
+  // origin = where the glider sits on it; +x along the launch track, +y up, +z to the shooter's right
+  // =====================================================================================
+  const GRIP = new T.Vector3(-0.118, -0.092, 0);
+  // left (support) hand under the front of the launcher: where its knuckles sit, and where its thumb tip lies
+  const FORE_K = new T.Vector3(-0.012, -0.066, 0.034),
+    FORE_THUMB = new T.Vector3(0.035, -0.044, -0.032);
+  const TRIG_PAD = new T.Vector3(-0.072, -0.064, 0), // where the index fingertip rests: on the front of the trigger blade
+    THUMB_TIP = new T.Vector3(-0.088, -0.057, -0.03); // the thumb lies along the left side of the frame
+  const GRIP_C = new T.Vector3(-0.101, -0.106, 0), // on the pistol grip's own axis, where the fist closes (below the trigger guard)
+    GRIP_UP = new T.Vector3(0.296, 0.955, 0).normalize(); // the grip's axis (raked back), pointing up into the launcher
+  function buildLauncher() {
+    const g = new T.Group();
+    const frameMat = std("#3b4046", 0.55, { metalness: 0.15 });
+    const frame2 = std("#2b2f34", 0.6, { metalness: 0.15 });
+    const red = std("#cf2a27", 0.42);
+    // launching track the glider's fuselage stick rides on
+    const track = mesh(new T.BoxGeometry(0.31, 0.012, 0.018), frame2);
+    track.position.set(-0.055, -0.0125, 0);
+    g.add(track);
+    // upper frame plate: swept, wide at the back like the reference
+    const plate = extrudeXY(
+      [
+        [0.115, -0.016],
+        [0.115, 0.016],
+        [-0.12, 0.062],
+        [-0.215, 0.07],
+        [-0.215, -0.07],
+        [-0.12, -0.062],
+      ],
+      0.009,
+      0.0015
+    );
+    plate.rotateX(Math.PI / 2);
+    const up = mesh(plate, frameMat);
+    up.position.y = -0.024;
+    g.add(up);
+    const low = mesh(plate.clone(), frame2);
+    low.scale.set(0.82, 1, 0.62);
+    low.position.set(-0.012, -0.041, 0);
+    g.add(low);
+    // spacer between the plates
+    const spacer = mesh(new T.BoxGeometry(0.2, 0.012, 0.022), frame2);
+    spacer.position.set(-0.04, -0.033, 0);
+    g.add(spacer);
+    // red launching arm (spring-loaded slider beside the track)
+    const arm = new T.Group();
+    const armBar = mesh(new T.BoxGeometry(0.13, 0.013, 0.012), red);
+    armBar.position.set(0, 0, 0);
+    arm.add(armBar);
+    const tab = mesh(new T.BoxGeometry(0.014, 0.022, 0.03), red);
+    tab.position.set(0.062, 0.006, -0.012);
+    arm.add(tab);
+    arm.position.set(-0.1, -0.012, 0.017);
+    g.add(arm);
+    // red bumper at the front
+    const bump = mesh(new T.CylinderGeometry(0.016, 0.016, 0.032, 14), red);
+    bump.rotation.z = Math.PI / 2;
+    bump.position.set(0.118, -0.038, 0);
+    g.add(bump);
+    // pistol grip (raked back) and trigger guard
+    const gripGeo = capsule(0.017, 0.016, 0.085, 12);
+    gripGeo.scale(1.05, 1, 0.8);
+    const grip = mesh(gripGeo, frameMat);
+    grip.position.set(-0.112, -0.142, 0);
+    grip.rotation.z = -0.3;
+    g.add(grip);
+    const guard = mesh(new T.TorusGeometry(0.022, 0.0035, 8, 20, Math.PI), frame2);
+    guard.rotation.z = Math.PI;
+    guard.position.set(-0.074, -0.05, 0);
+    g.add(guard);
+    const trigPivot = new T.Group();
+    trigPivot.position.set(-0.078, -0.047, 0);
+    const trig = mesh(new T.BoxGeometry(0.006, 0.026, 0.009), red);
+    trig.position.y = -0.013;
+    trigPivot.add(trig);
+    g.add(trigPivot);
+    // coil spring behind the launching arm: squeezed shorter for a harder launch (follows the Launch force slider)
+    const coilPts = [];
+    for (let i = 0; i <= 180; i++) {
+      const u = i / 180,
+        a = u * Math.PI * 2 * 9;
+      coilPts.push(new T.Vector3(u, Math.cos(a) * 0.0078, Math.sin(a) * 0.0078));
+    }
+    const spring = mesh(new T.TubeGeometry(new T.CatmullRomCurve3(coilPts), 360, 0.0015, 6, false), std("#c4cad1", 0.3, { metalness: 0.85 }));
+    spring.position.set(-0.212, -0.012, 0.017);
+    g.add(spring);
+    return { group: g, arm, trigPivot, spring };
+  }
+
+  // =====================================================================================
+  //                         GLIDER (wooden planks like the reference)
+  // origin = the point the flight model tracks; +x nose, +y up, +z right wing
+  // =====================================================================================
+  function buildGlider() {
+    const g = new T.Group();
+    const wood = std("#ffffff", 0.7, { map: woodTex("#c9a067") });
+    const woodDark = std("#ffffff", 0.7, { map: woodTex("#b88a52") });
+    const stick = mesh(new T.BoxGeometry(0.4, 0.012, 0.012), woodDark);
+    stick.position.set(-0.07, 0, 0);
+    g.add(stick);
+    const wings = [];
+    for (const side of [-1, 1]) {
+      const pivot = new T.Group();
+      pivot.position.set(-0.004, 0.0085, 0);
+      const panel = mesh(new T.BoxGeometry(0.115, 0.0045, 0.182), wood);
+      panel.position.z = side * 0.091;
+      pivot.add(panel);
+      g.add(pivot);
+      wings.push({ pivot, side });
+    }
+    const tail = mesh(new T.BoxGeometry(0.056, 0.0035, 0.17), wood);
+    tail.position.set(-0.235, 0.0078, 0);
+    g.add(tail);
+    const fin = mesh(
+      extrudeXY(
+        [
+          [-0.27, 0],
+          [-0.212, 0],
+          [-0.247, 0.072],
+          [-0.268, 0.072],
+        ],
+        0.0035
+      ),
+      wood
+    );
+    fin.position.y = 0.0095;
+    g.add(fin);
+    // green clay weight that sets the centre of gravity
+    const wGeo = new T.SphereGeometry(0.0155, 16, 12);
+    wGeo.scale(1.25, 1, 1);
+    const weight = mesh(wGeo, std("#3fa34d", 0.55));
+    g.add(weight);
+    return { group: g, wings, weight };
+  }
+  const WEIGHT_X = { nose: 0.126, balanced: 0.088, tail: -0.13 };
+  const DIHEDRAL = { dihedral: 9, flat: 0, anhedral: -9 };
+
+  // =====================================================================================
+  //                                       PERSON
+  // stands behind the launch spot facing +x (downrange); +z is their right
+  // =====================================================================================
+  function buildPerson() {
+    const g = new T.Group();
+    const skin = std("#d9a47e", 0.6);
+    const tee = std("#e8672b", 0.82);
+    const jeans = std("#36527e", 0.86);
+    const shoe = std("#f3f4f6", 0.55);
+    const sole = std("#7d848b", 0.8);
+    const hair = std("#3a2a20", 0.85);
+    const dark = std("#1c1c1c", 0.4);
+    const lip = std("#a8573f", 0.6);
+    // every body cross-section is an ellipse: depth (front-back, x) = DX x width (side to side, z), so pieces that
+    // nest inside each other (jeans inside the shirt) stay nested all the way round
+    const DX = 0.6;
+    const lathe = (pts, seg = 36) => {
+      const geo = new T.LatheGeometry(pts.map(([r, y]) => new T.Vector2(Math.max(1e-4, r), y)), seg);
+      geo.scale(DX, 1, 1);
+      geo.computeVertexNormals();
+      return geo;
+    };
+    const HIP_Y = 0.91;
+    // jeans: the pelvis, from the crotch up to under the shirt (always narrower than the shirt where they overlap)
+    const pelvis = mesh(
+      lathe([
+        [0, -0.14],
+        [0.07, -0.137],
+        [0.118, -0.12],
+        [0.146, -0.09],
+        [0.153, -0.045],
+        [0.149, 0.03],
+        [0.136, 0.07],
+        [0, 0.076],
+      ]),
+      jeans
+    );
+    pelvis.position.y = HIP_Y;
+    g.add(pelvis);
+
+    // torso (T-shirt) turns and leans at the hips
+    const torso = new T.Group();
+    torso.position.y = HIP_Y;
+    torso.rotation.order = "YZX";
+    g.add(torso);
+    torso.add(
+      mesh(
+        lathe([
+          [0, -0.08],
+          [0.171, -0.077],
+          [0.17, -0.03],
+          [0.162, 0.06],
+          [0.155, 0.14],
+          [0.164, 0.25],
+          [0.173, 0.34],
+          [0.175, 0.4],
+          [0.166, 0.45],
+          [0.13, 0.49],
+          [0.075, 0.515],
+          [0, 0.52],
+        ]),
+        tee
+      )
+    );
+    const neck = mesh(capsule(0.053, 0.05, 0.08, 16), skin);
+    neck.position.y = 0.47;
+    torso.add(neck);
+
+    // head
+    const head = new T.Group();
+    head.position.set(0.008, 0.68, 0);
+    head.rotation.order = "YZX";
+    torso.add(head);
+    const skull = new T.SphereGeometry(0.1, 32, 24);
+    skull.scale(0.96, 1.1, 0.86);
+    head.add(mesh(skull, skin));
+    const nose = mesh(new T.SphereGeometry(0.016, 12, 10), skin);
+    nose.scale.set(1, 1.3, 0.8);
+    nose.position.set(0.096, -0.012, 0);
+    head.add(nose);
+    const mouth = mesh(new T.BoxGeometry(0.006, 0.006, 0.032), lip, false, false);
+    mouth.position.set(0.08, -0.056, 0);
+    head.add(mouth);
+    for (const s of [-1, 1]) {
+      const ear = mesh(new T.SphereGeometry(0.022, 12, 10), skin);
+      ear.scale.set(0.55, 1, 0.45);
+      ear.position.set(-0.006, -0.006, s * 0.087);
+      head.add(ear);
+      const eye = mesh(new T.SphereGeometry(0.0105, 10, 8), dark, false, false);
+      eye.position.set(0.084, 0.016, s * 0.031);
+      head.add(eye);
+      const brow = mesh(new T.BoxGeometry(0.008, 0.006, 0.03), hair, false, false);
+      brow.position.set(0.09, 0.04, s * 0.032);
+      brow.rotation.x = s * 0.12;
+      head.add(brow);
+    }
+    // short hair over the top and back of the head, down to the nape
+    const hairGeo = new T.SphereGeometry(0.104, 32, 16, 0, Math.PI * 2, 0, Math.PI * 0.5);
+    hairGeo.scale(0.98, 1.08, 0.92);
+    const hairM = mesh(hairGeo, hair);
+    hairM.rotation.z = 0.36;
+    hairM.position.set(-0.006, 0.012, 0);
+    head.add(hairM);
+    const napeGeo = new T.SphereGeometry(0.09, 24, 16);
+    napeGeo.scale(0.8, 0.95, 0.95);
+    const nape = mesh(napeGeo, hair);
+    nape.position.set(-0.03, 0.004, 0);
+    head.add(nape);
+
+    // arms: upper arm + forearm + hand, posed every frame by a two-bone solver. The shoulder joint sits outside
+    // the chest (SH_Z), so arms hanging down or moving across clear the body; the sleeve's round end is the shoulder.
+    const L1 = 0.28,
+      L2 = 0.25,
+      SH_Y = 0.415,
+      SH_Z = 0.188;
+    function makeArm(side) {
+      const up = new T.Group();
+      up.add(mesh(capsule(0.043, 0.036, L1, 18), skin));
+      up.add(mesh(capsule(0.053, 0.048, 0.12, 18), tee));
+      const fore = new T.Group();
+      fore.add(mesh(capsule(0.036, 0.029, L2, 18), skin));
+      // hand: a palm, four fingers of three jointed segments and a two-segment thumb, posed each frame (poseHand).
+      // Hand frame: +y from the wrist to the knuckles, +x out of the palm, z across the knuckles; thumb on the -side*z edge.
+      const hand = new T.Group();
+      const pg = capsule(0.027, 0.025, 0.046, 16);
+      pg.scale(0.72, 1, 1.38);
+      const palm = mesh(pg, skin);
+      palm.position.y = 0.014;
+      hand.add(palm);
+      const joints = [];
+      const FZ = [0.026, 0.009, -0.008, -0.024],
+        FL = [1, 1.08, 1.02, 0.82];
+      for (let i = 0; i < 4; i++) {
+        const k = FL[i],
+          r = i === 3 ? 0.0088 : 0.0102;
+        const l1 = 0.03 * k,
+          l2 = 0.019 * k,
+          l3 = 0.016 * k;
+        const j0 = new T.Group();
+        j0.position.set(0.003, i === 3 ? 0.071 : 0.077, -side * FZ[i]);
+        j0.add(mesh(capsule(r, r * 0.96, l1, 10), skin, false)); // fingers: too small to need their own shadow
+        const j1 = new T.Group();
+        j1.position.y = l1;
+        j1.add(mesh(capsule(r * 0.96, r * 0.92, l2, 10), skin, false));
+        j0.add(j1);
+        const j2 = new T.Group();
+        j2.position.y = l2;
+        j2.add(mesh(capsule(r * 0.92, r * 0.84, l3, 10), skin, false));
+        j1.add(j2);
+        hand.add(j0);
+        joints.push([j0, j1, j2, l1, l2, l3]);
+      }
+      const t0 = new T.Group();
+      t0.position.set(0.01, 0.018, -side * 0.03);
+      t0.add(mesh(capsule(0.0128, 0.0115, 0.032, 10), skin, false));
+      const t1 = new T.Group();
+      t1.position.y = 0.032;
+      t1.add(mesh(capsule(0.0115, 0.0096, 0.025, 10), skin, false));
+      t0.add(t1);
+      hand.add(t0);
+      g.add(up, fore, hand);
+      return { up, fore, hand, side, joints, thumb: [t0, t1] };
+    }
+    const arms = { r: makeArm(1), l: makeArm(-1) };
+
+    // legs: the thighs start inside the pelvis (jeans on jeans, so no seam shows)
+    const TH = 0.39,
+      SHN = 0.38;
+    const legs = [];
+    for (const side of [-1, 1]) {
+      const th = new T.Group();
+      th.add(mesh(capsule(0.077, 0.062, TH, 20), jeans)); // hip joint z (0.08) + radius stays inside the shirt hem
+      const sh = new T.Group();
+      sh.add(mesh(capsule(0.06, 0.048, SHN, 20), jeans));
+      const foot = new T.Group();
+      // trainer: a rounded upper on a thin grey sole, toes along +x; the ankle sits in its top
+      const up = capsule(0.047, 0.05, 0.16, 16);
+      up.rotateZ(-Math.PI / 2);
+      up.scale(1, 0.72, 1.08);
+      const s1 = mesh(up, shoe);
+      s1.position.set(-0.06, -0.038, 0);
+      foot.add(s1);
+      const so = capsule(0.049, 0.052, 0.16, 16);
+      so.rotateZ(-Math.PI / 2);
+      so.scale(1, 0.26, 1.1);
+      const s2 = mesh(so, sole);
+      s2.position.set(-0.06, -0.064, 0);
+      foot.add(s2);
+      g.add(th, sh, foot);
+      legs.push({ th, sh, foot, side });
+    }
+    return { group: g, torso, head, arms, legs, L1, L2, SH_Y, SH_Z, HIP_Y, TH, SHN };
+  }
+
+  // two-bone solve: shoulder S, wrist W (lengths a, b), elbow pushed towards pole
+  const _u = new T.Vector3(),
+    _v = new T.Vector3(),
+    _e = new T.Vector3();
+  function solve2(S, W, a, b, pole, outE) {
+    _u.subVectors(W, S);
+    let d = _u.length();
+    const dMax = a + b - 1e-4;
+    if (d > dMax) {
+      _u.multiplyScalar(dMax / d);
+      W.copy(S).add(_u);
+      d = dMax;
+    }
+    _u.normalize();
+    const x = (a * a - b * b + d * d) / (2 * d);
+    const h = Math.sqrt(Math.max(0, a * a - x * x));
+    _v.copy(pole).addScaledVector(_u, -pole.dot(_u)).normalize();
+    outE.copy(S).addScaledVector(_u, x).addScaledVector(_v, h);
+    return outE;
+  }
+  function segment(obj, A, B) {
+    obj.position.copy(A);
+    _e.subVectors(B, A).normalize();
+    obj.quaternion.setFromUnitVectors(UP, _e);
+  }
+  // point a finger of up to three segments (lengths l1, l2, l3) so its tip reaches T (in the hand's own space), curling the
+  // joints evenly towards the palm (+x of the hand) by at most maxBend; out of reach, it points straight at T
+  const _cu = new T.Vector3(),
+    _cv = new T.Vector3(),
+    _cw = new T.Vector3(),
+    _cz = new T.Vector3(),
+    _cm = new T.Matrix4();
+  function aimChain(j0, j1, j2, l1, l2, l3, Tl, maxBend = 1.7) {
+    const D = _cu.copy(Tl).sub(j0.position);
+    const d = D.length();
+    D.normalize();
+    const tip = (b) => {
+      const px = l1 + l2 * Math.cos(b) + l3 * Math.cos(2 * b),
+        py = l2 * Math.sin(b) + l3 * Math.sin(2 * b);
+      return [Math.hypot(px, py), Math.atan2(py, px)];
+    };
+    // a target closer than the bent finger can reach is passed through slightly rather than looping the finger round
+    let lo = 0,
+      hi = maxBend;
+    if (tip(0)[0] <= d) hi = 0;
+    else if (tip(maxBend)[0] >= d) lo = maxBend;
+    else
+      for (let k = 0; k < 18; k++) {
+        const m = (lo + hi) / 2;
+        if (tip(m)[0] > d) lo = m;
+        else hi = m;
+      }
+    const b = hi,
+      phi = tip(b)[1];
+    _cw.set(1, 0, 0).addScaledVector(D, -D.x);
+    if (_cw.lengthSq() < 1e-8) _cw.set(0, 0, 1);
+    _cw.normalize();
+    const u = _cv.copy(D).multiplyScalar(Math.cos(phi)).addScaledVector(_cw, -Math.sin(phi));
+    const v = _cz.copy(D).multiplyScalar(Math.sin(phi)).addScaledVector(_cw, Math.cos(phi));
+    j0.quaternion.setFromRotationMatrix(_cm.makeBasis(v, u, new T.Vector3().crossVectors(v, u)));
+    j1.rotation.set(0, 0, -b);
+    if (j2) j2.rotation.set(0, 0, -b);
+  }
+  // curl the fingers and thumb: g = 1 a closed grip, 0 a relaxed open hand
+  const _tv = new T.Vector3();
+  function poseHand(a, g) {
+    const c1 = lerp(0.28, 1.25, g),
+      c2 = lerp(0.35, 1.5, g),
+      c3 = lerp(0.22, 1.0, g);
+    a.joints.forEach(([j0, j1, j2], i) => {
+      j0.rotation.set(0, 0, -c1 * (1 + 0.05 * i));
+      j1.rotation.z = -c2;
+      j2.rotation.z = -c3;
+    });
+    const [t0, t1] = a.thumb,
+      s = a.side;
+    // relaxed: along the side of the hand; closed: forward along the side of what it holds (not over the top)
+    _tv.set(lerp(0.3, 0.5, g), 0.85, -s * lerp(0.42, 0.04, g)).normalize();
+    t0.quaternion.setFromUnitVectors(UP, _tv);
+    t1.rotation.set(s * 0.18 * g, 0, -lerp(0.15, 0.3, g));
+  }
+
+  // =====================================================================================
+  //                                     CONTROLLER
+  // =====================================================================================
+  function create(host, cb) {
+    seed = 7;
+    const scene = new T.Scene();
+    scene.fog = new T.Fog(col(FOG_HEX), 120, 560);
+    const renderer = new T.WebGLRenderer({ antialias: true, alpha: false });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.outputEncoding = T.sRGBEncoding;
+    renderer.toneMapping = T.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = T.PCFSoftShadowMap;
+    renderer.setScissorTest(true);
+    const gl = renderer.domElement;
+    gl.className = "cg3d-gl";
+    host.appendChild(gl);
+    const ov = document.createElement("canvas");
+    ov.className = "cg3d-ov";
+    host.appendChild(ov);
+    const og = ov.getContext("2d");
+
+    // lights: soft light from the whole sky (an environment map made from the sky and a grass-coloured ground,
+    // like the RC Plane sim), a little hemisphere fill, and the sun for shape and shadows
+    scene.add(new T.HemisphereLight(col("#dcefff"), col("#6f8f55"), 0.32));
+    const sun = new T.DirectionalLight(col("#fff3df"), 1.45);
+    sun.position.set(-26, 44, 30);
+    sun.target.position.set(22, 0, -8);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    const sc = sun.shadow.camera;
+    sc.left = -42;
+    sc.right = 42;
+    sc.top = 46;
+    sc.bottom = -46;
+    sc.near = 5;
+    sc.far = 140;
+    sun.shadow.bias = -0.0004;
+    sun.shadow.normalBias = 0.02;
+    scene.add(sun, sun.target);
+
+    const park = buildPark(scene);
+    {
+      const pmrem = new T.PMREMGenerator(renderer);
+      const envScene = new T.Scene();
+      envScene.add(new T.Mesh(new T.SphereGeometry(100, 32, 16), park.skyMat));
+      const eg = new T.Mesh(new T.CircleGeometry(100, 32), new T.MeshBasicMaterial({ color: col("#5d8a45") }));
+      eg.rotation.x = -Math.PI / 2;
+      eg.position.y = -3;
+      envScene.add(eg);
+      scene.environment = pmrem.fromScene(envScene, 0.04).texture;
+      scene.traverse((o) => {
+        if (o.material && o.material.isMeshStandardMaterial) o.material.envMapIntensity = 0.85;
+      });
+      pmrem.dispose();
+    }
+    renderer.shadowMap.autoUpdate = false;
+    const sock = buildWindsock(scene);
+    const seeds = buildSeeds(scene);
+    const L = buildLauncher();
+    const G = buildGlider();
+    const P = buildPerson();
+    scene.add(L.group, G.group, P.group);
+    const PX = -0.45; // where the person stands: close enough for the left hand to reach the front of the launcher
+    P.group.position.set(PX, 0, 0);
+    // landing flags: one for each landing, kept for up to FLAG_MAX flights, then a fresh set starts
+    const FLAG_MAX = 5;
+    const flagPoleGeo = new T.CylinderGeometry(0.012, 0.012, 0.9, 8);
+    const flagClothGeo = extrudeXY([[0, 0], [0.3, -0.08], [0, -0.16]], 0.004);
+    const flagPoleMat = std("#d9dde1", 0.5);
+    const flags = [];
+    for (let i = 0; i < FLAG_MAX; i++) {
+      const fg = new T.Group();
+      const fp = mesh(flagPoleGeo, flagPoleMat);
+      fp.position.y = 0.45;
+      fg.add(fp);
+      const fm = std("#0ca30c", 0.7, { side: T.DoubleSide });
+      const fc = mesh(flagClothGeo, fm);
+      fc.position.set(0.01, 0.9, 0);
+      fg.add(fc);
+      fg.visible = false;
+      scene.add(fg);
+      flags.push({ g: fg, mat: fm });
+    }
+    // trail of the flight in the chase view
+    const trailGeo = new T.BufferGeometry();
+    const trailPos = new Float32Array(3 * 4000);
+    trailGeo.setAttribute("position", new T.BufferAttribute(trailPos, 3));
+    trailGeo.setDrawRange(0, 0);
+    const trail = new T.Line(trailGeo, new T.LineBasicMaterial({ color: col("#17293b"), transparent: true, opacity: 0.35 }));
+    trail.frustumCulled = false;
+    scene.add(trail);
+
+    const camS = new T.PerspectiveCamera(16, 2, 0.5, 3000); // long lens: a true side elevation of the range
+    const camC = new T.PerspectiveCamera(52, 2, 0.03, 2500);
+
+    // ---------------- view state ----------------
+    const views = {
+      side: { cam: camS, az: 0, el: 0.12, zoom: 1, zoomT: 1, anchor: null, pan: new T.Vector3(), look: new T.Vector3(13, 4, 0), rect: { x: 0, y: 0, w: 1, h: 1 }, used: false },
+      chase: { cam: camC, az: 0, el: 0, zoom: 1, zoomT: 1, anchor: null, pan: new T.Vector3(), look: new T.Vector3(0, LAUNCH_H, 0), rect: { x: 0, y: 0, w: 1, h: 1 }, used: false },
+    };
+    const sideFit = { x0: -4, x1: 30, y0: -0.6, y1: 9 };
+    const sideCur = { tx: 13, ty: 4, d: 30, init: false };
+    const sideLook = new T.Vector3(13, 4, 0);
+    const dbgCam = { on: false, p: new T.Vector3(), t: new T.Vector3() }; // for automated render checks only
+    const chase = { t: new T.Vector3(0, LAUNCH_H, 0), az: 0.7, el: 0.27, dist: 1.9, init: false, yaw: 0 };
+    // zoom range per view (camera distance = fitted distance x zoom) and the views' arrangement
+    const ZMIN = { side: 0.03, chase: 0.12 },
+      ZMAX = { side: 4, chase: 25 };
+    const chaseLook = new T.Vector3();
+    let layout = "stack";
+    try {
+      if (window.localStorage && localStorage.getItem("cg3d-layout") === "row") layout = "row";
+    } catch (e) {}
+
+    // ---------------- DOM tools ----------------
+    const style = document.createElement("style");
+    style.textContent =
+      ".cg3d-gl,.cg3d-ov{position:absolute;left:0;top:0;width:100%;height:100%;display:block;border-radius:6px}" +
+      ".cg3d-gl{touch-action:none;cursor:grab}.cg3d-gl.drag{cursor:grabbing}.cg3d-ov{pointer-events:none}" +
+      ".cg3d-tools{position:absolute;display:flex;gap:6px;z-index:2}" +
+      ".cg3d-tools button{width:30px;height:30px;border-radius:7px;border:1px solid rgba(23,41,59,.18);background:rgba(252,253,254,.92);color:#17293b;font:700 16px/1 'Rajdhani','Segoe UI',sans-serif;cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 3px rgba(23,41,59,.12)}" +
+      ".cg3d-tools button:hover{border-color:#2a78d6;color:#2a78d6}.cg3d-tools button:focus-visible{outline:2px solid #2a78d6;outline-offset:1px}" +
+      ".cg3d-tools button.wide{width:auto;padding:0 9px;font-size:12px;letter-spacing:.04em;white-space:nowrap}" +
+      ".cg3d-tools button:disabled{opacity:.45;cursor:default}" +
+      ".cg3d-flags{align-items:center}.cg3d-flags span{height:30px;display:flex;align-items:center;padding:0 9px;border-radius:7px;background:rgba(252,253,254,.92);border:1px solid rgba(23,41,59,.18);color:#17293b;font:700 12px/1 'Rajdhani','Segoe UI',sans-serif;letter-spacing:.04em;white-space:nowrap}";
+    host.appendChild(style);
+    function tools(name) {
+      const d = document.createElement("div");
+      d.className = "cg3d-tools";
+      const mk = (txt, title, fn, wide) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.textContent = txt;
+        b.title = title;
+        b.setAttribute("aria-label", title);
+        if (wide) b.className = "wide";
+        b.addEventListener("click", (e) => {
+          e.stopPropagation();
+          fn();
+        });
+        d.appendChild(b);
+        return b;
+      };
+      const v = views[name];
+      mk("−", "Zoom out", () => zoomAt(name, 1.2));
+      mk("+", "Zoom in", () => zoomAt(name, 1 / 1.2));
+      mk("Reset view", "Reset view", () => {
+        v.used = true;
+        v.az = 0;
+        v.el = name === "side" ? 0.12 : 0;
+        v.zoom = v.zoomT = 1;
+        v.anchor = null;
+        v.pan.set(0, 0, 0);
+      }, true);
+      if (name === "side")
+        d.layoutBtn = mk("", "Arrange the two views", () => {
+          layout = layout === "row" ? "stack" : "row";
+          try {
+            localStorage.setItem("cg3d-layout", layout);
+          } catch (e) {}
+          resize();
+        }, true);
+      host.appendChild(d);
+      return d;
+    }
+    const toolS = tools("side"),
+      toolC = tools("chase");
+    // landing flags: count and a button to clear them
+    const flagUI = document.createElement("div");
+    flagUI.className = "cg3d-tools cg3d-flags";
+    const flagTxt = document.createElement("span");
+    const flagBtn = document.createElement("button");
+    flagBtn.type = "button";
+    flagBtn.className = "wide";
+    flagBtn.textContent = "Clear flags";
+    flagBtn.title = "Clear the landing flags and start the count again";
+    flagBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      st.marks = [];
+      updFlagUI();
+    });
+    flagUI.append(flagTxt, flagBtn);
+    flagUI.style.display = "none";
+    host.appendChild(flagUI);
+    function updFlagUI() {
+      const n = st.marks.length;
+      flagUI.style.display = n ? "flex" : "none";
+      flagTxt.textContent = `Flags ${n}/${FLAG_MAX}`;
+      flagTxt.title = n >= FLAG_MAX ? "All 5 flags are in: the next launch clears them and starts a new set" : `Up to ${FLAG_MAX} landing flags are kept`;
+    }
+
+    // ---------------- camera moves: orbit, pan, zoom at the pointer ----------------
+    function viewAt(x, y) {
+      for (const name of ["side", "chase"]) {
+        const r = views[name].rect;
+        if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return name;
+      }
+      const rs = views.side.rect;
+      return layout === "row" && W >= 640 ? (x < rs.x + rs.w ? "side" : "chase") : y < rs.y + rs.h ? "side" : "chase";
+    }
+    // zoom by factor (<1 = in). The change is eased over a fraction of a second (stepZoom). The side view closes in on
+    // the point under (px, py); the chase view always zooms on the glider it follows; no point = the view's centre.
+    function zoomAt(name, factor, px, py) {
+      const v = views[name],
+        cam = v.cam,
+        rc = v.rect;
+      const z1 = clamp(v.zoomT * factor, ZMIN[name], ZMAX[name]);
+      v.used = true;
+      if (Math.abs(z1 / v.zoomT - 1) < 1e-6) return;
+      v.zoomT = z1;
+      v.anchor = null;
+      if (px != null && name === "side") {
+        const nx = ((px - rc.x) / rc.w) * 2 - 1,
+          ny = 1 - ((py - rc.y) / rc.h) * 2;
+        const dir = new T.Vector3(nx, ny, 0.5).unproject(cam).sub(cam.position).normalize();
+        // the thing under the pointer (ground, tree, person ...); if it is only sky, a point as far away as the view's centre
+        let P = null;
+        rayc.set(cam.position, dir);
+        rayc.camera = cam; // needed for the park's sprites
+        rayc.far = 2000;
+        for (const h of rayc.intersectObjects(scene.children, true)) {
+          let shown = true;
+          for (let ob = h.object; ob; ob = ob.parent) if (!ob.visible) shown = false;
+          if (h.object.isMesh && shown && !(h.object.material && h.object.material.isShaderMaterial)) {
+            P = h.point.clone();
+            break;
+          }
+        }
+        if (!P) {
+          const fwd = new T.Vector3();
+          cam.getWorldDirection(fwd);
+          const depth = v.look.clone().sub(cam.position).dot(fwd);
+          P = cam.position.clone().addScaledVector(dir, depth / Math.max(0.05, dir.dot(fwd)));
+        }
+        // a point far beyond the view's centre (the tree line behind the range) would drag the view away: keep it near
+        const far = 0.6 * cam.position.distanceTo(v.look);
+        if (P.distanceTo(v.look) > far) P.sub(v.look).setLength(far).add(v.look);
+        v.lastP = P.clone();
+        v.anchor = P;
+      }
+    }
+    // ease each view's zoom towards its target; moving the orbit centre towards the anchor by (1 - ratio) at each
+    // step keeps the anchor on the same screen point while the camera closes in
+    const _za = new T.Vector3();
+    function stepZoom(dt) {
+      for (const name of ["side", "chase"]) {
+        const v = views[name];
+        if (Math.abs(v.zoom / v.zoomT - 1) < 1e-4) {
+          if (v.zoom !== v.zoomT && v.anchor) v.pan.addScaledVector(_za.copy(v.anchor).sub(v.look), 1 - v.zoomT / v.zoom);
+          v.zoom = v.zoomT;
+          v.anchor = null;
+          continue;
+        }
+        const z1 = Math.exp(lerp(Math.log(v.zoom), Math.log(v.zoomT), 1 - Math.exp(-dt * 9)));
+        if (v.anchor) v.pan.addScaledVector(_za.copy(v.anchor).sub(v.look), 1 - z1 / v.zoom);
+        v.zoom = z1;
+      }
+    }
+    const rayc = new T.Raycaster();
+    // move the view sideways / up and down by a screen drag of (dx, dy) pixels
+    function panBy(name, dx, dy) {
+      const v = views[name],
+        cam = v.cam;
+      const d = cam.position.distanceTo(v.look);
+      const wpp = (2 * d * Math.tan((cam.fov * D2R) / 2)) / Math.max(1, v.rect.h);
+      const right = new T.Vector3().setFromMatrixColumn(cam.matrixWorld, 0);
+      const upv = new T.Vector3().setFromMatrixColumn(cam.matrixWorld, 1);
+      v.pan.addScaledVector(right, -dx * wpp).addScaledVector(upv, dy * wpp);
+      v.pan.clampLength(0, 400);
+      v.used = true;
+    }
+
+    // ---------------- pointer: drag to orbit, right-drag / shift-drag / two fingers to pan, wheel / pinch to zoom ----------------
+    const ptrs = new Map();
+    let dragView = null,
+      dragMode = "orbit",
+      pinch = null;
+    const local = (e) => {
+      const r = gl.getBoundingClientRect();
+      return { x: e.clientX - r.left, y: e.clientY - r.top };
+    };
+    gl.addEventListener("contextmenu", (e) => e.preventDefault());
+    gl.addEventListener("pointerdown", (e) => {
+      const q = local(e);
+      ptrs.set(e.pointerId, q);
+      if (ptrs.size === 1) {
+        dragView = viewAt(q.x, q.y);
+        dragMode = e.button === 2 || e.button === 1 || e.shiftKey || e.ctrlKey || e.metaKey ? "pan" : "orbit";
+      }
+      if (ptrs.size === 2) {
+        const [a, b] = [...ptrs.values()];
+        pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
+      }
+      try {
+        gl.setPointerCapture(e.pointerId);
+      } catch (err) {}
+      gl.classList.add("drag");
+    });
+    gl.addEventListener("pointermove", (e) => {
+      const p = ptrs.get(e.pointerId);
+      if (!p || !dragView) return;
+      const q = local(e);
+      const dx = q.x - p.x,
+        dy = q.y - p.y;
+      p.x = q.x;
+      p.y = q.y;
+      const v = views[dragView];
+      if (ptrs.size >= 2) {
+        // two fingers: pinch to zoom at the middle of the fingers, move them together to pan
+        const [a, b] = [...ptrs.values()];
+        const d = Math.hypot(a.x - b.x, a.y - b.y),
+          mx = (a.x + b.x) / 2,
+          my = (a.y + b.y) / 2;
+        if (pinch && pinch.d > 0 && d > 0) {
+          zoomAt(dragView, pinch.d / d, mx, my);
+          panBy(dragView, mx - pinch.mx, my - pinch.my);
+        }
+        pinch = { d, mx, my };
+        return;
+      }
+      if (dragMode === "pan") panBy(dragView, dx, dy);
+      else {
+        v.az -= dx * 0.006;
+        v.el = clamp(v.el + dy * 0.005, dragView === "side" ? -0.02 : -0.7, dragView === "side" ? 1.5 : 1.3);
+        v.used = true;
+      }
+    });
+    const up = (e) => {
+      ptrs.delete(e.pointerId);
+      if (ptrs.size < 2) pinch = null;
+      if (!ptrs.size) {
+        dragView = null;
+        gl.classList.remove("drag");
+      }
+    };
+    gl.addEventListener("pointerup", up);
+    gl.addEventListener("pointercancel", up);
+    gl.addEventListener(
+      "wheel",
+      (e) => {
+        e.preventDefault();
+        const q = local(e);
+        const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+        zoomAt(viewAt(q.x, q.y), Math.exp(clamp(dy, -100, 100) * 0.0009), q.x, q.y); // about 9% a wheel notch
+      },
+      { passive: false }
+    );
+
+    // ---------------- sizing ----------------
+    let W = 1,
+      H = 1;
+    function resize() {
+      W = Math.max(1, host.clientWidth);
+      H = Math.max(1, host.clientHeight);
+      renderer.setSize(W, H, false);
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      ov.width = Math.round(W * dpr);
+      ov.height = Math.round(H * dpr);
+      og.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const gap = 8;
+      // stacked (side view on top) or side by side; side by side needs room, so a narrow screen always stacks
+      const canRow = W >= 640;
+      if (layout === "row" && canRow) {
+        const ws = Math.round((W - gap) / 2);
+        views.side.rect = { x: 0, y: 0, w: ws, h: H };
+        views.chase.rect = { x: ws + gap, y: 0, w: W - ws - gap, h: H };
+      } else {
+        const hs = Math.round((H - gap) * 0.56);
+        views.side.rect = { x: 0, y: 0, w: W, h: hs };
+        views.chase.rect = { x: 0, y: hs + gap, w: W, h: H - hs - gap };
+      }
+      const rs = views.side.rect,
+        rc = views.chase.rect;
+      camS.aspect = rs.w / Math.max(1, rs.h);
+      camS.updateProjectionMatrix();
+      camC.aspect = rc.w / Math.max(1, rc.h);
+      camC.updateProjectionMatrix();
+      toolS.style.right = W - (rs.x + rs.w) + 10 + "px";
+      toolS.style.top = rs.y + rs.h - 40 + "px";
+      toolC.style.right = W - (rc.x + rc.w) + 10 + "px";
+      toolC.style.top = rc.y + rc.h - 40 + "px";
+      const lb = toolS.layoutBtn;
+      lb.textContent = layout === "row" && canRow ? "⇅ Stacked" : "⇆ Side by side";
+      lb.disabled = !canRow;
+      lb.title = canRow ? (layout === "row" ? "Show the views one above the other" : "Show the views side by side") : "Widen the window to show the views side by side";
+      lb.setAttribute("aria-label", lb.title);
+      flagUI.style.left = rs.x + 10 + "px";
+      flagUI.style.top = rs.y + 58 + "px";
+    }
+    const ro = new ResizeObserver(resize);
+    ro.observe(host);
+    resize();
+    // build every material's shader now, hidden objects included (flag, glider), so nothing stutters the first
+    // time it comes into view: at the first launch, at touchdown or when the flag goes in
+    {
+      const hidden = [];
+      scene.traverse((o) => {
+        if (!o.visible) {
+          hidden.push(o);
+          o.visible = true;
+        }
+      });
+      camS.position.set(13, 4, 60);
+      camS.lookAt(13, 4, 0);
+      camC.position.set(-2, 1.6, 1.5);
+      camC.lookAt(0, 1.2, 0);
+      renderer.compile(scene, camS);
+      renderer.compile(scene, camC);
+      hidden.forEach((o) => (o.visible = false));
+    }
+
+    // ---------------- state from React ----------------
+    const st = {
+      settings: null,
+      result: null,
+      phase: "idle",
+      // flight timeline (ms clock)
+      launchAt: 0, // when Launch was pressed
+      fireAt: 0, // when the trigger released the arm
+      flying: false,
+      done: false,
+      lastSent: -10,
+      rest: 0, // 0 = aiming, 1 = launcher lowered to the hip
+      cock: 0, // launching arm: 0 cocked, 1 fired forward
+      squeeze: 0,
+      landAt: 0, // when the glider came to rest (ms clock)
+      appearAt: 0, // when a fresh glider was put on the launcher
+      marks: [], // landing flags: { x, z, landing, dist, at }
+      marked: true, // this flight's flag is already in
+    };
+    const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    function applySettings(s) {
+      for (const w of G.wings) w.pivot.rotation.x = -w.side * DIHEDRAL[s.wingType] * D2R;
+      G.weight.position.set(WEIGHT_X[s.cg], 0.0, 0);
+    }
+    function update(s, r, phase) {
+      st.settings = s;
+      applySettings(s);
+      if (phase === "flying" && r && r !== st.result) {
+        st.result = r;
+        st.phase = "flying";
+        st.launchAt = performance.now();
+        st.fireAt = 0;
+        st.flying = true;
+        st.done = false;
+        st.lastSent = -10;
+        st.landAt = 0;
+        trailGeo.setDrawRange(0, 0);
+        if (st.marks.length >= FLAG_MAX) st.marks = []; // a full set of flags: this flight starts a new one
+        st.marked = false;
+        updFlagUI();
+        if (reduced) {
+          st.fireAt = performance.now() - r.duration * 1000 - 1000;
+          st.rest = 1;
+        }
+      } else if (phase === "idle") {
+        st.result = null;
+        st.phase = "idle";
+        st.flying = false;
+        st.done = false;
+        st.landAt = 0;
+        st.marked = true;
+        trailGeo.setDrawRange(0, 0);
+      } else if (phase === "landed" && r) {
+        st.result = r;
+        st.phase = "landed";
+        if (!st.fireAt) st.fireAt = performance.now() - r.duration * 1000 - 1000;
+        if (!st.landAt) st.landAt = performance.now() - (reduced ? 5000 : 0);
+      }
+    }
+
+    // frame of the flight at time t (seconds since the trigger), interpolated
+    const F = { x: 0, y: LAUNCH_H, z: 0, vx: 0, vy: 0, pitch: 0, roll: 0, yaw: 0, stalled: false, lift: 0, drag: 0, weight: 0, thrust: 0, t: 0 };
+    function frameAt(r, t) {
+      const fr = r.frames;
+      const fi = clamp(t * 60, 0, fr.length - 1);
+      const i = Math.floor(fi),
+        j = Math.min(fr.length - 1, i + 1),
+        k = fi - i;
+      const a = fr[i],
+        b = fr[j];
+      for (const key of ["x", "y", "vx", "vy", "pitch", "roll", "lift", "drag", "weight", "thrust", "t"]) F[key] = lerp(a[key], b[key], k);
+      F.z = lerp(a.z || 0, b.z || 0, k);
+      F.yaw = lerp(a.yaw || 0, b.yaw || 0, k);
+      // direction the glider is actually moving over the ground (differs from where the nose points in a crosswind)
+      const t0 = fr[Math.max(0, i - 3)],
+        t1 = fr[Math.min(fr.length - 1, i + 3)];
+      const ddx = t1.x - t0.x,
+        ddz = (t1.z || 0) - (t0.z || 0);
+      if (Math.hypot(ddx, ddz) > 1e-3) F.trk = Math.atan2(ddz, ddx);
+      F.stalled = k < 0.5 ? a.stalled : b.stalled;
+      return { idx: i, last: i >= fr.length - 1 };
+    }
+
+    // ---------------- per-frame animation ----------------
+    const tmpA = new T.Vector3(),
+      tmpB = new T.Vector3(),
+      tmpS = new T.Vector3(),
+      tmpW = new T.Vector3(),
+      tmpE = new T.Vector3(),
+      tmpPole = new T.Vector3();
+    const _hm = new T.Matrix4();
+    const aimPos = new T.Vector3(0, LAUNCH_H, 0);
+    const restPos = new T.Vector3(-0.22, 0.96, 0.2); // launcher held low at the right hip, clear of the body
+    let gliderOnLauncher = true;
+    let lastT = performance.now();
+    let clock = 0;
+
+    const perf = { n: 0, sum: 0, done: false };
+    function animate(now) {
+      const rawDt = (now - lastT) / 1000;
+      if (!perf.done && rawDt > 0 && rawDt < 0.5) {
+        perf.n++;
+        if (perf.n > 30) perf.sum += rawDt;
+        if (perf.n >= 150) {
+          perf.done = true;
+          if (perf.sum / (perf.n - 30) > 0.04 && !window.__forceHQ) {
+            renderer.setPixelRatio(1);
+            sun.shadow.mapSize.set(1024, 1024);
+            if (sun.shadow.map) {
+              sun.shadow.map.dispose();
+              sun.shadow.map = null;
+            }
+            resize();
+          }
+        }
+      }
+      const dt = clamp((now - lastT) / 1000, 0, 0.05); // never negative, never a big jump after a pause
+      lastT = now;
+      clock += dt;
+      const s = st.settings;
+      if (!s) return;
+      const r = st.result;
+      const angle = s.launchAngle;
+
+      // ---- launch timeline ----
+      let tf = -1; // seconds since the trigger fired
+      if (st.flying && r) {
+        if (!st.fireAt) {
+          // raise the launcher first if it was lowered, then squeeze the trigger
+          const since = (now - st.launchAt) / 1000;
+          if (st.rest < 0.02 && st.cock < 0.02) {
+            if (!st.squeezeStart) st.squeezeStart = now;
+            st.squeeze = clamp((now - st.squeezeStart) / 220, 0, 1);
+            if (st.squeeze >= 1) {
+              st.fireAt = now;
+              st.squeezeStart = 0;
+            }
+          }
+          void since;
+        }
+        if (st.fireAt) tf = (now - st.fireAt) / 1000;
+      } else st.squeezeStart = 0;
+      // after landing the glider stays where it came down (hold the last frame of the flight). This also covers the
+      // frame or two after the flight ends and before the page reports "landed", so nothing jumps back to the launcher.
+      if (r && !st.flying && (st.done || st.phase === "landed")) tf = r.duration + 5;
+      const landedFor = st.landAt ? (now - st.landAt) / 1000 : -1; // seconds the glider has been resting on the grass
+
+      // rest/aim blend: lowered a moment after the shot, raised again for the next one
+      let restTarget = 0;
+      if (st.phase === "landed" || (tf >= 0.8 && r)) restTarget = 1;
+      if (st.flying && !st.fireAt) restTarget = 0;
+      st.rest = clamp(st.rest + clamp(restTarget - st.rest, -dt / 0.55, dt / 0.75), 0, 1);
+      // launching arm: snaps forward at the shot, pulled back while the launcher is up again
+      if (tf >= 0) st.cock = clamp(tf / 0.04, 0, 1);
+      else if (st.rest < 0.5) st.cock = Math.max(0, st.cock - dt / 0.35);
+      if (tf >= 0) st.squeeze = clamp(1 - (tf - 0.18) / 0.2, 0, 1);
+      else if (!st.flying) st.squeeze = Math.max(0, st.squeeze - dt / 0.2);
+
+      // ---- flight frame ----
+      let fInfo = null;
+      if (r && tf >= 0) {
+        fInfo = frameAt(r, tf);
+        if (st.flying) {
+          if (fInfo.idx - st.lastSent >= 6 || fInfo.last) {
+            st.lastSent = fInfo.idx;
+            const fr = r.frames[fInfo.idx];
+            cb.onFrame(fr);
+          }
+          if (fInfo.last && !st.done) {
+            st.done = true;
+            st.flying = false;
+            st.landAt = now;
+            cb.onDone();
+          }
+        }
+      }
+      const inAir = !!(r && tf >= 0);
+
+      // ---- launcher pose ----
+      const restK = smooth(st.rest);
+      const kick = tf >= 0 ? Math.exp(-tf * 11) * Math.min(1, tf * 50) : 0; // recoil
+      const breath = Math.sin(clock * 1.7) * 0.0025;
+      const pitch = lerp(angle, -38, restK) + kick * 7;
+      L.group.position.copy(aimPos).lerp(restPos, restK);
+      L.group.position.x -= kick * 0.018;
+      L.group.position.y += breath + Math.sin(clock * 0.9) * 0.0015 * (1 - restK);
+      L.group.rotation.set(0, lerp(0, 0.35, restK), pitch * D2R, "YZX");
+      // launch force: the arm is pulled further back (the spring squeezed shorter) for a harder launch
+      const fT = clamp((s.launchForce != null ? s.launchForce : 60) / 100, 0, 1);
+      st.forceVis = st.forceVis == null ? fT : lerp(st.forceVis, fT, 1 - Math.exp(-dt * 10));
+      if (st.lastForce !== s.launchForce) {
+        if (st.lastForce != null) st.forceFlash = now;
+        st.lastForce = s.launchForce;
+      }
+      const armX = lerp(-0.055 - 0.075 * st.forceVis, 0, st.cock);
+      L.arm.position.x = armX;
+      L.spring.scale.x = Math.max(0.012, armX + 0.147);
+      L.trigPivot.rotation.z = st.squeeze * 0.45;
+      L.group.updateMatrixWorld(true);
+
+      // ---- glider ----
+      if (!inAir && st.phase !== "landed" && !gliderOnLauncher) st.appearAt = now; // a new glider is loaded
+      gliderOnLauncher = !inAir && st.phase !== "landed";
+      const gGrow = st.appearAt ? 0.35 + 0.65 * smooth((now - st.appearAt) / 280) : 1;
+      if (!inAir || !st.att) st.att = { p: angle, r: 0, y: 0 }; // on the rail: lined up with the launcher
+      if (!inAir) {
+        G.group.visible = st.phase !== "landed";
+        G.group.position.set(0, 0, 0);
+        G.group.rotation.set(0, 0, 0);
+        L.group.localToWorld(G.group.position);
+        G.group.quaternion.copy(L.group.quaternion);
+      } else {
+        G.group.visible = true;
+        G.group.position.set(F.x, Math.max(F.y, 0.012), F.z);
+        // the attitude is eased (a tenth of a second, and a turn-rate limit) so gusts and wind never snap the glider
+        // round: it leaves the rail lined up with it and then turns into the wind
+        const att = st.att,
+          kA = 1 - Math.exp(-dt / 0.1);
+        const ease = (cur, tgt, maxRate) => cur + clamp((tgt - cur) * kA, -maxRate * dt, maxRate * dt);
+        att.p = ease(att.p, F.pitch, 170);
+        att.r = ease(att.r, F.roll, 120);
+        att.y = ease(att.y, F.yaw, 90);
+        G.group.rotation.set(att.r * D2R, -att.y * D2R, att.p * D2R, "YZX");
+        if (fInfo && fInfo.last && r) {
+          // resting on the grass: level after a good landing, nose dug in and tipped onto a wing after a crash
+          const crash = r.landing === "crash",
+            hard = r.landing === "hard";
+          const rp = crash ? -16 : hard ? -6 : clamp(F.pitch, -3, 4);
+          const rr = crash ? (F.roll >= 0 ? 9 : -9) : clamp(F.roll, -4, 4);
+          // settle from the touchdown attitude into the resting pose over a third of a second
+          const k = landedFor < 0 ? 0 : smooth(landedFor / 0.35);
+          const restY = 0.03 + 0.2 * Math.sin(Math.abs(rp) * D2R) + 0.21 * Math.sin(Math.abs(rr) * D2R);
+          G.group.rotation.set(lerp(att.r, rr, k) * D2R, -att.y * D2R, lerp(att.p, rp, k) * D2R, "YZX");
+          G.group.position.y = lerp(Math.max(F.y, 0.012), restY, k);
+          G.rest = true;
+        } else G.rest = false;
+      }
+
+      // ---- person ----
+      const look = tmpA;
+      if (inAir || st.phase === "landed") look.set(F.x, F.y, F.z);
+      else look.set(8, LAUNCH_H + 8 * Math.tan(angle * D2R), 0);
+      const headW = tmpB.set(PX + 0.01, 1.59, 0);
+      const ld = look.clone().sub(headW);
+      let yaw = Math.atan2(-ld.z, ld.x),
+        hp = Math.atan2(ld.y, Math.hypot(ld.x, ld.z));
+      yaw = clamp(yaw, -1.2, 1.2);
+      hp = clamp(hp, -0.6, 0.75);
+      // the head follows the glider smoothly (it never snaps when the glider lands or a new one is loaded)
+      P.lookYaw = P.lookYaw == null ? yaw : lerp(P.lookYaw, yaw, 1 - Math.exp(-dt * 8));
+      P.lookUp = P.lookUp == null ? hp : lerp(P.lookUp, hp, 1 - Math.exp(-dt * 8));
+      P.torso.rotation.y = P.lookYaw * 0.15; // small, so the shirt always covers the jeans
+      P.torso.rotation.z = lerp(-0.06, -0.02, restK) + Math.sin(clock * 1.7) * 0.003;
+      P.head.rotation.y = P.lookYaw * 0.8;
+      P.head.rotation.z = P.lookUp * 0.85 + 0.05;
+      P.group.updateMatrixWorld(true);
+      // arms
+      const gripCW = GRIP_C.clone();
+      L.group.localToWorld(gripCW);
+      const gripUpW = GRIP_UP.clone().transformDirection(L.group.matrixWorld);
+      const fwdW = new T.Vector3(1, 0, 0).applyQuaternion(L.group.quaternion),
+        rightW = new T.Vector3(0, 0, 1).applyQuaternion(L.group.quaternion),
+        upW = new T.Vector3(0, 1, 0).applyQuaternion(L.group.quaternion);
+      // fingertip target for a knuckle: the nearest point on the grip's axis, then out to the given side/front
+      const wrapTip = (hand, j0, out, sideOff, frontOff) => {
+        const K = j0.getWorldPosition(new T.Vector3());
+        const A = gripCW.clone().addScaledVector(gripUpW, K.clone().sub(gripCW).dot(gripUpW));
+        A.addScaledVector(rightW, sideOff).addScaledVector(fwdW, frontOff);
+        return hand.worldToLocal(out.copy(A));
+      };
+      const aimFinger = (a, i, Tl) => {
+        const [j0, j1, j2, l1, l2, l3] = a.joints[i];
+        aimChain(j0, j1, j2, l1, l2, l3, Tl);
+      };
+      for (const key of ["r", "l"]) {
+        const a = P.arms[key];
+        const side = a.side;
+        tmpS.set(0, P.SH_Y, side * P.SH_Z);
+        P.torso.localToWorld(tmpS);
+        // hand frame: hY wrist -> knuckles, hN out of the palm
+        const hY = new T.Vector3(),
+          hN = new T.Vector3();
+        if (key === "r") {
+          // right hand: square across the pistol grip (wrist bent as needed), palm on its right/back side
+          hY.copy(gripCW).sub(tmpS);
+          hY.addScaledVector(gripUpW, -hY.dot(gripUpW)).normalize();
+          hN.crossVectors(hY, gripUpW).negate();
+          hN.addScaledVector(hY, -hN.dot(hY)).normalize();
+          tmpW.copy(gripCW).addScaledVector(hY, -0.06).addScaledVector(hN, -0.034);
+        } else {
+          // left hand: at aim it supports the front of the launcher from below, palm up, fingers curled up round its
+          // right side and thumb along its left side; lowered, it hangs by the leg with the palm in against the thigh
+          const aY = rightW.clone().multiplyScalar(0.8).addScaledVector(fwdW, 0.5).normalize();
+          const aW = L.group.localToWorld(FORE_K.clone()).addScaledVector(aY, -0.077);
+          const hang = new T.Vector3(PX + 0.03, 0.87, -0.285);
+          const rY = hang.clone().sub(tmpS).normalize();
+          const rW = hang.clone().addScaledVector(rY, -0.05);
+          hY.copy(aY).lerp(rY, restK).normalize();
+          hN.copy(upW).lerp(new T.Vector3(0.12, 0, 1), restK);
+          hN.addScaledVector(hY, -hN.dot(hY)).normalize();
+          tmpW.copy(aW).lerp(rW, restK);
+        }
+        const hZ = new T.Vector3().crossVectors(hN, hY);
+        // elbows point down and a little out (not flared like wings)
+        tmpPole.set(-0.25, -1, side * 0.4);
+        P.group.worldToLocal(tmpS);
+        P.group.worldToLocal(tmpW);
+        solve2(tmpS, tmpW, P.L1, P.L2, tmpPole, tmpE);
+        segment(a.up, tmpS, tmpE);
+        segment(a.fore, tmpE, tmpW);
+        a.hand.position.copy(tmpW);
+        a.hand.quaternion.setFromRotationMatrix(_hm.makeBasis(hN, hY, hZ));
+        a.hand.updateMatrixWorld(true);
+        const tl = new T.Vector3();
+        if (key === "r") {
+          // index finger through the guard onto the front of the trigger (drawn back as it is squeezed); the other
+          // three fingers wrap round the grip under the guard; the thumb lies along the left side of the frame
+          const pad = TRIG_PAD.clone();
+          pad.x -= 0.007 * st.squeeze;
+          const [i0, i1, i2, il1, il2, il3] = a.joints[0];
+          aimChain(i0, i1, i2, il1, il2, il3, a.hand.worldToLocal(L.group.localToWorld(pad)), 0.55); // a lightly bent trigger finger
+          for (let i = 1; i < 4; i++) aimFinger(a, i, wrapTip(a.hand, a.joints[i][0], tl, -0.02, 0.012));
+          aimChain(a.thumb[0], a.thumb[1], null, 0.032, 0.025, 0, a.hand.worldToLocal(L.group.localToWorld(THUMB_TIP.clone())));
+        } else {
+          // relaxed curl for the lowered hand, the wrap for the aim, blended by how far the launcher is lowered
+          poseHand(a, 0.2);
+          const joints = a.joints.flatMap((j) => [j[0], j[1], j[2]]).concat(a.thumb);
+          const relaxQ = joints.map((j) => j.quaternion.clone());
+          if (restK < 1) {
+            // fingertips up the launcher's right side, just above each knuckle
+            for (let i = 0; i < 4; i++) {
+              const K = a.joints[i][0].getWorldPosition(new T.Vector3());
+              aimFinger(a, i, a.hand.worldToLocal(K.addScaledVector(upW, 0.034).addScaledVector(rightW, 0.016)));
+            }
+            const thW = L.group.localToWorld(FORE_THUMB.clone());
+            aimChain(a.thumb[0], a.thumb[1], null, 0.032, 0.025, 0, a.hand.worldToLocal(thW));
+            joints.forEach((j, i) => j.quaternion.slerp(relaxQ[i], restK));
+          }
+        }
+      }
+      // legs: left foot forward, right foot back, knees a little bent and pointing over the toes
+      for (const lg of P.legs) {
+        const side = lg.side;
+        const hip = new T.Vector3(0, P.HIP_Y - 0.07, side * 0.08);
+        const ankle = new T.Vector3(side < 0 ? 0.12 : -0.11, 0.086, side * 0.125);
+        const knee = new T.Vector3();
+        solve2(hip, ankle, P.TH, P.SHN, new T.Vector3(1, 0, side * 0.12), knee);
+        segment(lg.th, hip, knee);
+        segment(lg.sh, knee, ankle);
+        lg.foot.position.copy(ankle);
+        lg.foot.rotation.set(0, side < 0 ? -0.12 : 0.3, 0);
+      }
+
+      // ---- trail ----
+      if (r && tf >= 0 && fInfo) {
+        const n = Math.min(fInfo.idx + 1, 4000);
+        for (let i = 0; i < n; i++) {
+          const fr = r.frames[i];
+          trailPos[i * 3] = fr.x;
+          trailPos[i * 3 + 1] = Math.max(0.01, fr.y);
+          trailPos[i * 3 + 2] = fr.z || 0;
+        }
+        trailGeo.attributes.position.needsUpdate = true;
+        trailGeo.setDrawRange(0, n);
+      }
+      // landing flags: the new one goes in a moment after the glider has come to rest, rising out of the grass;
+      // the flags of earlier flights stay where they are
+      const FLAG_DELAY = 0.6;
+      if (r && !st.marked && landedFor >= FLAG_DELAY) {
+        const lf = r.frames[r.frames.length - 1];
+        st.marks.push({ x: lf.x, z: (lf.z || 0) - 0.35, landing: r.landing, dist: r.distance, at: now - (landedFor - FLAG_DELAY) * 1000 });
+        st.marked = true;
+        updFlagUI();
+      }
+      for (let i = 0; i < FLAG_MAX; i++) {
+        const fl = flags[i],
+          m = st.marks[i];
+        fl.g.visible = !!m;
+        if (!m) continue;
+        m.rise = clamp((now - m.at) / 400, 0, 1);
+        m.k = 1 + 2.2 * Math.pow(m.rise - 1, 3) + 1.2 * Math.pow(m.rise - 1, 2); // ease out with a small overshoot
+        fl.g.position.set(m.x, 0, m.z);
+        if (fl.for !== m) {
+          fl.for = m;
+          fl.mat.color.copy(col(m.landing === "safe" ? "#0ca30c" : m.landing === "hard" ? "#ec835a" : "#d03b3b"));
+        }
+      }
+
+      // ---- wind: windsock, seeds, trees ----
+      const wsT = s.windSpeed != null ? s.windSpeed : WIND_SPEED[s.wind] || 0;
+      const wdT = (s.windDir || 0) * D2R;
+      // the air's velocity, eased over about half a second, so changing the wind turns and grows it smoothly
+      const kW = st.windInit ? 1 - Math.exp(-dt * 2.5) : 1;
+      st.windInit = true;
+      st.wvx = lerp(st.wvx || 0, -Math.cos(wdT) * wsT, kW);
+      st.wvz = lerp(st.wvz || 0, -Math.sin(wdT) * wsT, kW);
+      const ws = Math.hypot(st.wvx, st.wvz);
+      const airX = ws > 1e-4 ? st.wvx / ws : -Math.cos(wdT),
+        airZ = ws > 1e-4 ? st.wvz / ws : -Math.sin(wdT); // direction the air moves
+      const gust = 1 + 0.25 * Math.sin(clock * 1.3) + (ws > 2 ? 0.12 * Math.sin(clock * 4.1) : 0);
+      sock.pivot.rotation.order = "YZX";
+      const sockYaw = Math.atan2(-airZ, airX);
+      sock.pivot.rotation.y = sockYaw + Math.sin(clock * 3.3) * 0.05 * (ws > 0.2 ? 1 : 0.3);
+      // the sock fills with the wind speed: hanging limp in still air, nearly level in a strong wind
+      const fill = clamp(ws / 4, 0, 1);
+      const droop = lerp(1.35, 0.1, Math.sqrt(fill)) + (ws > 0.2 ? (0.08 - 0.04 * fill) * Math.sin(clock * (2 + 3 * fill)) : 0);
+      sock.pivot.rotation.z = -droop;
+      const sp = seeds.p;
+      seeds.pts.material.opacity = lerp(seeds.pts.material.opacity, ws > 0.2 ? 0.75 : 0, 1 - Math.exp(-dt * 2));
+      for (let i = 0; i < seeds.N; i++) {
+        const ph = seeds.ph[i];
+        sp[i * 3] += (airX * ws * gust + Math.sin(clock * 0.7 + ph) * 0.15) * dt;
+        sp[i * 3 + 1] += Math.sin(clock * 1.1 + ph * 2) * 0.12 * dt;
+        sp[i * 3 + 2] += (airZ * ws * gust + Math.cos(clock * 0.6 + ph) * 0.15) * dt;
+        if (sp[i * 3] < -10) sp[i * 3] += 80;
+        if (sp[i * 3] > 70) sp[i * 3] -= 80;
+        if (sp[i * 3 + 2] < -9) sp[i * 3 + 2] += 18;
+        if (sp[i * 3 + 2] > 9) sp[i * 3 + 2] -= 18;
+        sp[i * 3 + 1] = clamp(sp[i * 3 + 1], 0.25, 7);
+      }
+      seeds.pts.geometry.attributes.position.needsUpdate = true;
+      for (const t of park.sway) {
+        const a = (0.004 + ws * 0.006 * t.k) * Math.sin(clock * (0.8 + t.k * 0.5) + t.ph);
+        t.o.rotation.set(airZ * a * 2, 0, -airX * a * 2);
+      }
+
+      // ---- cameras ----
+      stepZoom(dt);
+      // side: fit the whole flight (as in the original range), then the user's orbit and zoom
+      if (r && (st.phase === "landed" || st.flying)) {
+        sideFit.x0 = -4;
+        sideFit.x1 = Math.max(30, r.distance * 1.1 + 4);
+        sideFit.y0 = -0.6;
+        sideFit.y1 = Math.max(9, r.maxHeight * 1.35 + 1.5);
+      } else {
+        sideFit.x0 = -4;
+        sideFit.x1 = 30;
+        sideFit.y0 = -0.6;
+        sideFit.y1 = 9;
+      }
+      const vS = views.side;
+      // long lens (16°) at the distance that fits the range in a wide view; a narrow view (side by side) keeps that
+      // distance and widens the lens to fit, rather than backing off behind the park's trees
+      const tan0 = Math.tan(8 * D2R),
+        halfW = (sideFit.x1 - sideFit.x0) / 2,
+        halfH = (sideFit.y1 - sideFit.y0) / 2;
+      const dFit = Math.max(halfW / (tan0 * Math.max(camS.aspect, 1.6)), halfH / tan0) * 1.04;
+      const tanFit = Math.max(tan0, (halfW * 1.04) / (dFit * camS.aspect));
+      const fovT = (2 * Math.atan(tanFit)) / D2R;
+      sideCur.fov = sideCur.fov ? lerp(sideCur.fov, fovT, sideCur.init ? 1 - Math.exp(-dt * 3) : 1) : fovT;
+      if (Math.abs(camS.fov - sideCur.fov) > 1e-3) {
+        camS.fov = sideCur.fov;
+        camS.updateProjectionMatrix();
+      }
+      const tanH = Math.tan((camS.fov * D2R) / 2);
+      const tx = (sideFit.x0 + sideFit.x1) / 2,
+        ty = (sideFit.y0 + sideFit.y1) / 2;
+      const kS = sideCur.init ? 1 - Math.exp(-dt * 3) : 1;
+      sideCur.tx = lerp(sideCur.tx, tx, kS);
+      sideCur.ty = lerp(sideCur.ty, ty, kS);
+      sideCur.d = lerp(sideCur.d, dFit, kS);
+      sideCur.init = true;
+      const dS = sideCur.d * vS.zoom;
+      // orbit centre: the middle of the fitted range, moved by the user's pan (zoom at the pointer pans too)
+      const focus = tmpA.set(sideCur.tx, sideCur.ty, 0).add(vS.pan);
+      focus.y = Math.max(0, focus.y);
+      vS.look.copy(focus);
+      camS.position.set(focus.x + dS * Math.sin(vS.az) * Math.cos(vS.el), focus.y + dS * Math.sin(vS.el), focus.z + dS * Math.cos(vS.az) * Math.cos(vS.el));
+      camS.position.y = Math.max(camS.position.y, 0.25);
+      const nearS = clamp(dS * 0.01, 0.02, 0.5);
+      if (Math.abs(camS.near - nearS) > nearS * 0.2) {
+        camS.near = nearS;
+        camS.updateProjectionMatrix();
+      }
+      camS.lookAt(focus);
+      sideLook.copy(focus);
+
+      // chase: behind the glider; before the shot, over the shooter's right shoulder
+      const vC = views.chase;
+      const tgt = tmpB;
+      let baseAz, baseEl, baseDist;
+      if (inAir && st.phase !== "landed" && !(fInfo && fInfo.last)) {
+        tgt.copy(G.group.position);
+        baseAz = 0;
+        baseEl = 0.17;
+        baseDist = 1.2;
+        // behind the glider's path over the ground: in a crosswind it is seen drifting along its track, nose turned into the wind
+        chase.yaw = lerp(chase.yaw, -(F.trk || 0), 1 - Math.exp(-dt * 2));
+      } else if (inAir || st.phase === "landed") {
+        tgt.copy(G.group.position);
+        tgt.y = Math.max(0.15, tgt.y);
+        baseAz = 0.55;
+        baseEl = 0.42;
+        baseDist = 1.7;
+      } else {
+        tgt.set(-0.02, LAUNCH_H - 0.02, 0);
+        baseAz = 0.72;
+        baseEl = 0.26;
+        baseDist = 1.85;
+        chase.yaw = lerp(chase.yaw, 0, 1 - Math.exp(-dt * 3));
+      }
+      // locked onto the glider while it flies (no lag); eased when switching between launcher and glider
+      // (any jump in the target, e.g. landed glider -> launcher, fades out over 0.45 s on the real clock)
+      const mode = !inAir ? 0 : fInfo && fInfo.last ? 2 : 1;
+      if (chase.lastMode !== mode) {
+        chase.blendMs = chase.lastMode === 2 && mode === 0 ? 1200 : 450; // back from the landing spot to the launcher: a longer glide
+        chase.lastMode = mode;
+        chase.off = chase.init ? chase.t.clone().sub(tgt) : new T.Vector3();
+        chase.switchAt = now;
+      }
+      const cBlend = clamp((now - chase.switchAt) / (chase.blendMs || 450), 0, 1);
+      chase.t.copy(tgt).addScaledVector(chase.off, 1 - smooth(cBlend));
+      chase.az = lerp(chase.az, baseAz, chase.init ? 1 - Math.exp(-dt * 2.2) : 1);
+      chase.el = lerp(chase.el, baseEl, chase.init ? 1 - Math.exp(-dt * 2.2) : 1);
+      chase.dist = lerp(chase.dist, baseDist, chase.init ? 1 - Math.exp(-dt * 2.2) : 1);
+      chase.init = true;
+      const az = chase.az + vC.az + chase.yaw,
+        el = clamp(chase.el + vC.el, -0.2, 1.52),
+        dC = chase.dist * vC.zoom;
+      // orbit centre = the point looked at: a little ahead of the target, moved by the user's pan
+      const cT = chaseLook.set(chase.t.x + 0.25 * Math.cos(chase.yaw), chase.t.y, chase.t.z - 0.25 * Math.sin(chase.yaw)).add(vC.pan);
+      cT.y = Math.max(0.02, cT.y);
+      vC.look.copy(cT);
+      camC.position.set(cT.x - dC * Math.cos(el) * Math.cos(az), cT.y + dC * Math.sin(el), cT.z + dC * Math.cos(el) * Math.sin(az));
+      camC.position.y = Math.max(0.12, camC.position.y);
+      camC.lookAt(cT);
+      if (dbgCam.on) {
+        camC.position.copy(dbgCam.p);
+        camC.lookAt(dbgCam.t);
+      }
+
+      // ---- render both views ----
+      const rs = views.side.rect,
+        rc = views.chase.rect;
+      // side view: glider drawn larger once it has left the launcher so it stays readable on the whole range
+      const pxPerM = rs.h / (2 * camS.position.distanceTo(G.group.position) * tanH);
+      const kBig = clamp(84 / (0.4 * pxPerM), 1, 12);
+      // grows with distance from the launcher, so near the shooter it keeps its true size and never covers them
+      const kSide = inAir ? lerp(1, kBig, smooth((F.x - 0.6) / 3.5)) : 1;
+      const gy0 = G.group.position.y;
+      // flags: true size in the chase view; in the side view each is drawn big enough to see at its distance
+      const flagScale = (sideView) => {
+        for (let i = 0; i < st.marks.length && i < FLAG_MAX; i++) {
+          const m = st.marks[i],
+            k = Math.max(0.001, m.k || 0);
+          let sc = 1;
+          if (sideView) {
+            const pp = rs.h / (2 * camS.position.distanceTo(flags[i].g.position) * tanH);
+            sc = Math.max(1, 66 / pp);
+            m.sideS = sc;
+          }
+          flags[i].g.scale.set(sc, sc * k, sc);
+        }
+      };
+      // chase view first, at true sizes: the one shadow pass of the frame is taken here, so shadows always
+      // match the real glider and flag (the side view's enlarged copies would otherwise cast giant shadows)
+      G.group.scale.setScalar(gGrow);
+      flagScale(false);
+      renderer.setViewport(rc.x, H - rc.y - rc.h, rc.w, rc.h);
+      renderer.setScissor(rc.x, H - rc.y - rc.h, rc.w, rc.h);
+      trail.visible = false; // seen from just behind the glider the path line only cuts through the picture; the side view shows it
+      renderer.shadowMap.needsUpdate = true;
+      renderer.render(scene, camC);
+      // side view: same shadow map, glider and flag drawn larger
+      G.group.scale.setScalar(kSide * gGrow);
+      if (kSide > 1) G.group.position.y = G.rest ? gy0 * kSide : Math.max(gy0, 0.012 * kSide);
+      flagScale(true);
+      renderer.setViewport(rs.x, H - rs.y - rs.h, rs.w, rs.h);
+      renderer.setScissor(rs.x, H - rs.y - rs.h, rs.w, rs.h);
+      trail.visible = true;
+      renderer.render(scene, camS);
+      G.group.scale.setScalar(gGrow);
+      G.group.position.y = gy0;
+      flagScale(false);
+
+      drawOverlay(r, tf, fInfo, inAir, kSide);
+    }
+
+    // ---------------- 2D overlay (arrows, path, labels) ----------------
+    const _p = new T.Vector3();
+    function proj(cam, rect, x, y, z) {
+      _p.set(x, y, z).project(cam);
+      return { x: rect.x + ((_p.x + 1) / 2) * rect.w, y: rect.y + ((1 - _p.y) / 2) * rect.h, ok: _p.z < 1 && _p.z > -1 };
+    }
+    function arrow(o, x, y, dx, dy, len, color, label) {
+      len = Math.max(len, 26);
+      const ex = x + dx * len,
+        ey = y + dy * len;
+      o.strokeStyle = color;
+      o.fillStyle = color;
+      o.lineWidth = 2.5;
+      o.lineCap = "round";
+      o.beginPath();
+      o.moveTo(x, y);
+      o.lineTo(ex, ey);
+      o.stroke();
+      const a = Math.atan2(dy, dx);
+      o.beginPath();
+      o.moveTo(ex, ey);
+      o.lineTo(ex - 8 * Math.cos(a - 0.45), ey - 8 * Math.sin(a - 0.45));
+      o.lineTo(ex - 8 * Math.cos(a + 0.45), ey - 8 * Math.sin(a + 0.45));
+      o.closePath();
+      o.fill();
+      o.font = "600 9.5px 'Orbitron', sans-serif";
+      o.textAlign = "center";
+      o.textBaseline = "middle";
+      o.lineWidth = 3.5;
+      o.strokeStyle = "rgba(255,255,255,0.9)";
+      const lx = ex + dx * (8 + o.measureText(label).width / 2 * Math.abs(dx) + 6 * Math.abs(dy)),
+        ly = ey + dy * 14 - 1;
+      o.strokeText(label, lx, ly);
+      o.fillText(label, lx, ly);
+    }
+    // a small key in the corner of a view: which way is up / down / left / right on the screen, from the camera itself,
+    // so it turns with the view when the user drags it round
+    function dirKey(o, cam, rect, centre, arms) {
+      const k = clamp(rect.h / 300, 0.72, 1); // a little smaller in a short view, clear of the zoom buttons
+      const cx = rect.x + rect.w - 92 * k,
+        cy = rect.y + 58 * k;
+      const c0 = proj(cam, rect, centre.x, centre.y, centre.z);
+      // pixels per metre for a direction lying flat in the screen at that point (the camera's own sideways axis)
+      const side = new T.Vector3(1, 0, 0).applyQuaternion(cam.quaternion);
+      const cs = proj(cam, rect, centre.x + side.x, centre.y + side.y, centre.z + side.z);
+      const flat = Math.max(1e-3, Math.hypot(cs.x - c0.x, cs.y - c0.y));
+      o.save();
+      o.translate(cx, cy);
+      o.scale(k, k);
+      o.fillStyle = "rgba(252,253,254,0.82)";
+      o.beginPath();
+      o.arc(0, 0, 25, 0, Math.PI * 2);
+      o.fill();
+      o.strokeStyle = "rgba(23,41,59,0.18)";
+      o.lineWidth = 1;
+      o.stroke();
+      o.fillStyle = "#17293b";
+      o.beginPath();
+      o.arc(0, 0, 2.2, 0, Math.PI * 2);
+      o.fill();
+      for (const a of arms) {
+        const q = proj(cam, rect, centre.x + a.v[0], centre.y + a.v[1], centre.z + a.v[2]);
+        let dx = q.x - c0.x,
+          dy = q.y - c0.y;
+        const l = Math.hypot(dx, dy);
+        if (!c0.ok || !q.ok || l < 1e-3) continue;
+        dx /= l;
+        dy /= l;
+        // an axis pointing mostly into or out of the screen is drawn faint
+        o.globalAlpha = 0.25 + 0.75 * clamp(l / flat, 0, 1);
+        const ex = dx * 20,
+          ey = dy * 20;
+        o.strokeStyle = a.c;
+        o.fillStyle = a.c;
+        o.lineWidth = 2;
+        o.lineCap = "round";
+        o.beginPath();
+        o.moveTo(dx * 4, dy * 4);
+        o.lineTo(ex, ey);
+        o.stroke();
+        const an = Math.atan2(dy, dx);
+        o.beginPath();
+        o.moveTo(ex + dx * 2, ey + dy * 2);
+        o.lineTo(ex - 6 * Math.cos(an - 0.5), ey - 6 * Math.sin(an - 0.5));
+        o.lineTo(ex - 6 * Math.cos(an + 0.5), ey - 6 * Math.sin(an + 0.5));
+        o.closePath();
+        o.fill();
+        o.font = "600 8.5px 'Orbitron', sans-serif";
+        const tw = o.measureText(a.t).width;
+        const tx = dx * (35 + (tw / 2) * Math.abs(dx)),
+          ty = dy * 34;
+        o.textAlign = "center";
+        o.textBaseline = "middle";
+        o.lineWidth = 3;
+        o.strokeStyle = "rgba(255,255,255,0.92)";
+        o.strokeText(a.t, tx, ty);
+        o.fillText(a.t, tx, ty);
+      }
+      o.restore();
+    }
+    function chip(o, x, y, txt) {
+      o.font = "600 9px 'Orbitron', sans-serif";
+      const w = o.measureText(txt).width + 14;
+      o.fillStyle = "rgba(252,253,254,0.88)";
+      o.beginPath();
+      o.roundRect ? o.roundRect(x, y, w, 20, 6) : o.rect(x, y, w, 20);
+      o.fill();
+      o.fillStyle = "#4c5c6b";
+      o.textAlign = "left";
+      o.textBaseline = "middle";
+      o.fillText(txt, x + 7, y + 10.5);
+      return w;
+    }
+    function dirWords(deg) {
+      const a = Math.round(deg);
+      if (a === 0) return "headwind";
+      if (Math.abs(a) === 180) return "tailwind";
+      return `${Math.abs(a)}° from the ${a > 0 ? "right" : "left"}`;
+    }
+    // launch force, shown at the launcher before the shot: an arrow along the launch direction that grows with the
+    // Launch force slider, with the launch speed it gives (brighter for a moment after the slider moves)
+    function forceArrow(o, cam, rect) {
+      const s = st.settings;
+      if (!s || (st.flying ? st.fireAt : st.phase !== "idle" && st.phase !== "landed")) return;
+      const f = st.forceVis != null ? st.forceVis : s.launchForce / 100;
+      const a = s.launchAngle * D2R;
+      const g0 = aimPos; // where the glider sits on the raised launcher
+      const q0 = proj(cam, rect, g0.x + 0.12, g0.y + 0.03, g0.z);
+      const q1 = proj(cam, rect, g0.x + 0.12 + Math.cos(a), g0.y + 0.03 + Math.sin(a), g0.z);
+      if (!q0.ok || !q1.ok) return;
+      let dx = q1.x - q0.x,
+        dy = q1.y - q0.y;
+      const l = Math.hypot(dx, dy);
+      if (l < 1e-3) return;
+      dx /= l;
+      dy /= l;
+      const since = st.forceFlash ? (performance.now() - st.forceFlash) / 1000 : 99;
+      const flash = clamp(1 - since / 1.5, 0, 1);
+      // after a landing the arrow would sit on the flight path: there it shows only while the slider is being moved
+      const vis = st.phase === "landed" ? clamp((2.6 - since) / 0.6, 0, 1) : 1;
+      if (vis <= 0) return;
+      o.globalAlpha = (0.8 + 0.2 * flash) * vis;
+      const v = 5 + 11 * clamp(s.launchForce / 100, 0, 1);
+      arrow(o, q0.x, q0.y, dx, dy, 26 + 84 * f, "#008300", `FORCE ${s.launchForce}% · ${v.toFixed(1)} m/s`);
+      o.globalAlpha = 1;
+    }
+    function drawOverlay(r, tf, fInfo, inAir, kSide) {
+      const o = og;
+      o.clearRect(0, 0, W, H);
+      const s = st.settings;
+      const rs = views.side.rect,
+        rc = views.chase.rect;
+      // ---- side view ----
+      o.save();
+      o.beginPath();
+      o.rect(rs.x, rs.y, rs.w, rs.h);
+      o.clip();
+      chip(o, rs.x + 10, rs.y + 10, "SIDE VIEW");
+      const ws = s.windSpeed != null ? s.windSpeed : WIND_SPEED[s.wind] || 0;
+      // which way is which on this view's screen
+      const sideMid = new T.Vector3(0, 0, -1).applyQuaternion(camS.quaternion).multiplyScalar(camS.position.distanceTo(sideLook)).add(camS.position);
+      dirKey(o, camS, rs, sideMid, [
+        { v: [0, 1, 0], t: "UP", c: "#17293b" },
+        { v: [0, -1, 0], t: "DOWN", c: "#17293b" },
+        { v: [1, 0, 0], t: "AHEAD", c: "#2a78d6" },
+        { v: [-1, 0, 0], t: "BACK", c: "#2a78d6" },
+      ]);
+      if (ws > 0) {
+        o.font = "500 10.5px 'IBM Plex Mono', monospace";
+        o.textAlign = "left";
+        o.textBaseline = "top";
+        const t = `WIND ${ws.toFixed(1)} m/s · ${dirWords(s.windDir || 0)}`;
+        o.lineWidth = 3;
+        o.strokeStyle = "rgba(255,255,255,0.85)";
+        o.strokeText(t, rs.x + 12, rs.y + 38);
+        o.fillStyle = "#17293b";
+        o.fillText(t, rs.x + 12, rs.y + 38);
+      }
+      if (r && tf >= 0 && fInfo) {
+        // flight path dots
+        const fr = r.frames;
+        for (let i = 0; i <= fInfo.idx; i += 2) {
+          const q = proj(camS, rs, fr[i].x, fr[i].y, fr[i].z || 0);
+          if (!q.ok) continue;
+          o.fillStyle = fr[i].stalled ? "rgba(208,59,59,0.75)" : "rgba(23,41,59,0.32)";
+          o.beginPath();
+          o.arc(q.x, q.y, 1.7, 0, Math.PI * 2);
+          o.fill();
+        }
+        const gpos = G.group.position;
+        const q = proj(camS, rs, F.x, Math.max(F.y, 0.012 * kSide), F.z);
+        if (st.flying && q.ok) {
+          const sp = Math.hypot(F.vx, F.vy);
+          // the force arrows fade in once the glider is clear of the shooter, so they never sit on top of them
+          o.globalAlpha = smooth((F.x - 0.8) / 1.6);
+          if (sp > 0.01 && o.globalAlpha > 0.01) {
+            // screen directions of world directions at the glider
+            const sd = (dx, dy) => {
+              const q2 = proj(camS, rs, F.x + dx * 0.5, F.y + dy * 0.5, F.z);
+              const lx = q2.x - q.x,
+                ly = q2.y - q.y,
+                l = Math.hypot(lx, ly) || 1;
+              return [lx / l, ly / l];
+            };
+            const ux = F.vx / sp,
+              uy = F.vy / sp;
+            const C = (f) => Math.min(90, 15 + (f / 0.05 / 9.81) * 34);
+            if (F.thrust > 0) {
+              const [a, b] = sd(ux, uy);
+              arrow(o, q.x, q.y, a, b, C(F.thrust) * 0.6, "#008300", "LAUNCH");
+            }
+            let [a, b] = sd(-uy, ux);
+            arrow(o, q.x, q.y, a, b, C(F.lift), "#2a78d6", "LIFT");
+            [a, b] = sd(-ux, -uy);
+            arrow(o, q.x, q.y, a, b, C(F.drag), "#eb6834", "DRAG");
+            [a, b] = sd(0, -1);
+            arrow(o, q.x, q.y, a, b, C(F.weight), "#17293b", "GRAVITY");
+          }
+          o.globalAlpha = 1;
+          if (F.stalled) {
+            o.font = "600 10px 'Orbitron', sans-serif";
+            const w = o.measureText("STALL").width + 12;
+            o.fillStyle = "#d03b3b";
+            o.beginPath();
+            o.roundRect ? o.roundRect(q.x - w / 2, q.y - 44, w, 16, 8) : o.rect(q.x - w / 2, q.y - 44, w, 16);
+            o.fill();
+            o.fillStyle = "#fff";
+            o.textAlign = "center";
+            o.textBaseline = "middle";
+            o.fillText("STALL", q.x, q.y - 35.5);
+          }
+        }
+        void gpos;
+      }
+      forceArrow(o, camS, rs);
+      // flag labels: number and distance, staggered so neighbouring flags stay readable
+      st.marks.forEach((m, i) => {
+        if (!m.rise) return;
+        const qf = proj(camS, rs, m.x, 0.9 * (m.sideS || 1) * m.k + 0.1, m.z);
+        if (!qf.ok) return;
+        o.globalAlpha = clamp(m.rise * 1.5, 0, 1);
+        const t = `${i + 1} · ${m.dist.toFixed(1)} m`;
+        o.font = "500 11px 'IBM Plex Mono', monospace";
+        o.textAlign = "center";
+        o.textBaseline = "bottom";
+        o.lineWidth = 3;
+        o.strokeStyle = "rgba(255,255,255,0.9)";
+        const ly = qf.y - 6 - (i % 2) * 14;
+        o.strokeText(t, qf.x, ly);
+        o.fillStyle = "#17293b";
+        o.fillText(t, qf.x, ly);
+        o.globalAlpha = 1;
+      });
+      if (!(r && tf >= 0 && fInfo) && st.phase === "idle") {
+        const msg = "Set up the glider, then press LAUNCH";
+        o.font = "600 15px 'Rajdhani', sans-serif";
+        o.textAlign = "center";
+        o.textBaseline = "middle";
+        const mw = o.measureText(msg).width + 28,
+          my = rs.y + (rs.w < 640 ? 132 : 46); // a narrow view: below the direction key
+        o.fillStyle = "rgba(255,255,255,0.88)";
+        o.beginPath();
+        const mx = rs.x + rs.w / 2;
+        o.roundRect ? o.roundRect(mx - mw / 2, my - 14, mw, 28, 14) : o.rect(mx - mw / 2, my - 14, mw, 28);
+        o.fill();
+        o.fillStyle = "#17293b";
+        o.fillText(msg, mx, my + 1);
+      }
+      if (!views.side.used) {
+        o.font = "500 10.5px 'IBM Plex Mono', monospace";
+        o.textAlign = "left";
+        o.textBaseline = "bottom";
+        o.fillStyle = "rgba(23,41,59,0.6)";
+        // narrow screens: one short line above the view buttons instead of beside them
+        // one line beside the view buttons if it fits there, otherwise two short lines above them
+        const long = "drag: turn · right-drag or shift-drag: move · scroll: zoom where you point";
+        if (o.measureText(long).width <= rs.w - toolS.offsetWidth - 34) o.fillText(long, rs.x + 12, rs.y + rs.h - 12);
+        else {
+          o.fillText("drag: turn · right-drag: move", rs.x + 12, rs.y + rs.h - 64);
+          o.fillText("scroll: zoom where you point", rs.x + 12, rs.y + rs.h - 50);
+        }
+      }
+      o.restore();
+      // ---- chase view ----
+      o.save();
+      o.beginPath();
+      o.rect(rc.x, rc.y, rc.w, rc.h);
+      o.clip();
+      chip(o, rc.x + 10, rc.y + 10, "CHASE VIEW");
+      dirKey(o, camC, rc, views.chase.look, [
+        { v: [0, 1, 0], t: "UP", c: "#17293b" },
+        { v: [0, -1, 0], t: "DOWN", c: "#17293b" },
+        { v: [0, 0, 1], t: "RIGHT", c: "#2a78d6" },
+        { v: [0, 0, -1], t: "LEFT", c: "#2a78d6" },
+      ]);
+      forceArrow(o, camC, rc);
+      // flag numbers in the chase view
+      o.font = "600 10px 'Orbitron', sans-serif";
+      o.textAlign = "center";
+      o.textBaseline = "bottom";
+      st.marks.forEach((m, i) => {
+        if (!m.rise) return;
+        const qn = proj(camC, rc, m.x, 0.9 * m.k + 0.12, m.z);
+        if (!qn.ok || camC.position.distanceTo(flags[i].g.position) > 80) return;
+        o.globalAlpha = clamp(m.rise * 1.5, 0, 1);
+        o.lineWidth = 3;
+        o.strokeStyle = "rgba(255,255,255,0.9)";
+        o.strokeText(String(i + 1), qn.x, qn.y);
+        o.fillStyle = "#17293b";
+        o.fillText(String(i + 1), qn.x, qn.y);
+        o.globalAlpha = 1;
+      });
+      const roll = inAir ? F.roll : 0;
+      const stall = inAir && st.flying && F.stalled;
+      o.font = "500 11px 'IBM Plex Mono', monospace";
+      o.textAlign = "left";
+      o.textBaseline = "bottom";
+      const rr = Math.round(roll);
+      const landedNow = !!(fInfo && fInfo.last);
+      const rt = (landedNow ? "ROLL AT TOUCHDOWN " : "ROLL ") + `${rr >= 0 ? "+" : "−"}${Math.abs(rr)}°` + (rr === 0 ? " · level" : ` · ${rr > 0 ? "right" : "left"} wing down`);
+      o.lineWidth = 3;
+      o.strokeStyle = "rgba(255,255,255,0.85)";
+      o.strokeText(rt, rc.x + 12, rc.y + rc.h - 12);
+      o.fillStyle = Math.abs(roll) > 45 ? "#d03b3b" : "#17293b";
+      o.fillText(rt, rc.x + 12, rc.y + rc.h - 12);
+      if (stall) {
+        o.font = "600 10px 'Orbitron', sans-serif";
+        const w = o.measureText("STALL").width + 12;
+        o.fillStyle = "#d03b3b";
+        o.beginPath();
+        o.roundRect ? o.roundRect(rc.x + 12, rc.y + rc.h - 50, w, 16, 8) : o.rect(rc.x + 12, rc.y + rc.h - 50, w, 16);
+        o.fill();
+        o.fillStyle = "#fff";
+        o.textAlign = "center";
+        o.textBaseline = "middle";
+        o.fillText("STALL", rc.x + 12 + w / 2, rc.y + rc.h - 41.5);
+      }
+      o.restore();
+    }
+
+    let raf = 0;
+    const loop = (now) => {
+      animate(now);
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+
+    const api = {
+      update,
+      dispose() {
+        cancelAnimationFrame(raf);
+        ro.disconnect();
+        renderer.dispose();
+        host.innerHTML = "";
+      },
+      _debug: { st, views, G, L, P, camS, camC, scene, dbgCam, renderer },
+    };
+    host.__cg = api;
+    return api;
+  }
+
+  window.CG3D = { create };
+})();
+
+    </script>
     <script type="module" crossorigin>
       (function () {
         const _ = document.createElement("link").relList;
@@ -9539,6 +11909,13 @@ Error generating stack: ` +
           mild: { headwind: 1.5, gust: 0.5, label: "Mild wind" },
           strong: { headwind: 3.5, gust: 1.6, label: "Strong wind" },
         },
+        // wind from the speed slider (m/s); gusts grow with it and match the old Mild (1.5 m/s) and Strong (3.5 m/s) exactly
+        cgWindPresets = { none: 0, mild: 1.5, strong: 3.5 },
+        cgWindCat = (v) => (v <= 0 ? "none" : v <= 2.5 ? "mild" : "strong"),
+        cgWind = (o) => {
+          const v = o.windSpeed != null ? o.windSpeed : Ka[o.wind].headwind;
+          return { headwind: v, gust: Math.round((0.2405 * v + 0.0619 * v * v) * 1000) / 1000, label: v > 0 ? `Wind ${v.toFixed(1)} m/s` : "No wind" };
+        },
         wt = {
           massKg: 0.05,
           wingAreaM2: 0.045,
@@ -9582,7 +11959,7 @@ Error generating stack: ` +
         const p = td(_),
           $ = bf[o.wingType],
           E = ed[o.cg],
-          N = Ka[o.wind],
+          N = cgWind(o),
           P = wt,
           T = nd(o.launchForce),
           D = o.launchAngle * Or,
@@ -9615,9 +11992,15 @@ Error generating stack: ` +
           x = !1,
           Fd = 0,
           Fs = 0,
-          Fc = 0;
+          Fc = 0,
+          cgVz = 0,
+          cgZ = 0;
+        // wind comes FROM cgWd: 0 = straight ahead (headwind), +90 = from the right, 180 = from behind
+        const cgWd = (o.windDir || 0) * Or;
         for (; oe < ld; ) {
-          const ce = N.headwind * (1 + 0.25 * Math.sin(oe * 1.3 + Fe)),
+          const cgGm = 1 + 0.25 * Math.sin(oe * 1.3 + Fe),
+            ce = N.headwind * Math.cos(cgWd) * cgGm,
+            cgAz = -N.headwind * Math.sin(cgWd) * cgGm, // sideways air motion (+ = towards the right)
             re = Q + ce,
             fe = K,
             Ee = Math.max(0.2, Math.hypot(re, fe)),
@@ -9655,6 +12038,8 @@ Error generating stack: ` +
               drag: kt,
               weight: H,
               thrust: oe < 0.12 ? (P.massKg * T) / 0.12 : 0,
+              z: cgZ,
+              yaw: Math.atan2(cgVz - cgAz, re) / Or, // nose turns into the air it meets
             });
           const Zt = Math.min(2, Math.max(0.3, (Ee * Ee) / O)),
             Wr = ((p() - 0.5) * 2 * (0.3 + N.gust * 5)) / Qa,
@@ -9689,7 +12074,9 @@ Error generating stack: ` +
             Pn;
           const ni = ((p() - 0.5) * 2 * (3 + N.gust * 22)) / Qa,
             Vr = N.gust * 25 * Math.sin(oe * 0.9 + Me),
-            $r = -$.rollStiffness * de - $.rollDamping * ue + ni + Vr;
+            // sideslip in a crosswind: dihedral rolls away from it, anhedral rolls into it
+            cgB = Math.atan2(cgVz - cgAz, Ee) / Or,
+            $r = -$.rollStiffness * de - $.rollDamping * ue + ni + Vr - $.rollStiffness * 0.6 * cgB;
           if (
             ((ue += $r * Pn),
             (de += ue * Pn),
@@ -9698,6 +12085,8 @@ Error generating stack: ` +
               : de < -bl && ((de = -bl), (ue = Math.max(0, ue))),
             (Q += xn * Pn),
             (K += qt * Pn),
+            (cgVz += ((cgAz - cgVz) / 0.7) * Pn), // a light glider is carried sideways with the air
+            (cgZ += cgVz * Pn),
             (U += Q * Pn),
             (ne += K * Pn),
             (oe += Pn),
@@ -9726,6 +12115,8 @@ Error generating stack: ` +
           drag: 0,
           weight: H,
           thrust: 0,
+          z: cgZ,
+          yaw: ve.length ? ve[ve.length - 1].yaw : 0,
         });
         const z = ke > 0 ? Math.sqrt(te / ke) : 0,
           M = ke > 0 ? Math.sqrt(q / ke) : 0,
@@ -9752,6 +12143,7 @@ Error generating stack: ` +
             landing: ee,
             descentRate: b,
             stallEvents: _e,
+            drift: cgZ,
           }
         );
       }
@@ -9768,9 +12160,57 @@ Error generating stack: ` +
         },
         sd = {
           none: "Still air for a fair test.",
-          mild: "Light headwind with gentle gusts.",
-          strong: "Strong headwind with rough gusts.",
+          mild: "Light wind (1.5 m/s) with gentle gusts.",
+          strong: "Strong wind (3.5 m/s) with rough gusts.",
         };
+      // wind direction: degrees the wind comes from, 0 = ahead (headwind), + = from the right
+      const cgDirLabel = (a) =>
+          a === 0 ? "0° · ahead" : Math.abs(a) === 180 ? "180° · behind" : `${Math.abs(a)}° ${a > 0 ? "right" : "left"}`,
+        // a hint whose box is always as tall as its longest text, so changing a setting never moves what is below it
+        cgHintBox = (all, cur) =>
+          w.jsx("div", {
+            className: "control-hint",
+            style: { display: "grid" },
+            children: [...new Set(all.concat([cur]))].map((t) =>
+              w.jsx("span", { style: { gridArea: "1 / 1", visibility: t === cur ? "visible" : "hidden" }, "aria-hidden": t === cur ? void 0 : "true", children: t }, t),
+            ),
+          }),
+        cgSpeedHint = (v) => (v <= 0 ? "Still air for a fair test." : `${v <= 2.5 ? "Light" : "Strong"} wind (${v.toFixed(1)} m/s) with ${v <= 2.5 ? "gentle" : "rough"} gusts.`),
+        cgDirHint = (a) => {
+          const h = Math.cos(a * (Math.PI / 180)),
+            c = Math.sin(a * (Math.PI / 180)),
+            t = [];
+          h > 0.3
+            ? t.push("Headwind: more lift at launch, less ground distance")
+            : h < -0.3 && t.push("Tailwind: more ground distance, but less lift at launch, so it can stall");
+          Math.abs(c) > 0.3 &&
+            t.push(`${t.length ? "crosswind" : "Crosswind"} from the ${c > 0 ? "right" : "left"}: the glider drifts ${c > 0 ? "left" : "right"} and banks`);
+          return t.join("; ") + ".";
+        };
+      function cgDirIcon({ dir: a }) {
+        const r = a * (Math.PI / 180),
+          sx = 20 + 16 * Math.sin(r),
+          sy = 20 - 16 * Math.cos(r),
+          ex = 20 + 8.5 * Math.sin(r),
+          ey = 20 - 8.5 * Math.cos(r),
+          h = Math.atan2(ey - sy, ex - sx);
+        return w.jsxs("svg", {
+          width: "40",
+          height: "40",
+          viewBox: "0 0 40 40",
+          "aria-hidden": "true",
+          className: "wdir-icon",
+          children: [
+            w.jsx("circle", { cx: "20", cy: "20", r: "18", fill: "none", stroke: "var(--line)", strokeWidth: "1.5" }),
+            w.jsx("path", { d: "M20 13 L20 27 M14 19 L20 17.5 L26 19 M17.5 26 L20 25 L22.5 26", fill: "none", stroke: "var(--ink)", strokeWidth: "1.8", strokeLinecap: "round", strokeLinejoin: "round" }),
+            w.jsx("path", { d: `M${sx.toFixed(1)} ${sy.toFixed(1)} L${ex.toFixed(1)} ${ey.toFixed(1)}`, stroke: "var(--sky)", strokeWidth: "2.2", strokeLinecap: "round" }),
+            w.jsx("path", {
+              d: `M${ex.toFixed(1)} ${ey.toFixed(1)} L${(ex - 5 * Math.cos(h - 0.5)).toFixed(1)} ${(ey - 5 * Math.sin(h - 0.5)).toFixed(1)} L${(ex - 5 * Math.cos(h + 0.5)).toFixed(1)} ${(ey - 5 * Math.sin(h + 0.5)).toFixed(1)} Z`,
+              fill: "var(--sky)",
+            }),
+          ],
+        });
+      }
       function ad({ type: o }) {
         const _ =
           o === "dihedral"
@@ -9867,10 +12307,7 @@ Error generating stack: ` +
                     ),
                   ),
                 }),
-                w.jsx("div", {
-                  className: "control-hint",
-                  children: od[o.wingType],
-                }),
+                cgHintBox(Object.values(od), od[o.wingType]),
               ],
             }),
             w.jsxs("div", {
@@ -9904,7 +12341,7 @@ Error generating stack: ` +
                     ),
                   ),
                 }),
-                w.jsx("div", { className: "control-hint", children: ud[o.cg] }),
+                cgHintBox(Object.values(ud), ud[o.cg]),
               ],
             }),
             w.jsxs("div", {
@@ -9978,8 +12415,8 @@ Error generating stack: ` +
                     w.jsx(
                       "button",
                       {
-                        "aria-pressed": o.wind === T,
-                        onClick: () => P("wind", T),
+                        "aria-pressed": o.windSpeed === cgWindPresets[T],
+                        onClick: () => _({ ...o, wind: T, windSpeed: cgWindPresets[T] }),
                         disabled: N,
                         children:
                           T === "none"
@@ -9992,10 +12429,60 @@ Error generating stack: ` +
                     ),
                   ),
                 }),
-                w.jsx("div", {
-                  className: "control-hint",
-                  children: sd[o.wind],
+                w.jsxs("div", {
+                  className: "control-label",
+                  style: { marginTop: 10 },
+                  children: [
+                    w.jsx("label", { htmlFor: "wspeed", children: "Wind speed" }),
+                    w.jsx("span", { className: "control-value", children: `${o.windSpeed.toFixed(1)} m/s` }),
+                  ],
                 }),
+                w.jsx("input", {
+                  id: "wspeed",
+                  type: "range",
+                  min: 0,
+                  max: 5,
+                  step: 0.5,
+                  value: o.windSpeed,
+                  onChange: (T) => {
+                    const v = Number(T.target.value);
+                    _({ ...o, windSpeed: v, wind: cgWindCat(v) });
+                  },
+                  disabled: N,
+                }),
+                cgHintBox(Array.from({ length: 11 }, (_, i) => cgSpeedHint(i / 2)), cgSpeedHint(o.windSpeed)),
+              ],
+            }),
+            w.jsxs("div", {
+              className: "control",
+              children: [
+                w.jsxs("div", {
+                  className: "control-label",
+                  children: [
+                    w.jsx("label", { htmlFor: "wdir", children: "Wind direction" }),
+                    w.jsx("span", { className: "control-value", children: cgDirLabel(o.windDir) }),
+                  ],
+                }),
+                w.jsxs("div", {
+                  className: "wdir-row",
+                  children: [
+                    w.jsx(cgDirIcon, { dir: o.windDir }),
+                    w.jsx("input", {
+                      id: "wdir",
+                      type: "range",
+                      min: -180,
+                      max: 180,
+                      step: 15,
+                      value: o.windDir,
+                      onChange: (T) => P("windDir", Number(T.target.value)),
+                      disabled: N,
+                    }),
+                  ],
+                }),
+                cgHintBox(
+                  ["Set a wind speed above 0 m/s for the direction to matter."].concat(Array.from({ length: 25 }, (_, i) => cgDirHint(-180 + 15 * i))),
+                  o.windSpeed <= 0 ? "Set a wind speed above 0 m/s for the direction to matter." : cgDirHint(o.windDir),
+                ),
               ],
             }),
             w.jsxs("div", {
@@ -10343,10 +12830,10 @@ Error generating stack: ` +
             x && o.fillText(`${te}`, q, U + 11));
         }
         ((o.textAlign = "left"), o.fillText("metres", Q(0) + 6, U + 26));
-        const de = Ka[E.wind];
+        const de = cgWind(E);
         if (de.headwind > 0) {
           ((o.strokeStyle = G.ink), (o.fillStyle = G.ink));
-          const te = E.wind === "strong" ? 3 : 2;
+          const te = de.headwind > 2.5 ? 3 : 2;
           for (let q = 0; q < te; q++) {
             const x = 22 + q * 11,
               z = 16 + (26 + (te - q) * 4);
@@ -10367,7 +12854,7 @@ Error generating stack: ` +
             (o.textAlign = "left"),
             (o.textBaseline = "top"),
             o.fillText(
-              `WIND ${de.headwind.toFixed(1)} m/s`,
+              `WIND ${de.headwind.toFixed(1)} m/s · ${E.windDir ? cgDirLabel(E.windDir) : "headwind"}`,
               16,
               22 + te * 11 + 2,
             ));
@@ -10571,6 +13058,29 @@ Error generating stack: ` +
           })
         );
       }
+      // 3D park range (side view + chase view); falls back to the 2D range (pd) without three.js/WebGL
+      function cgRange3D({ settings: o, result: _, phase: p, onFrame: $, onDone: E }) {
+        const N = Ge.useRef(null),
+          C = Ge.useRef(null),
+          D = Ge.useRef({ onFrame: $, onDone: E });
+        D.current = { onFrame: $, onDone: E };
+        Ge.useEffect(() => {
+          C.current = window.CG3D.create(N.current, {
+            onFrame: (f) => D.current.onFrame(f),
+            onDone: () => D.current.onDone(),
+          });
+          return () => C.current.dispose();
+        }, []);
+        Ge.useEffect(() => {
+          C.current && C.current.update(o, _, p);
+        }, [o, _, p]);
+        return w.jsx("div", {
+          ref: N,
+          className: "range-3d",
+          role: "img",
+          "aria-label": "3D park range: a side view of the whole flight and a chase view behind the glider, with its flight path and force arrows",
+        });
+      }
       const hd = {
           stable: { label: "Stable", icon: "✓", color: "var(--good)" },
           wobbly: { label: "Wobbly", icon: "~", color: "var(--warn)" },
@@ -10624,6 +13134,12 @@ Error generating stack: ` +
                   value: N === null ? "—" : N.toFixed(1),
                   unit: "m",
                 }),
+                (() => {
+                  const dz = $ && p ? p.z || 0 : E ? E.drift || 0 : 0;
+                  return Math.abs(dz) >= 0.05
+                    ? w.jsx("div", { className: "tile-sub", children: `drift ${Math.abs(dz).toFixed(1)} m ${dz > 0 ? "right" : "left"}` })
+                    : null;
+                })(),
               ],
             }),
             w.jsxs("div", {
@@ -10750,6 +13266,8 @@ Error generating stack: ` +
         launchAngle: 12,
         cg: "balanced",
         wind: "none",
+        windSpeed: 0,
+        windDir: 0,
       };
       function yd() {
         const [o, _] = Ge.useState(gd),
@@ -10805,7 +13323,7 @@ Error generating stack: ` +
                 w.jsx("section", {
                   className: "card range-card",
                   "aria-label": "Flight range",
-                  children: w.jsx(pd, {
+                  children: w.jsx(window.CG3D ? cgRange3D : pd, {
                     settings: o,
                     result: p,
                     phase: E,
@@ -11300,6 +13818,30 @@ Error generating stack: ` +
         position: relative;
         padding: 10px;
         min-height: clamp(400px, calc(100vh - 320px), 760px);
+      }
+      .range-3d {
+        position: absolute;
+        inset: 10px;
+        border-radius: 6px;
+        overflow: hidden;
+        background: var(--surface);
+      }
+      .wdir-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .wdir-row input {
+        flex: 1;
+      }
+      .wdir-icon {
+        flex: none;
+      }
+      .tile-sub {
+        font-family: var(--font-mono);
+        font-size: 11.5px;
+        color: var(--muted);
+        margin-top: 2px;
       }
       .range-canvas {
         display: block;
@@ -11859,6 +14401,7 @@ Error generating stack: ` +
       .card { padding: 12px; }
       .range-card { padding: 8px; }
       .range-canvas { inset: 8px; width: calc(100% - 16px); height: calc(100% - 16px); }
+      .range-3d { inset: 8px; }
     }
     /* finger-sized controls on touch devices */
     @media (pointer: coarse) {
@@ -12004,7 +14547,7 @@ Error generating stack: ` +
     <script id="lof-help-js">
       /* Settings help: an (i) next to every setting's label explains what it does and why. Hover, focus or tap it. */
       (() => {
-        const HELP = {"Launch force": "How hard the catapult throws the glider. More force gives more launch speed, and the kinetic energy (½mv²) is what the glider trades for height and distance.", "Launch angle": "The angle the glider leaves the catapult at. Too low and it hits the ground early; too steep and it climbs, slows down and stalls.", "Wing type": "Dihedral wings tilt up into a V, which rolls the glider back level by itself. Flat wings are neutral. Anhedral wings tilt down and make it roll over more easily.", "Centre of gravity": "Where the weight balances. Nose-heavy is stable but dives; tail-heavy pitches up, stalls and is unstable. Balanced, just ahead of the wing's lift, glides best.", "Wind": "Headwind gives more lift at launch but less ground distance; gusts disturb the flight path."};
+        const HELP = {"Launch force": "How hard the catapult throws the glider. More force gives more launch speed, and the kinetic energy (½mv²) is what the glider trades for height and distance.", "Launch angle": "The angle the glider leaves the catapult at. Too low and it hits the ground early; too steep and it climbs, slows down and stalls.", "Wing type": "Dihedral wings tilt up into a V, which rolls the glider back level by itself. Flat wings are neutral. Anhedral wings tilt down and make it roll over more easily.", "Centre of gravity": "Where the weight balances. Nose-heavy is stable but dives; tail-heavy pitches up, stalls and is unstable. Balanced, just ahead of the wing's lift, glides best.", "Wind": "How strong the wind is. Gusts disturb the flight path and test how stable the glider is.", "Wind speed": "How fast the air moves, from still air (0 m/s) up to 5 m/s. Stronger wind pushes the glider harder and its gusts shake it more. None, Mild and Strong are quick presets for 0, 1.5 and 3.5 m/s.", "Wind direction": "Where the wind comes from. A headwind (0°) gives more lift at launch but less ground distance, a tailwind (180°) the opposite, and a crosswind pushes the glider sideways and makes it bank."};
         const norm = (s) => s.replace(/\s+/g, " ").trim().replace(/[:：]$/, "").trim().toLowerCase();
         const byText = new Map(), bySel = [];
         let SKIP = "script,style,svg,canvas,button,#lof-tip,.lof-i,p,li,td,th,h1,h2,.lof-nohelp";
@@ -12115,36 +14658,52 @@ Error generating stack: ` +
               puts the weight back, so the nose rises and the glider may stall.
             </li>
             <li>
-              Drag <b>Launch force</b> (0–100%) to set how hard the catapult
-              throws the glider.
+              Drag <b>Launch force</b> (0–100%) to set how hard the launcher
+              throws the glider. The green <b>FORCE</b> arrow at the launcher grows
+              with it and shows the launch speed, and the spring behind the
+              launching arm is squeezed shorter for a harder throw.
             </li>
             <li>
               Drag <b>Launch angle</b> (0–30°) to set how steeply it leaves the
-              rail. Watch the rail tilt as you move the slider.
+              launcher. Watch the person tilt the launcher as you move the slider.
             </li>
             <li>
               Choose the <b>Wind</b>. <b>None</b> is still air — use it for a
-              fair test. <b>Mild</b> is a light headwind (1.5 m/s) with gentle
-              gusts. <b>Strong</b> is a 3.5 m/s headwind with rough gusts.
+              fair test. <b>Mild</b> is a light wind (1.5 m/s) with gentle
+              gusts. <b>Strong</b> is 3.5 m/s with rough gusts. Then set the
+              <b>Wind direction</b>: 0° is a headwind, 180° a tailwind, and
+              left or right is a crosswind that makes the glider drift sideways.
+              The windsock and drifting seeds in the park show the wind.
             </li>
             <li>
-              Press <b>Launch</b> and watch the glider fly along the range. The
-              arrows on the glider show the forces acting on it —
+              Press <b>Launch</b>: the person pulls the trigger and the
+              launching arm throws the glider. The <b>Side view</b> shows the
+              whole flight; the <b>Chase view</b> follows behind the glider.
+              Drag either view to turn it, right-drag (or shift-drag, or two
+              fingers) to move it, and scroll, pinch or use <b>+</b> / <b>−</b>
+              to zoom in on the spot you point at (<b>Reset view</b> puts it
+              back). <b>Side by side</b> places the two views next to each other;
+              <b>Stacked</b> puts them one above the other again. The
+              arrows on the glider in the side view show the forces acting on it —
               <b>Launch</b>, <b>Lift</b>, <b>Drag</b> and <b>Gravity</b>. A
               longer arrow means a bigger force.
             </li>
             <li>
               Watch for warnings while it flies. A red <b>STALL</b> tag means
-              the wings have lost lift. The <b>Wing cam</b> in the corner shows
-              the glider from behind, with its <b>Roll</b> angle, so you can
-              see it tipping from side to side.
+              the wings have lost lift. The <b>Chase view</b> shows the glider
+              from behind, with its <b>Roll</b> angle, so you can see it tipping
+              from side to side.
             </li>
             <li>
               When it lands, read the <b>Telemetry</b> panel:
               <b>Distance</b> (how far it flew), <b>Max height</b>,
               <b>Flight time</b>, <b>Stability</b> (stable, wobbly or
               unstable) and <b>Landing</b> (safe landing, hard landing or
-              crash). A flag on the range marks where it touched down.
+              crash). In a crosswind it also shows how far the glider
+              <b>drifted</b> sideways. A numbered flag marks where it touched
+              down, with its distance. Up to 5 flags stay on the range so you
+              can compare flights; after the 5th, the next launch starts a new
+              set, or press <b>Clear flags</b> to clear them yourself.
             </li>
             <li>
               Press <b>Reset</b>, change <b>one</b> setting only, and launch
@@ -12188,8 +14747,9 @@ Error generating stack: ` +
               balanced glider wastes that energy.
             </li>
             <li>
-              <b>Wind:</b> a headwind shortens the flight, and gusts push the
-              glider around and test how stable it is.
+              <b>Wind:</b> a headwind shortens the flight, a tailwind carries
+              it further but gives less lift, a crosswind makes it drift and
+              bank, and gusts push the glider around and test how stable it is.
             </li>
             <li>
               <b>Stability and landing:</b> a stable glider comes down gently,
