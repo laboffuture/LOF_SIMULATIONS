@@ -1,4 +1,4 @@
-# LOF Simulations
+<img src=".github/readme/header.svg" alt="LOF Simulations" width="100%">
 
 Interactive single-file HTML simulations for robotics, aerospace and space & astronomy, with SCORM packages for LMS use.
 
@@ -7,6 +7,8 @@ Interactive single-file HTML simulations for robotics, aerospace and space & ast
 | **Live site** | https://laboffuture.github.io/LOF_SIMULATIONS/ |
 | **Sim Insights** | https://laboffuture.github.io/LOF_SIMULATIONS/insights/ — model, build, history, scores and checks for every sim |
 | **Insights docs** | [How to use](sim-insights/HOW%20TO%20USE.md) · [How to maintain](sim-insights/HOW%20TO%20MAINTAIN.md) |
+
+<img src=".github/readme/divider.svg" width="100%" alt="">
 
 ## Repo layout
 
@@ -21,6 +23,8 @@ Interactive single-file HTML simulations for robotics, aerospace and space & ast
 | `sim-insights/` | Sim Insights source: builder, page, and one note per sim in `notes/`. |
 | `.github/workflows/deploy.yml` | Builds Sim Insights and publishes the site on every push to `main`. |
 
+<img src=".github/readme/divider.svg" width="100%" alt="">
+
 ## Languages
 
 | Part | Languages |
@@ -33,6 +37,8 @@ Interactive single-file HTML simulations for robotics, aerospace and space & ast
 
 > [!NOTE]
 > GitHub's language bar shows almost 100% HTML. Each sim is one HTML file with its JavaScript, CSS, shaders and media inside it, so GitHub counts all of it as HTML. The split per language and per sim is on the **Technology** tab in Sim Insights.
+
+<img src=".github/readme/divider.svg" width="100%" alt="">
 
 ## Setup
 
@@ -55,6 +61,8 @@ git pull
 
 This pulls in everyone's latest changes and avoids conflicts, especially in `data/projects.js`.
 
+<img src=".github/readme/divider.svg" width="100%" alt="">
+
 ## Adding a simulation
 
 1. **Pick a category:** `robotics`, `aerospace` or `space-astronomy`.
@@ -75,11 +83,15 @@ This pulls in everyone's latest changes and avoids conflicts, especially in `dat
 5. **Add the SCORM package** as `scorm file/<category>/<SimName>.zip`. See [SCORM packages](#scorm-packages).
 6. **Write the "Inside the sim" note** in `sim-insights/notes/<SimName>.json`. Format and rules are in [How to maintain](sim-insights/HOW%20TO%20MAINTAIN.md). Until the note exists, Sim Insights shows its template on the sim's page.
 
+<img src=".github/readme/divider.svg" width="100%" alt="">
+
 ## Updating a simulation
 
 1. Edit the HTML file in its folder.
 2. Rebuild its SCORM zip. Until then, Sim Insights reports "SCORM package out of date".
 3. If the model or controls changed, update its note and restamp it. See [How to maintain](sim-insights/HOW%20TO%20MAINTAIN.md).
+
+<img src=".github/readme/divider.svg" width="100%" alt="">
 
 ## Removing a simulation
 
@@ -89,6 +101,8 @@ Delete all four:
 - its card in `data/projects.js`
 - its zip under `scorm file/`
 - its note in `sim-insights/notes/`
+
+<img src=".github/readme/divider.svg" width="100%" alt="">
 
 ## Publishing
 
@@ -111,6 +125,8 @@ After the push, GitHub Actions rebuilds Sim Insights and publishes the site. It 
 
 If `git push` is rejected because someone else pushed first, run `git pull`, then `git push` again.
 
+<img src=".github/readme/divider.svg" width="100%" alt="">
+
 ## SCORM packages
 
 Each zip is a SCORM 1.2 package that runs offline in an LMS.
@@ -126,6 +142,8 @@ Each zip is a SCORM 1.2 package that runs offline in an LMS.
 
 Sim Insights compares each zip's `index.html` with the sim; any other difference is reported as "out of date". The packaging script is not in the repo yet.
 
+<img src=".github/readme/divider.svg" width="100%" alt="">
+
 ## Rules
 
 - **One folder per sim** under `sims/<category>/`. Do not edit someone else's sim folder.
@@ -133,6 +151,8 @@ Sim Insights compares each zip's `index.html` with the sim; any other difference
 - **No test pages in git.** Folders named `testing-dummies…` are ignored by git; keep test files there.
 - **Open sims over http.** A sim that uses `<script type="module">` or `fetch()` does not work when the file is double-clicked. The live site is always http, so only local testing is affected.
 - **Keep the Pages source on GitHub Actions.** See below.
+
+<img src=".github/readme/divider.svg" width="100%" alt="">
 
 ## GitHub Pages source
 
