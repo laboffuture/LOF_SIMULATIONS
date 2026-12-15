@@ -130,6 +130,8 @@ main{flex:1;min-height:0;position:relative}
 .ctl div{padding:9px 0 9px 12px;border-top:1px solid var(--line);position:relative}.ctl div:first-child{border-top:0;padding-top:2px}
 .ctl div::before{content:"";position:absolute;left:0;top:14px;width:4px;height:4px;border-radius:1px;background:var(--acc)}.ctl div:first-child::before{top:7px}
 .ctl dt{font-weight:700;color:var(--ink);margin-bottom:2px}.ctl dd{margin:0;color:var(--ink2);line-height:1.45}
+.todo{padding:14px 16px;border:1px dashed var(--warn);border-radius:8px;background:var(--hov);color:var(--ink2)}.todo h3{margin:0 0 8px}.todo ul{margin:8px 0 12px;padding-left:20px}.todo code{font-family:var(--m)}
+.todohead{display:flex;justify-content:space-between;align-items:center;margin-bottom:4px}.copybtn{font:inherit;font-size:12px;padding:3px 10px;border-radius:6px;border:1px solid var(--line);background:transparent;color:var(--ink2);cursor:pointer}.todopre{margin:0;overflow:auto}
 .stale{margin:0 0 14px;padding:10px 14px;border-radius:8px;border:1px solid var(--warn);background:var(--hov);color:var(--ink2)}
 @media (max-width:1100px){.ins{grid-template-columns:1fr}}
 .two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
@@ -527,9 +529,26 @@ function rDetail(){
     <div class="subtabs" role="tablist">${subs.map(([k, n]) => `<button role="tab" data-sub="${k}" aria-selected="${st.sub === k}">${esc(n)}</button>`).join('')}</div>
     <div class="dbody">${({about: dAbout, build: dBuild, people: dPeople, scores: dScores})[st.sub](s)}</div>`;
 }
+function noteTodo(s){
+  const name = s.folder.split('/').pop();
+  const tpl = JSON.stringify({
+    sim: s.folder,
+    summary: "2-3 sentences: what the simulation models and what the learner does.",
+    model: [{plain: "One step of the model in plain words.", tech: "The formula or code behind it, e.g. v = u + a*t"}],
+    controls: [["Control name", "What it changes in the model, with units or range."]],
+    leavesOut: ["Real-world effect the model ignores or simplifies."],
+    teaching: ["Point a teacher can make with this simulation."],
+    tech: ["Rendering, libraries or techniques used in the code."]
+  }, null, 2);
+  return `<div class="todo"><h3>Note needs to be created</h3>
+  <p>Create <code>sim-insights/notes/${esc(name)}.json</code> in this format, then run <code>python build.py --stamp-notes</code> in <code>sim-insights</code>. This message goes away once the note exists.</p>
+  <ul><li>Take every fact from the simulation code, not from its help text.</li><li>Check numbers against the code (constants, units, ranges).</li><li>Keep sentences short and plain.</li></ul>
+  <div class="todohead"><span class="mute">Format</span><button type="button" class="copybtn" onclick="navigator.clipboard&&navigator.clipboard.writeText(this.parentNode.nextElementSibling.textContent).then(()=>{this.textContent='Copied'})">Copy</button></div>
+  <pre class="tk todopre">${esc(tpl)}</pre></div>`;
+}
 function dAbout(s){
   const n = s.notes;
-  if (!n) return '<p class="mute">No analysis written for this simulation yet.</p>';
+  if (!n) return noteTodo(s);
   const list = (a, f) => (a && a.length) ? a.map(f).join('') : '';
   const stale = s.notesStale ? `<div class="stale"><b>The simulation has changed since this analysis was written${n.written ? ' (' + esc(n.written) + ')' : ''}.</b> Some numbers may no longer match.</div>` : '';
   return `${stale}<p class="lead">${esc(n.summary)}</p>

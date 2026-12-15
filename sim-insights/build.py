@@ -54,9 +54,38 @@ def panel_items(s, name):
 
 
 # ---------------- people ----------------
-def person_key(name):
-    w = re.sub(r"[^a-z]", "", (name.split() or [""])[0].lower())
-    return w or name.lower()
+# Names, emails and machine logins that belong to one person. The first name is shown.
+# "machine" = (email login with only letters and digits, first day it was this person's).
+SAME_PERSON = [
+    dict(names=("Lochan S", "Lochan Lalithya"), emails=("lochan@laboffuture.com",), machine=("trglof183160", "2026-09-16")),
+    dict(names=("Shifana Mahaboob", "Shifana")),
+    dict(names=("Gnanateja Katepalli", "Gnanateja")),
+]
+
+
+def name_key(name):
+    # full cleaned name: "Lochan S" and "Lochan S. (System Administrator ...)" give the same key
+    w = " ".join(re.sub(r"[^a-z ]", "", clean_name(name).lower()).split())
+    return w or name.strip().lower()
+
+
+def person_key(name, email="", day=""):
+    k = name_key(name)
+    email = email.strip().lower()
+    login = re.sub(r"[^a-z0-9]", "", email.split("@")[0])
+    for p in SAME_PERSON:
+        m = p.get("machine")
+        if (k in {name_key(n) for n in p["names"]} or email in p.get("emails", ())
+                or (m and login == m[0] and day >= m[1])):
+            return name_key(p["names"][0])
+    return k
+
+
+def display_name(key):
+    for p in SAME_PERSON:
+        if name_key(p["names"][0]) == key:
+            return p["names"][0]
+    return None
 
 
 def clean_name(n):
@@ -402,14 +431,13 @@ def history(sims):
     for s in sims:
         s["git"] = dict(commits=0, first="", last="", authors={}, recent=[], addedBy="")
     log = git("log", "--no-renames", "--format=@@%H\x1f%an\x1f%ae\x1f%as\x1f%s", "--numstat")
-    people, alias = {}, {}
+    people = {}
     months = {}
     cur = None
     for line in log.splitlines():
         if line.startswith("@@"):
             h, an, ae, d, subj = (line[2:].split("\x1f") + [""] * 5)[:5]
-            k = alias.get(ae.lower()) or person_key(an)
-            alias[ae.lower()] = k
+            k = person_key(an, ae, d)  # by full name, plus the SAME_PERSON list (shared machines make email alone unreliable)
             p = people.setdefault(k, dict(key=k, names={}, commits=0, first=d, last=d, sims=set(), added=0, removed=0, months={}))
             p["names"][an] = p["names"].get(an, 0) + 1
             p["commits"] += 1
@@ -456,7 +484,7 @@ def history(sims):
     names = {}
     for k, p in people.items():
         cands = sorted({clean_name(n) for n in p["names"]}, key=lambda n: (-len(n.split()), -len(n)))
-        names[k] = cands[0] if cands else k
+        names[k] = display_name(k) or (cands[0] if cands else k)
     for s in sims:
         g = s["git"]
         auth = [dict(name=names.get(k, k), **v) for k, v in g["authors"].items()]
