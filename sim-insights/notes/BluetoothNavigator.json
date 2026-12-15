@@ -1,0 +1,64 @@
+{
+ "summary": "A four-wheel, all-wheel-steered rover driven over Bluetooth from a phone-style remote, collecting coloured cargo and delivering it to matching zones. Its motion is not scripted. Each wheel sets its own steering angle and speed for the requested turn, and the body motion is then solved from all four wheels' rolling and no-slip constraints together. That is why holding one wheel, or switching to front- or rear-wheel drive, changes how the rover moves.",
+ "model": [
+  {
+   "plain": "The remote sends single letters: F, B, L, R, G, I, H, J and S, for forward, back, tight left or right, the four diagonals and stop. This is the same command set used by the common Arduino Bluetooth RC-car apps, so it carries over to real builds.",
+   "tech": "driveTarget: F/B ±1; G/I/H/J ±1 with curvature ±1/160; L/R 0.75 with curvature ±1/75 (px)."
+  },
+  {
+   "plain": "For a turn, every wheel points at the same turning centre. The inside wheels turn more sharply and roll slower. In a tight turn the inner-front wheel steers about 22° and the outer about 11°, and the outer wheels roll almost twice as fast as the inner ones. The rear wheels steer the opposite way, so the rover turns about its middle.",
+   "tech": "wheelTarget: u = v(1 − k·y), w = v·k·x; steer = atan2(w, u), speed = hypot. Wheel offsets x ±20, y ±26; at R = 75: inner 22.2° / 0.705, outer 11.2° / 1.373."
+  },
+  {
+   "plain": "The body's actual motion is the best compromise between what all four wheels want: each wheel resists sliding sideways and drives (or freely rolls) along its heading. A held wheel acts as an anchor, so the rover pivots around it.",
+   "tech": "solveMotion: weighted least squares over (vx, vy, ω) via 3×3 Cramer's rule; kLon 1 driven, 0.03 free, 4 locked; kLat 1.2 (4 locked)."
+  },
+  {
+   "plain": "4WD speeds up fastest. Front- or rear-wheel drive gets only 60 % of the acceleration, and the undriven wheels just roll.",
+   "tech": "WHEEL_ACC 4/s × (4WD ? 1 : 0.6); DRIVES FWD/RWD ids; STEER_RATE 3 rad/s."
+  },
+  {
+   "plain": "Bluetooth pairing has real stages: searching (1.1 s), found, connecting (0.7 s), connected. No command moves the rover until it is connected.",
+   "tech": "pairState machine; each command is drawn as a packet taking 0.55 s."
+  }
+ ],
+ "controls": [
+  [
+   "Direction pad",
+   "Sends one letter command, which stays active until Stop."
+  ],
+  [
+   "Drive mode (4WD / FWD / RWD)",
+   "Which wheels have motors. This changes the acceleration and how the rover behaves with a held wheel."
+  ],
+  [
+   "Hold a wheel (FL / FR / RL / RR)",
+   "Locks that wheel, which turns into a pivot."
+  ],
+  [
+   "Map",
+   "Open floor or obstacle courses. Collisions use signed-distance rounded rectangles."
+  ],
+  [
+   "Boot space / cargo colour",
+   "Up to 4 loads, delivered to matching zones."
+  ]
+ ],
+ "leavesOut": [
+  "No Bluetooth range, interference or latency once connected.",
+  "No wheel slip from too much torque. Grip is ideal apart from the least-squares compromise.",
+  "No mass or inertia beyond the wheel speed ramp."
+ ],
+ "teaching": [
+  "Have students compute the inner and outer steering angles for R = 75 from the wheel positions, then compare with the drawn wheels.",
+  "Hold the front-left wheel and press F: ask students to predict the motion before trying it (it pivots).",
+  "Map the letter protocol to a real Arduino sketch: switch(cmd){case 'F': …}."
+ ],
+ "tech": [
+  "2D canvas; the static floor is drawn once and cached.",
+  "Motion is solved per frame with Cramer's rule; it returns zero if the system is singular."
+ ],
+ "sim": "robotics/BluetoothNavigator",
+ "simSha256": "b61997dd23b12ba745235a0d324e896e1aac6d8974f4c02fc15907c7e2d2042a",
+ "written": "2026-12-12"
+}

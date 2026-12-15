@@ -1,0 +1,68 @@
+{
+ "summary": "A crew-support robot that reads a heart-rate sensor and a sound sensor and picks one of five music modes to calm a crew member. Under the hood: a pulse-sensor (PPG, MAX30102) waveform from which beats per minute are derived over a chosen number of beats, threshold rules with hysteresis so the music does not flap, and a heart model that each track pulls down towards its own resting value at its own rate. Loud surroundings blunt the effect.",
+ "model": [
+  {
+   "plain": "The sensor sees a light waveform, not a number. Each beat is a main peak plus a smaller second bump on a slow breathing wander. BPM has to be worked out from the gaps between peaks and averaged over 1–16 beats: few beats is jumpy, many is smooth but slow. Motion artefacts grow at higher heart rates.",
+   "tech": "PPG model; artefact rate 0.05 + 0.16·clamp((bpm − 80)/90, 0, 1); r_avg 1–16 (default 6)."
+  },
+  {
+   "plain": "Mode rules: heart rate over the threshold (default 100) gives Relax; over the threshold and loud gives Deep calm; loud alone gives Focus; heart rate falling clearly (by more than 0.35 BPM per second) after being high gives Recovery; otherwise Calm.",
+   "tech": "hrHigh = bpm > th − (wasHr ? 2 : 0); noiseHigh = snd > snTh − (wasLoud ? max(40, 12 %·snTh) : 0); recovery needs slope < −0.35 BPM/s and bpm ≤ th + 5 within 90 s of agitation."
+  },
+  {
+   "plain": "Hysteresis keeps the mode stable: once the pulse is judged high it must fall 2 BPM under the line to count as normal again, and a loud room must quieten by at least 40 units (out of 1023).",
+   "tech": "snTh default 650 of 1023; candFlips tracked for a 'flapping' warning."
+  },
+  {
+   "plain": "Each track pulls the heart rate towards its own floor at its own pace. Deep: floor 60, 1.5 BPM/s. Relax: floor 64, 1.05 BPM/s. Recovery: floor 66, 0.68 BPM/s. Calm: floor 62, 0.28 BPM/s. Focus: floor 68, 0.15 BPM/s. Bringing 120 BPM down to 64 on Relax takes about 53 s in a quiet room.",
+   "tech": "calmOff rises at pull·0.5·eff BPM/s up to (bpmTarget − floor); pull 3.0 / 2.1 / 1.35 / 0.55 / 0.3; tempo 42 / 52 / 56 / 60 / 82 BPM."
+  },
+  {
+   "plain": "Noise blunts the music: at full loudness the pull is 45 % weaker, so Deep calm in a loud room takes about 68 s for the same 56 BPM drop.",
+   "tech": "eff = 1 − 0.45·clamp(sndDisp/1023, 0, 1)."
+  }
+ ],
+ "controls": [
+  [
+   "Heart rate (45–175)",
+   "The underlying pulse the sensor sees, before the music pulls it down."
+  ],
+  [
+   "HR threshold (70–150)",
+   "The line between Calm and Relax. Setting it near the resting rate makes the bot flap."
+  ],
+  [
+   "Beats averaged (1–16)",
+   "Responsiveness against noise in the BPM reading."
+  ],
+  [
+   "Sound / environment",
+   "Loudness against the 650 threshold; triggers Focus or Deep and weakens the calming."
+  ],
+  [
+   "Bot / Manual",
+   "Lets the student pick tracks by hand and compare with the bot's choices."
+  ],
+  [
+   "Volume (0–30)",
+   "The DFPlayer volume scale. Only the sound level changes; the calming model is unaffected."
+  ]
+ ],
+ "leavesOut": [
+  "Calming is a fixed rate per track. Real responses to music vary widely between people, and the effect is far smaller in practice.",
+  "No SpO₂ (blood oxygen), even though the MAX30102 measures it.",
+  "Heart-rate variability is decorative wander, not a physiological model."
+ ],
+ "teaching": [
+  "Set the threshold to 100 and move the heart rate between 98 and 102: show hysteresis preventing flapping, then remove the margin to discuss why it is needed.",
+  "Compare 1-beat and 16-beat averaging during a sudden change: responsiveness against stability.",
+  "Ask why Recovery exists as its own mode, rather than switching straight from Relax to Calm."
+ ],
+ "tech": [
+  "2D canvas pod scene; five CC0 music loops embedded in the file (the audio engine is off in this version and the speaker visuals are synthesised).",
+  "DFPlayer state machine (Playing / Paused)."
+ ],
+ "sim": "robotics/HeartbeatDJBot",
+ "simSha256": "c6b28ea1e9aa555097d51eec0306170fd8f402c53c77583ba655e62fcb3661d1",
+ "written": "2026-12-12"
+}

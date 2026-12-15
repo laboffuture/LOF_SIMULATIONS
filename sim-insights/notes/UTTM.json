@@ -1,0 +1,67 @@
+{
+ "summary": "A drone motor test bench built on real electric-motor equations. For every throttle setting the code finds the rotor speed at which the motor's output power exactly matches the power the propeller absorbs, then derives current, thrust, efficiency, battery sag and winding temperature from that operating point.",
+ "model": [
+  {
+   "plain": "The motor speeds up until the propeller's resistance balances what the motor can give. The code searches for that balance point.",
+   "tech": "Bisection (48 iterations) on rpm where P_shaft(rpm) = P_prop(rpm); P_shaft = e·((V_eff − e)/R − I₀), back-EMF e = rpm/KV."
+  },
+  {
+   "plain": "Propeller thrust and power follow the standard propeller laws.",
+   "tech": "T = C_T·ρ·n²·D⁴, P = C_P·ρ·n³·D⁵ (n in rev/s); C_T = 0.09 + 0.075·(pitch/D), C_P = 0.02 + 0.06·(pitch/D)^1.5; ρ = 1.225 kg/m³."
+  },
+  {
+   "plain": "The speed controller chops the battery voltage; the battery sags under load.",
+   "tech": "V_eff = V_batt × throttle; I_batt = I_motor × throttle; V_terminal = V_batt − I_batt·r_batt; electrical power = V_terminal·I_batt."
+  },
+  {
+   "plain": "Lost energy heats the windings; spinning faster cools them a little.",
+   "tech": "C_th·dT/dt = (I²R + 2 %·P_elec) − (k_cool + 0.012·rpm/1000)·(T − 25 °C). Caution 70 °C, overheat 85 °C, thermal cut 105 °C."
+  },
+  {
+   "plain": "Safety lamp rules.",
+   "tech": "Overload if current > max A or power > max W; caution above 85 % of either; throttle eases in with τ = 0.3 s up and 0.45 s down."
+  }
+ ],
+ "controls": [
+  [
+   "Motor: 1806 2300 KV / 2212 1000 KV / 2814 900 KV",
+   "Limits 10 A, 110 W / 20 A, 250 W / 35 A, 520 W; winding resistance 0.14 / 0.09 / 0.05 Ω; heat capacity 5 / 12 / 25 J/K."
+  ],
+  [
+   "Propeller 8 / 10 / 12 inch",
+   "Diameter enters thrust as D⁴ and power as D⁵: going from 10 to 12 inch needs about 2.5× the power at the same rpm."
+  ],
+  [
+   "Pitch low / medium / high",
+   "Raises both coefficients; power grows faster than thrust, so high pitch lowers grams-per-watt at the bench."
+  ],
+  [
+   "Battery 2S / 3S / 4S (7.4 / 11.1 / 14.8 V)",
+   "More cells raise the motor's no-load speed (KV × V), so the same propeller draws far more current."
+  ],
+  [
+   "Throttle 0–100 %",
+   "Below 3 % (or below the no-load current threshold) the motor does not turn."
+  ]
+ ],
+ "leavesOut": [
+  "Air moving through the propeller (forward flight): it is a static bench test, so thrust is the take-off value.",
+  "Battery capacity and state of charge: voltage only sags with current, never runs down.",
+  "Motor magnetic saturation and ESC switching losses beyond a flat 2 %.",
+  "Propeller efficiency at the blade tips (compressibility); coefficients are smooth formulas, not measured data."
+ ],
+ "teaching": [
+  "The classic mistake is a high-KV motor with a big propeller. Try the 2300 KV motor, 12-inch prop and 4S battery: current shoots past 10 A and the overload lamp lights, showing why KV and prop size must be matched.",
+  "Ask why grams-per-watt falls as throttle rises: thrust rises with rpm², power with rpm³, so each extra gram costs more energy.",
+  "Thermal lag: run at caution level and watch temperature keep rising after you stop pushing. Heat capacity (C_th) delays the danger, which is why real motors burn out after the event.",
+  "Data practice: Log Result builds a table, which makes a good fair-test investigation with one variable changed at a time."
+ ],
+ "tech": [
+  "Operating point re-solved every frame from scratch (no state), so changing any part updates instantly.",
+  "SVG arc gauges for rpm, current, thrust and temperature; Canvas for the bench scene.",
+  "Frame time clamped to 50 ms; reduced-motion users get a 0.02 s throttle response."
+ ],
+ "sim": "aerospace/UTTM",
+ "simSha256": "2e9af93ec831a623953f0657fd4a84e883899b57b6de80d972b7536f5e22629f",
+ "written": "2026-12-12"
+}

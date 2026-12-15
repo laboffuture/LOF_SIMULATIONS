@@ -1,0 +1,76 @@
+{
+ "summary": "An autonomous rover with one forward ultrasonic sensor that has to reach a rescue zone through static and moving obstacles. Its brain is a small state machine: full speed when clear, slow in the caution zone, then stop, reverse and turn in the danger zone. The sim lets you tune every threshold and inject faults into each stage, so you can see which part of the loop is failing.",
+ "model": [
+  {
+   "plain": "The sensor is a single straight beam from the nose, out to its range (150 cm by default). It reports the first obstacle or wall it touches, so anything slightly to the side of the beam is invisible. A real HC-SR04 has a cone about 15° wide.",
+   "tech": "castRay: ray–circle intersection against every obstacle plus the walls; PX_PER_CM 2.6; FRONT offset 24 px."
+  },
+  {
+   "plain": "The distance is sorted into three zones: clear (beyond 100 cm), caution (42–100 cm) and danger (under 42 cm). Clear means full speed (85); caution means slow (34); danger means stop, reverse at 40, then turn.",
+   "tech": "classify(cm); P = {caution 100, danger 42, moveSpeed 85, slowSpeed 34, range 150}; REVERSE_SPEED 40."
+  },
+  {
+   "plain": "To choose a turn direction it compares the free space on each side, using three rays fanned ±25° and averaged. It then pivots on the spot with the wheels at ±55 %.",
+   "tech": "clearanceAt(ang) = mean of castRay at ang −25°, 0°, +25°; pivot motor output [−55, 55]."
+  },
+  {
+   "plain": "Steering while driving is differential: one side runs faster than the other by up to 60 %. The motor readout shows both percentages.",
+   "tech": "left = b(1 + k), right = b(1 − k), k = clamp(steer/2.2, ±0.6)."
+  },
+  {
+   "plain": "Battery drains by activity: 0.55 %/s driving forward, 0.45 reversing, 0.35 turning, 0.15 idle. A full battery lasts only about 182 s of straight driving, about the same as the default 180 s time limit, so long detours run out of power.",
+   "tech": "drainRate table; time limit slider 60–300 s (default 180)."
+  },
+  {
+   "plain": "Moving obstacles wander at 15–105 units/s with random turns. The faster ones can close the caution band before the slowed rover reacts.",
+   "tech": "OBS_SPEEDS [15, 30, 50, 75, 105]; heading random walk ±1.2 rad/s; up to 7 obstacles."
+  },
+  {
+   "plain": "Faults break one stage each: sensor off, sensor pointing 110° sideways, motor failure, no caution response, no danger response, cannot reverse, cannot turn. The rover's behaviour shows which link in the sense → decide → act chain is broken.",
+   "tech": "faults{}; SENSOR_MISALIGN 110°."
+  }
+ ],
+ "controls": [
+  [
+   "Caution distance (30–140 cm)",
+   "How early it slows down. Too short and it reaches the danger zone at full speed."
+  ],
+  [
+   "Danger distance (10–70 cm)",
+   "Where it stops and backs off. Too short and it hits moving obstacles."
+  ],
+  [
+   "Move / slow speed",
+   "Faster saves time and battery per metre but shortens reaction time."
+  ],
+  [
+   "Sensor range (60–220 cm)",
+   "Must exceed the caution distance, otherwise caution never triggers."
+  ],
+  [
+   "Obstacle speed and count",
+   "How hard the course is."
+  ],
+  [
+   "Faults",
+   "Diagnostic practice."
+  ]
+ ],
+ "leavesOut": [
+  "Ideal ultrasonic: no beam cone, no missed echoes from angled surfaces, no soft-material absorption, no noise.",
+  "No wheel slip or turning inertia.",
+  "No map memory: it can loop back into the same dead end."
+ ],
+ "teaching": [
+  "Set the sensor range below the caution distance and ask students why the rover never slows down.",
+  "Turn on wrong direction: the rover drives confidently into things. Use it to discuss sensor mounting and calibration checks.",
+  "Have students find the fastest move speed that still clears the course at obstacle speed 4. Then explain it with reaction distance."
+ ],
+ "tech": [
+  "2D canvas; analytic ray–circle casting.",
+  "State machine: forward / reverse / turn / park / done / battery / timeup."
+ ],
+ "sim": "robotics/LostBotNavigatorRover",
+ "simSha256": "5478ac0daa4933939d438a8d076e8c160b527dca6e165457a1745916a3c8248a",
+ "written": "2026-12-12"
+}

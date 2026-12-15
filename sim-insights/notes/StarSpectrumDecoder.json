@@ -1,0 +1,64 @@
+{
+ "summary": "An 8-channel light sensor (AS7341-style, 415–680 nm) reads LED 'stars' and classifies them by spectral shape. It normalises the 8 readings and matches them against six reference stars by cosine similarity, then rejects readings that are saturated, too weak, too noisy or ambiguous. The reference data reveal a real limit: two of the stars are almost impossible to tell apart this way.",
+ "model": [
+  {
+   "plain": "Classification compares the shape of the 8 channel readings, not their brightness. Both are scaled to unit length, and the star whose shape points the same way scores highest. Distance and brightness change the size of the reading but not its shape.",
+   "tech": "score = normalize(counts)·normalize(profile) (cosine similarity); channels 415, 445, 480, 515, 555, 590, 630, 680 nm."
+  },
+  {
+   "plain": "The Sky Blue (Sirius) and White (Procyon) reference shapes match each other at 1.0000. They are effectively identical to this sensor, so the decoder reports 'two stars match' rather than guess. Neighbours on the colour scale are also close: yellow–orange 0.979, orange–red 0.942. Blue against red is the most distinct pair (0.683).",
+   "tech": "Pairwise cosine computed from STARS.profile; ambiguity when best − second < 1e−5."
+  },
+  {
+   "plain": "The reference shapes are what the sensor records, not the stars' true spectra. Many channels are clipped at 1 (saturated), and the 415 nm channel reads low even for the hot blue star, because the sensor is least sensitive there.",
+   "tech": "Profiles normalised to max 1 with flat tops; blue 415 nm = 0.096."
+  },
+  {
+   "plain": "Reading size = star shape × distance factor × brightness factor. A peak above 1.05 is saturated. At full brightness that happens closer than about 29 units, which is why the scans are done at 30.",
+   "tech": "distFactor = 1.25 − 1.15·d/100; brightFactor = 0.15 + bright/100; saturated if peak > 1.05."
+  },
+  {
+   "plain": "Low sensitivity (gain) both raises the 'too weak' cut-off and adds noise. The weak cut-off moves from 0.2 at full sensitivity to 0.55 at zero. The noise rises to about 2,100 counts (out of 30,000) at zero gain, plus up to 900 more in dim light. The required match quality also relaxes slightly with gain, from 0.985 to 0.935.",
+   "tech": "weak if peak < 0.55 − 0.35·sens; σ = 2100·(1 − sens)^1.4 + 900·(1 − bright)²; conf ≥ 0.985 − 0.05·sens; Gaussian noise via Box–Muller."
+  }
+ ],
+ "controls": [
+  [
+   "Intensity (0–100)",
+   "Scales the reading and adds noise when dim. Too bright close up saturates the sensor."
+  ],
+  [
+   "Sensitivity (0–100)",
+   "Gain: sets the weak cut-off, the noise and the match threshold."
+  ],
+  [
+   "Distance",
+   "Linear fall-off factor; under about 29 at full brightness saturates."
+  ],
+  [
+   "Star LED colour",
+   "Which reference profile is shown."
+  ],
+  [
+   "Interference",
+   "Adds glitch noise to the counts."
+  ]
+ ],
+ "leavesOut": [
+  "Real star colours come from blackbody temperature (12,100 K down to 3,600 K here). The sim stores measured profiles rather than computing Planck curves.",
+  "No sensor dark current or temperature drift, and no ambient light subtraction.",
+  "LED 'stars' are not stellar spectra: absorption lines, the actual basis of spectral classes O B A F G K M, are absent."
+ ],
+ "teaching": [
+  "Show the Sirius/Procyon ambiguity and ask what extra measurement would separate them (more channels, absorption lines, or absolute brightness).",
+  "Have students find the brightness and distance window between 'saturated' and 'too weak' at a fixed sensitivity.",
+  "Explain cosine similarity with two 2-channel vectors on paper, then link it to the 8-channel match."
+ ],
+ "tech": [
+  "2D canvas with an animated wand: swish, point, then a 0.9 s reading phase.",
+  "Unlocks are stored per star with the settings used."
+ ],
+ "sim": "robotics/StarSpectrumDecoder",
+ "simSha256": "db23f3a99fc698ce80b0d16c30456fb1c3dc215646f960295bcc42698ca0c6cd",
+ "written": "2026-12-12"
+}

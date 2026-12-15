@@ -1,0 +1,77 @@
+{
+ "summary": "A planetary-climate model for Earth and Mars that runs the same equations for both. It computes the bare-rock temperature from sunlight and reflectivity, adds a greenhouse warming fitted to real data, runs a day–night energy balance with a fitted heat capacity, and estimates surface ultraviolet with and without an ozone layer. Change distance from the Sun, albedo, pressure or gas mix and every figure updates consistently.",
+ "model": [
+  {
+   "plain": "A planet with no air would settle at a temperature set by sunlight in and heat radiated out.",
+   "tech": "T_eff = [S₀(1 − A)/(4σd²)]^¼, S₀ = 1361 W/m², σ = 5.670×10⁻⁸; Earth (A 0.306) ≈ 254 K, Mars (d 1.524 AU, A 0.25) ≈ 210 K."
+  },
+  {
+   "plain": "Carbon dioxide adds warming that grows with the logarithm of the amount, and thin air absorbs less.",
+   "tech": "ΔT_CO₂ = K·ln(1 + p_CO₂/p_ref)·(P/101.325)^β, fitted so Earth's CO₂ gives 6.6 K (20 % of the 33 K greenhouse), near Earth behaves like 0.8 × 5.35·ln(C/420), and Mars gives 5.5 K."
+  },
+  {
+   "plain": "Water vapour and clouds provide most of Earth's greenhouse, but only on a planet with liquid water and enough pressure.",
+   "tech": "ΔT_water = 27.5 K × smoothstep(0.611 kPa, 30 kPa, P) on Earth (split 75 : 5 water : trace gases); zero on Mars."
+  },
+  {
+   "plain": "Day and night are a heat budget: sunlight in, infrared out, greenhouse back-radiation, and a heat store that smooths the swing.",
+   "tech": "C·dT/dt = π·S_abs·max(0, cos h) − σT⁴ + G; C fitted so Earth swings 12.5 K and Mars 65 K; C = C_ground + 0.006·(air-column heat capacity) + moist-soil term."
+  },
+  {
+   "plain": "Ultraviolet at the ground depends on the ozone layer and how much air there is to scatter it.",
+   "tech": "UV_band = UV_top/d² · exp(−k_O₃·300 DU − k_s·P); UV-C fully blocked by ozone on Earth; UV index from erythemal weights (A 0.0004, B 0.15, C 1)."
+  },
+  {
+   "plain": "Temperature with height follows the standard atmosphere on Earth and a simple lapse on Mars.",
+   "tech": "Earth 6.5 K/km to 11 km, isothermal to 20 km, +1 K/km to 32 km, +2.8 K/km to 47 km (ozone heating); Mars 2.5 K/km, no stratosphere, floor near 140 K."
+  }
+ ],
+ "controls": [
+  [
+   "Distance from the Sun (0.3–5 AU)",
+   "Sunlight falls with 1/d²: at 2 AU a planet gets a quarter of Earth's sunlight."
+  ],
+  [
+   "Albedo (0–1)",
+   "Fraction reflected; raising Earth's albedo from 0.306 to 0.4 cools the bare-rock temperature by about 9 K."
+  ],
+  [
+   "Surface pressure (log, 0.05–500 kPa)",
+   "Below 0.611 kPa the water greenhouse switches off (no liquid water), and thin air makes CO₂ less effective."
+  ],
+  [
+   "Gas mix (N₂, O₂, CO₂, Ar %)",
+   "CO₂ share sets the CO₂ greenhouse; the mix also changes the air's heat capacity."
+  ],
+  [
+   "Ozone on/off",
+   "Decides whether UV-B and UV-C reach the surface."
+  ],
+  [
+   "Sim speed 1× / 5× / 20×",
+   "At 1× one Earth day takes 3 minutes (480× real time)."
+  ]
+ ],
+ "leavesOut": [
+  "Latitude and seasons for the main temperature (a separate map view approximates poles with a cos-latitude rule).",
+  "Weather, winds, clouds that change with temperature, and ice–albedo feedback.",
+  "Mars dust storms, which strongly change its lapse rate and heating.",
+  "The greenhouse is a fitted formula rather than line-by-line radiation; it is designed to match Earth and Mars, so far-off settings are approximate."
+ ],
+ "teaching": [
+  "Key number: Earth without its greenhouse would average about 254 K (−19 °C). The model adds ≈34 K to reach 288 K (15 °C). Students can switch parts off to see each share.",
+  "Mars has 95 % CO₂ yet only ~5.5 K of greenhouse warming. Ask why: there is very little air (0.6 kPa) and no water vapour. The code models both effects explicitly.",
+  "Day–night swing: Earth 12.5 K, Mars 65 K. Thin air and dry ground store little heat, which links to why deserts get cold at night.",
+  "UV and life: turn ozone off on Earth and UV-C reaches the ground. This is a strong starting point for why Mars's surface is hostile to life.",
+  "Export CSV gives a time series for graphing practice."
+ ],
+ "tech": [
+  "One shared model object (AL) drives every panel, so numbers agree across views.",
+  "Heat capacity is fitted at load by bisection (60 iterations, geometric) to reproduce the target daily swings.",
+  "Clock compresses 86,400 s into 180 s; physics sub-steps of at most 240 simulated seconds; records every 600 s (capped at 20,000 rows).",
+  "Planet textures from a seeded value-noise generator (mulberry32), so they look the same every visit."
+ ],
+ "sim": "space-astronomy/AtmosLab",
+ "simSha256": "292212c65ef6f44635e14e0eb2d4869daa77ab1a403f5eba6fe89dd2a4ca0def",
+ "written": "2026-12-12"
+}

@@ -1,0 +1,71 @@
+{
+ "summary": "A winter dispatch decision followed by the whole flight. Before departure the player chooses de-icing, anti-icing or no action for real city pairs, then flies through an icing layer whose altitude, severity and temperature profile depend on the weather type. The grading follows real ground-icing practice (the clean aircraft rule, Type I versus Type IV fluid, holdover time), and in flight the ice grows or melts at defined rates against a detector and a danger threshold.",
+ "model": [
+  {
+   "plain": "Ice in flight only grows inside the icing band and inside cloud. Snow ices from 1,500 ft up to where it reaches −20 °C; freezing fog from the ground to 3,500 ft; freezing rain from the ground to 4,000 ft, under a warm layer at 4,000–7,000 ft.",
+   "tech": "W.ice bands; for snow the top = (groundT + 20)/0.002 ft, clamped to [ice0 + 3,000, cloud top]. Lapse rate 2 °C per 1,000 ft. Moscow −7 °C → 6,500 ft; Berlin −3 °C → 8,500 ft; London −1 °C → 9,500 ft."
+  },
+  {
+   "plain": "Growth rates differ: freezing rain is the fastest (0.030 per s at full intensity), then snow (0.018), then fog (0.014). Ice builds to 0.55 (MAYDAY) in about 18 s in freezing rain, 31 s in snow and 39 s in fog, in simulation time.",
+   "tech": "ice += W.rate·iceIntensity(ft)·dt, capped at 0.8; the detector trips at 0.06; danger at 0.55. Intensity ramps in over 300 / 1,500 / 2,500 ft for frain / fog / snow."
+  },
+  {
+   "plain": "With anti-ice on, ice melts at 0.075 per s, so even a dangerous build-up is gone in about 7 s. Outside cloud and above +1 °C, ice sheds slowly by itself (0.02 per s); below freezing it barely sheds (0.002 per s), so ice picked up stays for the rest of the flight.",
+   "tech": "MELT_RATE 0.075; passive 0.02 (OAT > 1 °C) or 0.002."
+  },
+  {
+   "plain": "The warning countdown is a projection: the remaining margin to danger divided by the current growth rate. It pauses when you leave the cloud.",
+   "tech": "timer = (ICE_DANGER − ice)/realRate, realRate = iceRate·1.6·warp; beeps in the last 5 s."
+  },
+  {
+   "plain": "Energy is tallied: the ground de-icing rig costs 30 kW while spraying, in-flight anti-ice 18 kW, about 1,080 kJ every minute it is on. Anti-ice time spent before any ice was met is counted as waste.",
+   "tech": "POWER_KW = {de: 30, anti: 18}; aiWaste accumulates while !metIce."
+  },
+  {
+   "plain": "Ground decisions follow the clean aircraft rule. Ice on the aircraft with no action means the take-off is rejected. A clean aircraft in falling precipitation with no fluid also picks up ice while taxiing and is rejected. De-icing in dry, clean conditions is flagged as wasted. De-icing in precipitation adds Type IV fluid with a holdover time: 35 min for snow, 60 for fog, 20 for freezing rain.",
+   "tech": "judge(): hasIce = ice > 0.08; typeIV = de && precip; HOT_MIN = {snow: 35, fog: 60, frain: 20}."
+  },
+  {
+   "plain": "Each city only offers weather it gets, with realistic ground temperatures: there is no freezing rain in London or Tokyo, and Delhi is always clear at 24 °C. Block time = distance ÷ 820 km/h + 25 min.",
+   "tech": "CITY_WX table; blockMin = dist/820·60 + 25; runway grip 1 / 0.72 / 0.88 / 0.55 for clear-dry / snow / fog / frain."
+  }
+ ],
+ "controls": [
+  [
+   "Route and day/night",
+   "Set the departure weather options, the ground temperature (which sets the top of the snow icing band) and the flight length."
+  ],
+  [
+   "Weather",
+   "Selects the icing band, growth rate, turbulence and runway grip."
+  ],
+  [
+   "Ground ice (None / Light / Heavy)",
+   "Starting contamination 0 / 0.45 / 0.8. Anything over 0.08 makes 'No action' a rejected take-off."
+  ],
+  [
+   "DE-ICE / ANTI-ICE / NO ACTION",
+   "Graded against the clean aircraft rule; the anti-ice choice sets in-flight heating, and its energy use and waste are tallied."
+  ]
+ ],
+ "leavesOut": [
+  "Ice is a single number for the whole aircraft. There is no separate tailplane, engine-inlet or propeller ice.",
+  "Holdover time is reported, not counted down against taxi delays.",
+  "No supercooled large-droplet (SLD) case beyond freezing rain, and no ice-shape-specific aerodynamics (lift loss is implied by thresholds).",
+  "Temperatures come from a fixed lapse rate with simple inversion profiles for fog and freezing rain."
+ ],
+ "teaching": [
+  "Use Moscow snow against London snow to show the icing layer's top following ground temperature: 6,500 ft against 9,500 ft.",
+  "Ask why freezing rain (glaze) is the worst case: highest rate, lowest runway grip, and it forms below a warm layer, so climbing out of it means climbing through it.",
+  "Discuss the energy log: anti-ice on all flight long is safe but wasteful; the waste counter makes the trade-off visible.",
+  "Distinguish de-icing (removing ice that is there, Type I) from anti-icing (preventing new ice for a holdover time, Type IV)."
+ ],
+ "tech": [
+  "Canvas-drawn 3D (own projection) with procedurally built city scenery.",
+  "Steps: Flight conditions → Inspect → Choose → System action → Take-off & flight → Result.",
+  "FLIGHT_WARP 1.6 compresses cruise."
+ ],
+ "sim": "aerospace/AntiIcingSystem",
+ "simSha256": "480c638149c2bc2c146ba98894d47331ab0ad5e05b09dafca6dc2511687ab615",
+ "written": "2026-12-12"
+}

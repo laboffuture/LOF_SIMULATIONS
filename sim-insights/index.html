@@ -1,7 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<script>window.SI_PUBLISHED = true;</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LOF Sim Insights</title>
@@ -12,8 +11,6 @@
 <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@600;700&display=swap" rel="stylesheet">
 <script>
 try { document.documentElement.dataset.theme = localStorage.getItem("lof-gallery-theme") || "light"; } catch (e) { document.documentElement.dataset.theme = "light"; }
-// Published copy: only reachable after the password was entered in the gallery header during this tab's session.
-try { if (window.SI_PUBLISHED && !sessionStorage.getItem("si-pw")) location.replace("../index.html#insights"); } catch (e) { location.replace("../index.html#insights"); }
 </script>
 <style>
 :root{color-scheme:light;--bg:#f6f7fb;--pane:#ffffff;--card:#ffffff;--hi:#eef2fb;--ink:#1a1d29;--ink2:#3d4556;--mute:#6b7280;--line:#e5e7eb;--sky:#1f4fa8;--acc:#d72633;--accd:#a81c27;--crit:#d72633;--warn:#b45309;--good:#15803d;
@@ -442,45 +439,27 @@ function connect(){
     $('#live').title = 'The Sim Insights server has stopped. Double-click Sim Insights.bat to make this page live again.';
   };
 }
-// ---- published copy (GitHub Pages): data is AES-GCM encrypted with the password; no server, so it polls ----
-const PUB = { key: null, salt: null, version: null };
-const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
-async function pubKey(pw, salt, iter){
-  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveKey']);
-  return crypto.subtle.deriveKey({name:'PBKDF2', salt, iterations:iter, hash:'SHA-256'}, base, {name:'AES-GCM', length:256}, false, ['decrypt']);
-}
-async function pubLoad(pw){
-  const e = await (await fetch('data.enc.json?' + Date.now(), {cache:'no-store'})).json();
-  if (!PUB.key || e.salt !== PUB.salt) {
-    let k = null;   // the gallery stores the key it derived when the password was entered, so this page opens at once
-    try { const c = JSON.parse(sessionStorage.getItem('si-key') || 'null'); if (c && c.salt === e.salt) k = await crypto.subtle.importKey('raw', b64(c.k), 'AES-GCM', false, ['decrypt']); } catch (x) {}
-    PUB.key = k || await pubKey(pw, b64(e.salt), e.iter); PUB.salt = e.salt;
-  }
-  const plain = await crypto.subtle.decrypt({name:'AES-GCM', iv:b64(e.iv)}, PUB.key, b64(e.ct)); // throws on a wrong password
-  PUB.version = e.version;
-  const d = JSON.parse(new TextDecoder().decode(plain));
+// ---- published copy (GitHub Pages): no server, so it polls ----
+// Published copy (insights/ on GitHub Pages): data.json is rebuilt by GitHub Actions on every push;
+// an open page checks version.json every minute and reloads the data when it changes.
+async function pubLoad(){
+  const d = await (await fetch('data.json?' + Date.now(), {cache:'no-store'})).json();
   take(d);
   setLive(true, 'Updated ' + d.generatedAt.slice(0, 16));
-  $('#live').title = 'Published copy. It checks for a newer version every minute and updates by itself.';
-}
-function relock(){
-  try { sessionStorage.removeItem('si-pw'); sessionStorage.removeItem('si-key'); } catch (x) {}
-  location.replace('../index.html#insights');
+  $('#live').title = 'Rebuilt on every push to GitHub. Checks for a newer version every minute.';
 }
 function published(){
-  const pw = sessionStorage.getItem('si-pw');
-  if (!pw) return relock();
-  setLive(false, 'Opening');
-  pubLoad(pw).then(() => poll(pw), x => x && x.name === 'OperationError' ? relock() : setLive(false, 'Could not load'));
-}
-function poll(pw){
+  setLive(false, 'Loading');
+  pubLoad().catch(() => setLive(false, 'Could not load'));
   setInterval(async () => {
     try {
       const v = await (await fetch('version.json?' + Date.now(), {cache:'no-store'})).json();
-      if (v.version !== PUB.version) await pubLoad(pw);
-    } catch (e) { if (e && e.name === 'OperationError') relock(); else setLive(false, 'Offline'); }
+      if (v.version !== pubSeen) { pubSeen = v.version; await pubLoad(); }
+    } catch (e) { setLive(false, 'Offline'); }
   }, 60000);
+  fetch('version.json?' + Date.now(), {cache:'no-store'}).then(r => r.json()).then(v => { pubSeen = v.version; }).catch(() => {});
 }
+let pubSeen = null;
 if (window.SI_PUBLISHED) published();
 else if (location.protocol.startsWith('http')) {
   fetch('/api/ping', {cache:'no-store'}).then(r => r.ok ? r.json() : null).catch(() => null)

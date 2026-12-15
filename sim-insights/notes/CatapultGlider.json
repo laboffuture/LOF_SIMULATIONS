@@ -1,0 +1,70 @@
+{
+ "summary": "A small balsa-style glider launched from a hand catapult in a 3D park. Its flight is a real point-mass-plus-pitch simulation: launch speed and angle, a lift curve with stall, a drag polar, and trim and stability set by where the balance weight sits. Wing dihedral sets roll stability, and a gusty headwind acts on the whole flight. The numbers explain why 'balanced' flies furthest.",
+ "model": [
+  {
+   "plain": "Launch force maps straight to launch speed: 0 % is 5 m/s and 100 % is 16 m/s, leaving a 1.2 m-high rail.",
+   "tech": "v0 = 5 + 11·force/100; rail height 1.2 m, rail length 0.6 m."
+  },
+  {
+   "plain": "The glider weighs 50 g with a 0.045 m² wing. The balance weight sets the angle it wants to fly at, and so its natural gliding speed: nose-heavy flies at 1.5° and about 8.9 m/s, balanced at 6° and about 5.4 m/s, tail-heavy wants 16°, which is past the 12° stall.",
+   "tech": "trim C_L = cl0 + 0.085·trimAoA (cl0 0.1, clMax 1.1); V_trim = √(2mg/(ρ·S·C_L)): nose C_L 0.23 → 8.85 m/s, balanced 0.61 → 5.40 m/s, tail clamped to 1.1 → 4.0 m/s and stalled."
+  },
+  {
+   "plain": "Glide ratio follows from the drag polar. Balanced gives about 6.4 m forward per metre of drop; nose-heavy only about 2.9, so it dives. Tail-heavy pitches up, stalls, loses 45 % of its lift and gains drag, which gives the classic swoop-and-drop.",
+   "tech": "C_D = 0.075 + 0.055·C_L²; L/D balanced 0.61/0.0955 = 6.4; nose 0.23/0.078 = 2.9; best possible ≈ 7.8 near clMax. Stall: C_L × 0.55, C_D + 0.16."
+  },
+  {
+   "plain": "Pitch stability also comes from the weight: nose-heavy is stiff (it snaps back), tail-heavy is soft and barely damped, so it porpoises.",
+   "tech": "pitchStiffness / damping: nose 1200 / 70, balanced 800 / 56, tail 240 / 14."
+  },
+  {
+   "plain": "Wing shape sets roll stability. Dihedral (9° up) strongly rights itself after a gust. Flat is nearly neutral. Anhedral (9° down) is unstable and rolls further away. Dihedral costs about 4 % lift for this.",
+   "tech": "rollStiffness 7 / 0.9 / −2.2, rollDamping 2.2 / 1.4 / 0.9, liftFactor 0.96 / 1 / 0.97."
+  },
+  {
+   "plain": "Wind is a headwind of 0, 1.5 or 3.5 m/s that gusts ±25 %. A 3.5 m/s headwind against a 5.4 m/s glider cuts ground speed by about two thirds, so the glide angle over the ground gets much steeper even though it stays the same through the air.",
+   "tech": "headwind·(1 + 0.25·sin(1.3t + φ)), with a side component from windDir; the simulation runs up to 40 s."
+  }
+ ],
+ "controls": [
+  [
+   "Launch force",
+   "5–16 m/s. Too fast at a high angle overshoots the trim speed and makes the glider loop or balloon before settling."
+  ],
+  [
+   "Launch angle",
+   "The initial climb. The glider then pitches towards its trim angle at the rate its pitch stiffness allows."
+  ],
+  [
+   "Balance weight (nose / balanced / tail)",
+   "Trim angle, glide speed, glide ratio and pitch stability, all at once."
+  ],
+  [
+   "Wing (dihedral / flat / anhedral)",
+   "Roll stability only; it hardly changes lift."
+  ],
+  [
+   "Wind",
+   "Headwind strength and direction, with gusts."
+  ]
+ ],
+ "leavesOut": [
+  "No turning flight from rudder or wing warp. Yaw comes only from wind and roll.",
+  "Launch is a speed set directly, not a rubber band's force-stroke curve.",
+  "No ground effect, and no thermals or lift near the trees."
+ ],
+ "teaching": [
+  "Give the formula V = √(2mg/ρSC_L) and ask students to predict which balance flies slowest. Then test it.",
+  "Measure glide ratio as distance ÷ launch height in still air from a low, gentle launch, and compare with L/D of 6.4.",
+  "Fly anhedral in strong wind to show what 'unstable' means physically."
+ ],
+ "tech": [
+  "three.js 3D park with an IK-posed person, hands and trigger.",
+  "Flight is precomputed per launch with a seeded random generator, then replayed.",
+  "The landing flags record previous throws.",
+  "Automatic quality fallback when frames average over 40 ms."
+ ],
+ "sim": "aerospace/CatapultGlider",
+ "simSha256": "ef9eb91b159a0e0f48e88083bb6a510de737443e0f52f1657392e6c6141b94bc",
+ "written": "2026-12-12"
+}

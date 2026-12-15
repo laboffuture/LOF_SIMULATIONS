@@ -1,0 +1,65 @@
+{
+ "summary": "A rover that judges terrain by how much it shakes, using a QMC5883L compass/magnetometer reading as a disturbance signal, and slows down or stops accordingly. It also steers around obstacles with three IR (infrared) sensors. Each terrain has a hidden safe speed; driving over it builds a tip-over risk. So the question is whether the smoothed sensor reacts fast enough to the ground under the wheels.",
+ "model": [
+  {
+   "plain": "Each terrain shakes the sensor by a typical amount plus random jitter: smooth about 2, rocky 11, slope 17, crack zone 27 (with sudden spikes of 9–15), unsafe 36. The rover averages the readings from its front and rear halves.",
+   "tech": "raw = base + noise·jitter + spike; base/noise: smooth 2/1, rocky 11/2.5, slope 17/2.5, crack 27/4 + spikes, unsafe 36/8."
+  },
+  {
+   "plain": "The reading is smoothed with a 0.35 s lag and multiplied by the sensitivity setting. It is then compared with the zone lines: below 8 is stable (fast, 90 cm/s), from 8 is slightly unstable (slow, 50), a warning band gives heavy slow (22), and 22 or more is unsafe (stop).",
+   "tech": "D += (raw·sens − D)·dt/0.35; P = {sens 1.0, safe 8, unsafe 22}; a 'sudden' flag is raised if D rises more than 7 within 0.3 s."
+  },
+  {
+   "plain": "Hidden safe speeds: smooth 110, rocky 62, slope 30, crack 13, unsafe 7 cm/s. With the default zones every terrain is handled safely: rocky → 50, slope → 22, crack → stop, then crawl at up to 12. Only unsafe ground at crawl speed (12 against 7) builds tip risk.",
+   "tech": "tip += 0.7·(v − allowed) per s when over, −18/s otherwise; tooFast when the excess is over 3 cm/s and v > 5."
+  },
+  {
+   "plain": "The danger is the lag. Arriving on rocks at 90 cm/s, the rover is 28 cm/s too fast until the filter catches up and the brakes (120 cm/s²) bite, roughly 0.7 s, which adds about 10 points of tip risk. Lowering the sensitivity makes the rover under-read the shaking, so it keeps driving too fast.",
+   "tech": "ACCEL 45, DECEL 120 cm/s²; filter τ 0.35 s; lowering sens scales D directly."
+  },
+  {
+   "plain": "Three IR sensors (front, left, right, 140 cm range) handle obstacles: stop at 28 cm and change to a free lane. A misconfigured or missing zone threshold makes the rover refuse to move, rather than guess.",
+   "tech": "IR_RANGE 140, STOP_DIST 28, LANES 3; classify returns null if the QMC is off or a threshold is missing → HOLD."
+  }
+ ],
+ "controls": [
+  [
+   "Sensitivity",
+   "Scales the shake reading. Too low drives too fast on rough ground; too high crawls everywhere."
+  ],
+  [
+   "Safe / unsafe zone lines",
+   "Where the speed changes. Each terrain's base value tells you where a line has to sit."
+  ],
+  [
+   "Terrain mode / auto cycle",
+   "Smooth → rocky → slope → crack, every 6–7 s."
+  ],
+  [
+   "Obstacle size (16–60)",
+   "How hard the IR lane change is."
+  ],
+  [
+   "Faults",
+   "Sensor off, thresholds missing, ignore obstacles."
+  ]
+ ],
+ "leavesOut": [
+  "A magnetometer is not a vibration sensor; the sim uses it as a disturbance proxy. A real build would use an accelerometer or IMU (inertial measurement unit).",
+  "Tip-over is a score, not a centre-of-gravity calculation.",
+  "The terrain under the rover is assumed uniform across its width."
+ ],
+ "teaching": [
+  "Give students the base values and ask where to put the zone lines so that each terrain lands in the right speed band.",
+  "Lower the sensitivity to 0.6 and show the rover crossing rocks too fast. Then discuss sensor calibration.",
+  "Discuss filtering: a longer average means a calmer reading but later braking. Find the trade-off."
+ ],
+ "tech": [
+  "2D canvas with a route view and a loop view.",
+  "Sensor history: 240 samples at 20 Hz.",
+  "Mission time limit 150 s; rescue at 2,700 cm."
+ ],
+ "sim": "robotics/StabilityScoutRover",
+ "simSha256": "a2a1d5aca9dd1caad2f129e37912923ea242501834c5844a89cb630c1f9c0e4e",
+ "written": "2026-12-12"
+}

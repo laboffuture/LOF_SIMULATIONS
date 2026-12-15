@@ -1,0 +1,74 @@
+{
+ "summary": "A two-body orbit calculator drawn live. Every number on screen comes from Earth's gravitational parameter (GM = 398,600.4418 km³/s²): you choose a perigee altitude, and the code derives speed, period and the ground track from it. Nothing is animated by hand; the satellite's position is solved from Kepler's equation every frame.",
+ "model": [
+  {
+   "plain": "Orbit size sets everything else. The code keeps one input (altitude at perigee) and calculates speed and period from it.",
+   "tech": "T = 2π·√(a³/μ), μ = 398,600.4418 km³/s²; v from vis-viva v = √(μ(2/r − 1/a)); circular case v = √(μ/r)."
+  },
+  {
+   "plain": "The satellite's position along an ellipse is found the way mission planners do it: by solving Kepler's equation step by step until the answer stops changing.",
+   "tech": "Mean anomaly advanced by n·Δt (n = 2π/T); E − e·sin E = M solved by Newton–Raphson, ≤20 iterations, tolerance 1e-10; true anomaly ν = 2·atan2(√(1+e)·sin(E/2), √(1−e)·cos(E/2)); r = a(1−e²)/(1+e·cos ν)."
+  },
+  {
+   "plain": "Making the orbit more oval keeps the lowest point where it is and pushes the highest point out.",
+   "tech": "Perigee radius r_p is held fixed; a = r_p/(1−e). e is capped by e_max = 1 − r_p/(R⊕ + 60,000 km) (and ≤ 0.9) so apogee never leaves the 60,000 km chart."
+  },
+  {
+   "plain": "Geostationary altitude is not typed in; the code works it out from the length of one sidereal day.",
+   "tech": "GEO_A = ∛(μ·T²/4π²) with T = 86,164.0905 s → a ≈ 42,164 km; altitude uses the equatorial radius 6,378.137 km (35,786 km)."
+  },
+  {
+   "plain": "The map view rotates Earth underneath the orbit, so the satellite's path over the ground drifts west each lap.",
+   "tech": "Sub-satellite point: lat = asin(sin i · sin u), lon = atan2(cos i · sin u, cos u) − θ_E, θ_E = 2π·t/86,164.0905 s; sampled every 1/1440 sidereal day, last 1,560 points kept."
+  }
+ ],
+ "controls": [
+  [
+   "Altitude dial (log scale)",
+   "Sets perigee altitude from 160 km to 60,000 km. The dial is logarithmic, so the first half covers LEO and MEO and the second half GEO and beyond."
+  ],
+  [
+   "Circular / Elliptical",
+   "Switches eccentricity on. Elliptical keeps the perigee and lets the eccentricity dial raise the apogee."
+  ],
+  [
+   "Eccentricity dial",
+   "0 to 0.9 in steps of 0.005, but limited by the 60,000 km apogee cap: at 400 km perigee the true maximum is about 0.89."
+  ],
+  [
+   "Argument of perigee",
+   "Rotates the ellipse in its plane (0–359°). It does not change size, speed or period, only where the low point sits."
+  ],
+  [
+   "Clock",
+   "How many real seconds one sidereal day takes (6–240 s, default 30 s): a time warp of about 2,870× at the default."
+  ],
+  [
+   "Selecting ISS / GPS / INSAT-3DR",
+   "Copies that satellite's inclination (51.6°, 55°, 0°) onto your orbit's ground track. With nothing selected your orbit is equatorial, so its ground track is a straight line along the equator."
+  ]
+ ],
+ "leavesOut": [
+  "Earth's bulge (J2). Real inclined orbits slowly swing their plane round; the ISS track here repeats more neatly than it really does.",
+  "Air drag. A 160 km orbit would decay within days in reality; here it lasts forever.",
+  "The Moon and Sun. Their pull matters for high orbits (above ~20,000 km) but is ignored.",
+  "Orbits that leave Earth: eccentricity stops at 0.9, so escape (e ≥ 1) cannot be shown even though escape speed is calculated.",
+  "Earth is a sphere for the ground track, and the satellite cannot change orbit (no burns)."
+ ],
+ "teaching": [
+  "Common misconception to test: \"a heavier satellite must fly faster to stay up\". Mass appears nowhere in the code, which makes the point that orbital speed does not depend on the satellite's mass.",
+  "Try this: set 400 km (period ≈ 92.4 min) then 35,786 km (≈ 23 h 56 min). Altitude grew ~90×, period grew only ~15.5×: Kepler's third law (T ∝ a^1.5), visible as a straight line on the log–log period chart.",
+  "Ask why GEO uses 23 h 56 min and not 24 h. Answer: Earth turns once relative to the stars in a sidereal day. The code uses 86,164.0905 s.",
+  "Elliptical orbits: compare speed at perigee and apogee to show the satellite is fastest when lowest (Kepler's second law), with no extra input needed.",
+  "For older students: the Newton–Raphson loop in the code is a short, readable example of solving an equation numerically."
+ ],
+ "tech": [
+  "Canvas 2D on three canvases: orbit plane, period–altitude chart and ground-track map. Static backgrounds are cached to off-screen canvases; devicePixelRatio is capped at 2.",
+  "Frame time clamped to 50 ms; simulation time = real time × 86,164.0905 / clockSec.",
+  "Altitude dial maps 0–1000 to log10(160 km)…log10(60,000 km).",
+  "Insight pop-ups are queued so only one shows at a time; each fires once per session."
+ ],
+ "sim": "space-astronomy/OrbitHunter",
+ "simSha256": "7cc2dcab4c322de3c4e6e7984493dafb5fa58a45edfb225a46135da09a210278",
+ "written": "2026-12-12"
+}

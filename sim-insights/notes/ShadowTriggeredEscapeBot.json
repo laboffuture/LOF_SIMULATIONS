@@ -1,0 +1,60 @@
+{
+ "summary": "Three escape-bot designs on one critter: a light sensor that flees when a shadow falls, a motion sensor that flees when someone enters its zone, and an ultrasonic sensor that flees when an obstacle gets too close on a trail. Each one is a threshold rule on a single reading. The point is to see what each sensor cannot tell apart: a cloud and a predator cast the same shadow, and a passer-by is the same as a threat.",
+ "model": [
+  {
+   "plain": "Light: a cloud passing over cuts the light by up to 55 %. With the defaults (sun 85, threshold 45), full cloud cover drops the light to 38 and triggers an escape. The cloud only triggers if the threshold sits between 45 % and 100 % of the sunlight level; below that, clouds never cause an escape.",
+   "tech": "L = sunlight·(1 − 0.55·cov), cov = max(0, 1 − |cloud − burrow|/220); danger = L < threshold || birdThreat."
+  },
+  {
+   "plain": "The swooping bird always counts as danger in light mode, even if the light reading stays above the threshold. That is a modelling shortcut, not a measured shadow.",
+   "tech": "birdThreat set when the bird cruises within 42 px; then hover 36 frames and dive."
+  },
+  {
+   "plain": "Motion: the sensor zone is an ellipse 58 % as deep as it is wide. Anyone inside it counts, whatever direction they are walking. Widen the range enough and even someone strolling away triggers it.",
+   "tech": "inside = dx²/rx² + dy²/(0.58·rx)² < 1; rx = range 80–300 px; danger = human.active && inside."
+  },
+  {
+   "plain": "Ultrasonic: on the trail the critter measures distance to the nearest obstacle ahead. If it is within the safe distance (30 cm by default) it flees to the nearest side cover; anything further away is only 'detected'.",
+   "tech": "distCm = (obs.y − rab.y)/1.5 px per cm; detected if ≤ range (40–160); danger if ≤ safe (10–90)."
+  },
+  {
+   "plain": "An escape is a chain of states: fleeing to cover, hiding (sinking 30 into the burrow or 16 into a bush), then returning home once the danger clears. If the danger returns on the way back, it flees again.",
+   "tech": "fleeStep: fleeing → hiding → returning → eating."
+  }
+ ],
+ "controls": [
+  [
+   "Sunlight (0–100) and shadow threshold (10–90)",
+   "Their ratio decides whether a cloud is 'danger'. If the threshold is above the sunlight, the bot hides all the time."
+  ],
+  [
+   "Motion range (80–300) and speed",
+   "Zone size. Bigger catches threats earlier but also catches harmless passers-by."
+  ],
+  [
+   "Ultrasonic safe distance (10–90 cm) and range (40–160 cm)",
+   "Detect early, but act only when close."
+  ],
+  [
+   "Direction (toward / away)",
+   "Shows that the motion sensor ignores direction."
+  ]
+ ],
+ "leavesOut": [
+  "The light sensor has no response curve or ambient adaptation; it is a straight linear reading.",
+  "The motion sensor is perfect inside its zone, with no PIR hold time or sensitivity to speed.",
+  "Ultrasonic sees only straight ahead on the trail."
+ ],
+ "teaching": [
+  "Ask: at sunlight 85, what threshold makes the bot ignore clouds? (Below 38.) What is the risk? (It also ignores real shadows.)",
+  "Set the motion range to 300 with a person walking away to show false positives, and discuss why real sensors add direction or speed checks.",
+  "Compare the three designs as a table: what each one detects, and what each one confuses."
+ ],
+ "tech": [
+  "2D canvas; three scene modes share the critter state machine.",
+  "The detection ellipse is drawn with the same ratio the maths uses."
+ ],
+ "sim": "robotics/ShadowTriggeredEscapeBot",
+ "simSha256": "3fd53c1c2c0a4076df40cf098df097fe8950f203f3bac0d766180e4259935a14",
+ "written": "2026-12-12"
+}

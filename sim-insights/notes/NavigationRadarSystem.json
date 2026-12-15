@@ -1,0 +1,65 @@
+{
+ "summary": "A forward-looking obstacle radar on an aircraft flying through mountains, masts, other aircraft, birds, balloons and drones. The real subject is the trade-off between scan width and revisit time: a wider arc sees more, but each target is refreshed less often, while the aircraft keeps closing in. The sim makes this measurable.",
+ "model": [
+  {
+   "plain": "The beam sweeps back and forth across the chosen arc (30–180°) at 28, 55 or 100°/s. The time to come back to the same spot is twice the arc divided by the sweep rate: 6.5 s for the full 180° at medium, 12.9 s at slow, and only 1.1 s for a 30° arc at medium.",
+   "tech": "revisitTime = 2·scanWidth/dps; sweep reflects at 90 ± width/2; a hit is registered if the bearing falls inside the swept wedge ± 0.8°."
+  },
+  {
+   "plain": "During one revisit the aircraft keeps flying. At medium airspeed (55 m/s) and a full scan, it covers about 360 m between looks, which is nearly the whole 400 m danger zone. A head-on aircraft closing at a combined 80–105 m/s crosses that zone in about 4–5 s.",
+   "tech": "Airspeed 40 / 55 / 75 m/s; oncoming traffic vx −25 to −50 m/s; NEAR 400 m, MED 800 m, RANGE 1,200 m."
+  },
+  {
+   "plain": "Tracks are dropped if they are not seen again within one revisit time plus 0.6 s, so with a slow, wide scan targets flicker in and out. Blips glow for 0.9 × arc ÷ sweep rate (0.6–2.4 s).",
+   "tech": "lostAfter = revisitTime + 0.6; afterglow = clamp(0.9·width/dps, 0.6, 2.4); re-hits within 0.3 s are ignored."
+  },
+  {
+   "plain": "Each contact is labelled by zone (danger under 400 m, caution under 800 m, otherwise safe) and by direction (left below 70°, right above 110°, otherwise front). Anything outside a narrowed arc is never seen: the sim marks it as 'blind'.",
+   "tech": "zoneOf, dirOf; o.everBlind set when the bearing is outside [lo, hi]."
+  },
+  {
+   "plain": "Obstacles are deliberately placed: 55 % are spawned on or near the current path. The mix is aircraft 32 %, mountains 22 %, bird flocks 13 %, drones 12 %, balloons 11 % and masts 10 %. Some aircraft come head-on, some cross from the side and some fly away from you.",
+   "tech": "TYPES weights; aircraft: 45 % head-on, 30 % crossing from ±420 m, 25 % same direction."
+  },
+  {
+   "plain": "The radar measures only range and bearing in the horizontal plane. Altitude difference is shown, but a target above or below you is still detected and still needs avoiding.",
+   "tech": "relOf uses dx, dy only; collision is a 3D box test (plane half-sizes 36 × 40 × 30 m)."
+  }
+ ],
+ "controls": [
+  [
+   "Scan angle (30–180°, 10° steps)",
+   "Narrow means fast refresh but blind flanks; wide means full picture but stale. Crossing traffic arrives from the flanks."
+  ],
+  [
+   "Sweep speed (Slow / Medium / Fast)",
+   "28 / 55 / 100 °/s. Divides the revisit time directly."
+  ],
+  [
+   "Airspeed",
+   "Sets how far you travel between looks, and the closing speed with oncoming traffic."
+  ],
+  [
+   "Fog",
+   "Removes your out-of-window view (visibility 170–300 m), so the radar is the only warning."
+  ]
+ ],
+ "leavesOut": [
+  "No radar physics: no beam width, no detection probability, no clutter or radar cross-section. Anything inside the swept wedge and within 1,200 m is always detected.",
+  "Range and bearing only. No Doppler or closing-speed readout; you have to judge that from successive blips.",
+  "Mountains and masts are not hidden behind each other (no terrain masking)."
+ ],
+ "teaching": [
+  "Have students compute revisit time for three settings and the distance flown in that time. Then ask whether a full-width scan is 'safer'.",
+  "Run fog on, 30° arc, and let crossing aircraft come in from the side: show that narrowing the scan trades one risk for another.",
+  "Discuss why real weather and terrain radars use different scan patterns for different phases of flight."
+ ],
+ "tech": [
+  "2D canvas with side and top views of the flight plus a PPI-style radar display.",
+  "Obstacles spawn 1,500 m ahead and are culled 400 m behind.",
+  "Lateral movement ±420 m at 80 m/s; climb rate 75 m/s; ceiling 1,000 m."
+ ],
+ "sim": "aerospace/NavigationRadarSystem",
+ "simSha256": "33b8a03dadc279e339793e322f778697f885f32c60ac22e2404a4e40d5df3173",
+ "written": "2026-12-12"
+}

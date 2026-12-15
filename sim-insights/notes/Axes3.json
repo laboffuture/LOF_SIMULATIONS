@@ -1,0 +1,64 @@
+{
+ "summary": "A 3-axis pick-and-place arm (base, shoulder, elbow plus a gripper) driven by step commands, with a record-and-replay program. The geometry is real forward kinematics on a 1.7 + 3.2 + 2.7 (+0.4 gripper) unit arm, and the commands move in fixed angle steps. The lesson is that a robot program is a sequence of discrete joint moves, and reach and alignment decide whether a grip succeeds.",
+ "model": [
+  {
+   "plain": "Where the gripper ends up follows from the joint angles alone: shoulder angle for the upper arm, shoulder plus elbow fold for the forearm, base angle to swing the whole thing round.",
+   "tech": "forward = 3.2·cos s + 3.1·cos(s + fold); height = 0.32 + 1.7 + 3.2·sin s + 3.1·sin(s + fold); xz from the base angle b."
+  },
+  {
+   "plain": "Each button press moves one joint by a fixed step: the base 15° (between −75° and +75°), the shoulder 15° (0–90°), the elbow 10° (0–90°). So there are only 11 × 7 × 10 = 770 reachable poses. The object sits at −75° and the drop zone at +75°, so the transfer is exactly 10 base presses.",
+   "tech": "RANGE/STEP tables; OBJECT_BASE = −75, DROP_BASE = +75; joints ease with rate 5.5·dt."
+  },
+  {
+   "plain": "A grip works if the gripper point is within 1 unit of the object's centre. If it misses, the sim says why: too far sideways means 'outside reachable range', and the right spot at the wrong height means 'align gripper'.",
+   "tech": "PICK_RADIUS 1.0; warning chosen by dxz > dy + 0.6."
+  },
+  {
+   "plain": "The arm has a payload limit: anything over 500 g is refused when the gripper closes.",
+   "tech": "HEAVY_LIMIT_G 500; weight slider 50–1,000 g in 25 g steps."
+  },
+  {
+   "plain": "Record mode stores the command list (not the angles), and replay runs the same commands again. If the start pose differs, the replay ends somewhere else. That is the difference between relative and absolute moves.",
+   "tech": "RECORDABLE command set: BASE_LEFT/RIGHT, SHOULDER_UP/DOWN, ELBOW_FORWARD/BACKWARD, GRIPPER_TOGGLE, HOME."
+  }
+ ],
+ "controls": [
+  [
+   "Joint buttons",
+   "One fixed step per press. The step sizes set how fine positioning can be."
+  ],
+  [
+   "Gripper toggle",
+   "Tries to pick (reach and weight checks) or release (placed if within 1 unit of the drop zone)."
+  ],
+  [
+   "Object (crate / ball / can)",
+   "Changes the size the gripper closes to; the pick rule is the same."
+  ],
+  [
+   "Weight",
+   "Pass/fail at 500 g. Below that, weight has no other effect."
+  ],
+  [
+   "Record / Play",
+   "Builds a replayable program from the command sequence."
+  ]
+ ],
+ "leavesOut": [
+  "No torque, speed or load physics. Weight is a single threshold, and a 450 g object moves the same as a 50 g one.",
+  "No inverse kinematics; the user is the planner.",
+  "No collision between arm and table (apart from keeping a held object above the surface)."
+ ],
+ "teaching": [
+  "Ask students to plan the pick-and-place as a command list on paper before touching the sim, then record it and compare.",
+  "Change the start pose and replay, to show why real robot programs usually start with HOME.",
+  "Use the 770-pose count to discuss resolution: smaller steps give finer control but longer programs."
+ ],
+ "tech": [
+  "three.js scene; joint angles ease towards their targets.",
+  "Labels are decluttered on screen with 3 push-apart passes."
+ ],
+ "sim": "robotics/Axes3",
+ "simSha256": "01fd8df95251548a4b583ec064a105bc59b4caf9b2e798aede06badb99892c46",
+ "written": "2026-12-12"
+}

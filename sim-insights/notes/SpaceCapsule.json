@@ -1,0 +1,65 @@
+{
+ "summary": "A returning capsule that has to splash down slowly enough, and close enough to a recovery zone, by choosing capsule size, payload, parachute size, deployment altitude and wind. The splash speed is the parachute's terminal velocity from the drag equation. Because that is reached almost at once, the real game is the trade-off between a slow splash and wind drift: a slow, long descent drifts further.",
+ "model": [
+  {
+   "plain": "After the heat shield phase the capsule is falling at 150, 210 or 280 m/s (light, medium, heavy). Once the parachute opens, it slows to the speed at which drag equals weight.",
+   "tech": "v_t = √(2·m·g/(ρ·A·C_D)), C_D = 2.85, A = π(d/2)²; v(h) = √(v_t² + (v0² − v_t²)·e^(−2kh)), k = ρAC_D/2m."
+  },
+  {
+   "plain": "Terminal speeds (empty / three crew): light capsule – 10 m chute 8.5 / 9.4 m/s, 20 m chute 4.2 / 4.7, 30 m chute 2.8 / 3.1. Medium – 14.6 / 15.2, 7.3 / 7.6, 4.9 / 5.1. Heavy – 20.7 / 21.1, 10.4 / 10.6, 6.9 / 7.0. Safe is 8.5 m/s or less, hard up to 14, above that a failure.",
+   "tech": "SAFE_MAX 8.5, HARD_MAX 14. Light + small chute empty sits exactly at the 8.5 boundary; three astronauts push it to 9.4 (hard)."
+  },
+  {
+   "plain": "Deployment height does not change the splash speed. Even from 1,000 m the capsule reaches terminal speed long before the water, because e^(−2kh) is essentially zero for every combination. Height changes only the time in the air, and therefore the wind drift.",
+   "tech": "Smallest k·h: heavy + 240 kg, 10 m chute, 1,000 m minus inflation distance → 2kh ≈ 25 → e^(−25) ≈ 0. The 'late deploy' flag (vAir > 1.1·v_t) therefore never trips on speed."
+  },
+  {
+   "plain": "Wind drift = crosswind × fall time, and fall time = deploy height ÷ terminal speed. A light capsule under a 30 m chute from 2,000 m falls for about 12 min, so even 1 m/s of wind carries it about 710 m. The recovery zone sits 250–1,450 m to one side with a 700 m radius, so you choose wind, chute and height to drift into it.",
+   "tech": "fallTime = alt/(alt/fallAir + d); driftE = w_e·fallTime; miss = |driftE − zoneX|; drifted if miss > 700."
+  },
+  {
+   "plain": "Wind from above (diagonally down) adds its downward part straight onto the splash speed. A 5 m/s wind from the upper left adds about 3.5 m/s, enough to turn a safe medium-capsule landing (7.3) into a hard one (10.8).",
+   "tech": "vSplash = vAir + w_d; WIND_FROM y = 0 / 0.707 / 1 for sides / diagonals / above; levels 1–5 m/s."
+  }
+ ],
+ "controls": [
+  [
+   "Capsule (Light / Medium / Heavy)",
+   "Shell mass 1,000 / 3,000 / 6,000 kg and speed after the heat shield. The heavy capsule needs the 30 m chute to land safely."
+  ],
+  [
+   "Payload (0–240 kg)",
+   "Small compared with the shell, so it shifts the terminal speed only 2–10 %, but it is enough to tip the light capsule on the small chute from safe to hard."
+  ],
+  [
+   "Parachute (10 / 20 / 30 m)",
+   "Area grows with diameter², so terminal speed falls as 1/diameter: 30 m is 3× slower than 10 m."
+  ],
+  [
+   "Deploy altitude (1,000 / 2,000 / 3,000 m)",
+   "No effect on splash speed; directly scales the fall time and so the drift."
+  ],
+  [
+   "Wind direction and level",
+   "Sideways components cause drift; downward components add to the impact speed."
+  ]
+ ],
+ "leavesOut": [
+  "Air density is constant with altitude (sea-level 1.225 kg/m³ throughout).",
+  "There is no drogue stage, no reefing and no opening shock load. The canopy area is the full disc and C_D is fixed.",
+  "Wind is uniform with height, and drift is a straight multiplication (no gradual pick-up of the wind's speed).",
+  "Re-entry itself (heating, g-load, the 7.8 km/s entry speed) is shown, not computed."
+ ],
+ "teaching": [
+  "Ask: does opening the chute higher make the landing softer? Let students predict, then show that the splash speed is identical; only drift changes.",
+  "Compute v_t by hand for one combination using v_t = √(2mg/ρAC_D) and compare with the result panel.",
+  "Pose the aiming problem: zone 900 m to the right, wind from the left at 2 m/s. Which chute and height bring you within 700 m?"
+ ],
+ "tech": [
+  "2D canvas; outcome computed in closed form (computeCalc), then the animation plays it back.",
+  "Playback length is fall time ÷ 12, clamped to 5.5–13 s, and faster for hard or failed impacts."
+ ],
+ "sim": "aerospace/SpaceCapsule",
+ "simSha256": "06faa53d1ba8ead1f56c94a4df6416c2b810f0de4a589375c50d4e253a6aebe5",
+ "written": "2026-12-12"
+}

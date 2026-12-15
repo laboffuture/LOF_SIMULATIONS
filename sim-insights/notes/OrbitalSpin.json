@@ -1,0 +1,74 @@
+{
+ "summary": "An orbital-mechanics sandbox that keeps the satellite as a proper set of orbital elements and changes them with engine burns. A burn changes velocity at the current point; the code converts the new position and velocity back into an orbit shape, so learners can raise orbits, circularise, perform a Hohmann transfer, escape on a hyperbola or crash, all using the same equations mission planners use.",
+ "model": [
+  {
+   "plain": "The satellite's orbit is stored as its shape (size, stretch, orientation) and its position along it, not as a moving dot.",
+   "tech": "Orbit class with a, e, argument of periapsis, inclination and mean anomaly; μ = 398,600.4418 km³/s², R⊕ = 6,371 km."
+  },
+  {
+   "plain": "An engine burn changes speed, and the code recalculates the whole orbit from the new speed.",
+   "tech": "State → elements: ε = v²/2 − μ/r, a = −μ/(2ε), h = r·v_t, e = √(1 + 2εh²/μ²), true anomaly from p = a(1 − e²); radial and tangential burns supported; Δv used is totalled."
+  },
+  {
+   "plain": "Position along the orbit uses Kepler's equation for ellipses and its hyperbolic version for escape paths.",
+   "tech": "Elliptic E − e·sin E = M (Newton, 30 iterations, 1e-12); hyperbolic e·sinh F − F = M (Newton, 60 iterations, step limited)."
+  },
+  {
+   "plain": "Transfers between orbits are computed exactly.",
+   "tech": "Hohmann: a_t = (r₁ + r₂)/2, Δv₁ = v(r₁, a_t) − v_c(r₁), Δv₂ = v_c(r₂) − v(r₂, a_t), time = T_t/2, phase lead = π − n₂·t."
+  },
+  {
+   "plain": "Earth's bulge slowly turns tilted orbits.",
+   "tech": "J2 = 1.08262668×10⁻³ apsidal drift ∝ (5·cos²i − 1)."
+  },
+  {
+   "plain": "It also estimates how much of a rocket must be fuel for a manoeuvre.",
+   "tech": "Mass fraction = 1 − e^(−Δv/(I_sp·g₀)) (Tsiolkovsky); synodic period |1/(1/T₁ − 1/T₂)|."
+  }
+ ],
+ "controls": [
+  [
+   "Perigee and apogee altitude (100–40,000 km)",
+   "Sets the ellipse directly; anything below the surface crashes."
+  ],
+  [
+   "Argument of perigee (0–359°) and inclination (0–90°)",
+   "Orientation of the ellipse and tilt of its plane."
+  ],
+  [
+   "Presets: LEO, GPS, GEO, Molniya, GTO",
+   "Real orbits, e.g. Molniya 600 × 39,360 km at 63.4°, GTO 400 × 35,786 km at 28.5°."
+  ],
+  [
+   "Prograde / retrograde / radial burns",
+   "Speeding up at one point raises the opposite side of the orbit."
+  ],
+  [
+   "Target altitude (200–40,000 km)",
+   "Plans a Hohmann transfer and shows the Δv and transfer time."
+  ],
+  [
+   "Time warp ×1 to ×86,400",
+   "Up to one day per second."
+  ]
+ ],
+ "leavesOut": [
+  "Atmospheric drag (low orbits never decay) and the Moon's and Sun's pull.",
+  "Finite burn time: every burn is instant, which is accurate for short burns but not for low-thrust engines.",
+  "J2 node precession on the drawing: the 2-D view shows the orbit in its own plane."
+ ],
+ "teaching": [
+  "Molniya's 63.4° is the critical inclination: 5·cos²i − 1 = 0, so J2 does not twist the ellipse. Russia uses it to keep the high, slow point over the north.",
+  "LEO to GEO by Hohmann (from the code's formula, 400 km to 35,786 km): about 2.4 km/s then 1.5 km/s, about 3.9 km/s in total, taking about 5.3 hours. Students can verify this in the planner.",
+  "The counter-intuitive rule the sim lets learners discover: to catch a satellite ahead of you, slow down. A lower orbit has a shorter period.",
+  "Rocket equation: with I_sp 300 s, 3.9 km/s needs ≈73 % of the vehicle to be propellant. This is why GEO satellites are launched to GTO by the rocket."
+ ],
+ "tech": [
+  "All orbital mechanics functions are exported as a pure module (_EXPORTS_), separate from drawing.",
+  "Scale fits the apogee automatically (2.45× apogee radius span, limited to 2.6–400 Earth radii).",
+  "Ghost orbit shows the previous path after a burn for comparison."
+ ],
+ "sim": "space-astronomy/OrbitalSpin",
+ "simSha256": "ef5df43f03a18bbb740cf258c681776267343f1b7b561d27c15356d336b962a1",
+ "written": "2026-12-12"
+}

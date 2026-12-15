@@ -1,0 +1,64 @@
+{
+ "summary": "An IoT patrol rover for an underwater habitat. The player builds it from a parts tray (choosing the right sensors), then patrols for leaks and intruding creatures. The sensors are modelled the way the real modules behave: a PIR (passive infrared) sensor sees movement, not presence, and holds its output after a trigger; the water probe reads depth under itself and settles rather than snapping; alerts are rate-limited. Those details are the real lesson.",
+ "model": [
+  {
+   "plain": "Only the ESP32, PIR, water sensor, chassis, motors, driver, battery and OLED are correct parts. Ultrasonic, temperature and light sensors are offered as distractors, each with the reason it cannot detect motion or water.",
+   "tech": "PARTS[].ok; the alert pipeline returns 'safe' if the ESP32 is missing (decide())."
+  },
+  {
+   "plain": "The PIR only triggers on a creature that is in front of the rover, within range, and moving faster than a minimum speed. At the default 55 % sensitivity a creature has to move faster than about 17 units/s. Creatures freeze when the rover drives towards them, so a frozen creature right in front of the sensor is invisible to it.",
+   "tech": "range = (90 + 1.7·sens)·S; minSpeed = lerp(34, 3, sens/100); creature max speed = move%·0.9; inFront = sign(dx) == rover.dir."
+  },
+  {
+   "plain": "Like a real HC-SR501, the PIR output stays HIGH for 3 s after the last movement, so one twitch gives a 3-second detection.",
+   "tech": "PIR_HOLD = 3.0 s; pirOut = pirRaw || pirHold > 0."
+  },
+  {
+   "plain": "The water probe reads the depth of the deepest puddle directly under the rover, not how many pipes are leaking. Drops landing on the probe also splash it. The reading eases towards its target (about 98 % in 1 s) and trips above the threshold (30 % by default).",
+   "tech": "target = depth·100 + splash·45; waterRaw → target with factor 1 − 0.02^dt; wet if > waterThr. Puddle radius = √vol·7.5·S, depth = vol/260; drips every 0.55 → 0.045 s as the leak goes 0 → 100 %."
+  },
+  {
+   "plain": "The alert logic can be set to Motion only, Water only, Both or Either. Motion and water together is always reported as CRITICAL. Notifications are limited to one every 5 s, and extra alerts are counted as 'throttled'.",
+   "tech": "decide() → both / motion / water / safe; ALERT_COOLDOWN 5 s; throttledCount."
+  }
+ ],
+ "controls": [
+  [
+   "Leak rate",
+   "How fast pipes drip, and so how fast the puddles grow. A small puddle is only detected if the rover stands in it."
+  ],
+  [
+   "Creature movement",
+   "Creature speed. Slow creatures fall below the PIR's minimum speed."
+  ],
+  [
+   "PIR sensitivity",
+   "Raises the range (90 → 260 units) and lowers the minimum detectable speed (34 → 3)."
+  ],
+  [
+   "Water threshold",
+   "Trip point on the 0–100 water reading. Too low and splashes cause false alarms; too high and shallow leaks are missed."
+  ],
+  [
+   "Condition (Motion / Water / Both / Either)",
+   "Which combination counts as an alert."
+  ]
+ ],
+ "leavesOut": [
+  "The PIR is a simple range-and-speed rule, with no heat signature, angle zones or temperature drift.",
+  "Wi-Fi joining and the Blynk (IoT app) link are scripted, with no latency or packet loss.",
+  "The water sensor is a depth map, with no conductivity drift or corrosion."
+ ],
+ "teaching": [
+  "Have students stop the rover facing a frozen creature and ask why the PIR shows nothing. PIR sensors detect changes in infrared, not objects.",
+  "Set the threshold to 5 % and drive under a drip: show how splash false-positives make a threshold necessary.",
+  "Discuss why alerts are rate-limited (5 s): what happens to a phone that gets a notification every frame?"
+ ],
+ "tech": [
+  "2D canvas habitat with a side-scrolling corridor across seven zones.",
+  "OLED alert log keeps 14 entries; history keeps 40."
+ ],
+ "sim": "robotics/AquaNova",
+ "simSha256": "94196c73ab1a39a2c7c417ce956a541c73877be9548776031ad7e9173eedaddf",
+ "written": "2026-12-12"
+}

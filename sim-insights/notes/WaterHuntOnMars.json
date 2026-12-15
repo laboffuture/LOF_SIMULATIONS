@@ -1,0 +1,70 @@
+{
+ "summary": "A Mars ice-prospecting mission built like a real science campaign. Hidden underground water follows physical rules (ice is shallower where it is colder and shaded), and the learner has three instruments: a neutron counter that senses hydrogen in the top metre, ground-penetrating radar that shows ice layers, and a drill that gives ground truth. Behind the scenes the code keeps 2,000 possible worlds consistent with the evidence and can work out which measurement would be most informative.",
+ "model": [
+  {
+   "plain": "Hydrogen in the ground slows neutrons from cosmic rays, so fewer neutrons escape where there is water.",
+   "tech": "Expected count N = N₀·e^(−W/W₀), N₀ = 10,000, W₀ = 12 % water; averaged over the top metre; noise = Poisson (√N) plus a 10 % calibration error. 5 % water gives ≈6,590 counts, 20 % gives ≈1,890."
+  },
+  {
+   "plain": "Water near the surface is often a thin dry layer on top of ice, and the instrument averages the two.",
+   "tech": "Column average = W_surface + (W_ice − W_surface)·(fraction of the top metre below the ice depth d), smoothed with softplus."
+  },
+  {
+   "plain": "Radar only shows ice layers that contain enough extra water and are not too deep.",
+   "tech": "Layer visible if ice adds ≥ 3 % water (scaled by the threshold) and depth ≤ 2.5 m."
+  },
+  {
+   "plain": "Terrain types come in patches, as on real Mars, and nearby places are more alike than distant ones.",
+   "tech": "Voronoi patches of terrain types; spatial correlation via an exponential variogram γ(h) = σ²(1 − e^(−h/L)); ice depth scaled by a cold-trap factor e^(ΔT/5.9)."
+  },
+  {
+   "plain": "The mission's robot helper keeps thousands of possible underground maps and keeps only those that agree with your readings.",
+   "tech": "Particle belief with N = 2,000 worlds, weighted by measurement likelihood; expected information gain over 16 bins picks the most useful next drill."
+  },
+  {
+   "plain": "Time matters: drilling and moving use up sols, and the season changes the conditions.",
+   "tech": "Martian sol 88,775 s, year 5.94×10⁷ s; mission start set by solar longitude L_s (0° = northern spring equinox)."
+  }
+ ],
+ "controls": [
+  [
+   "Neutron pass (3×3 block)",
+   "Cheap and wide, but blurry and noisy. It tells you how much hydrogen is in the top metre, not how deep the ice is."
+  ],
+  [
+   "Radar line (one row)",
+   "Shows the depth of ice layers along a line, if they are strong enough."
+  ],
+  [
+   "Drill a cell to a depth",
+   "Ground truth at one spot; costs the most time."
+  ],
+  [
+   "Sol budget and starting season (L_s)",
+   "How long you have and what time of year it is."
+  ],
+  [
+   "Lab Bench and World Hop",
+   "Re-generate the same world with different knobs to see how each rule changes the water."
+  ]
+ ],
+ "leavesOut": [
+  "Real neutron physics (energy spectra, epithermal vs thermal neutrons) is reduced to one exponential.",
+  "Salts and hydrated minerals, which also contain hydrogen and can fool real neutron instruments.",
+  "Rover driving: moving between cells is a time cost, not a drive."
+ ],
+ "teaching": [
+  "This is how Mars Odyssey and Curiosity's DAN instrument found ice: neutron counts dropping over the poles. Use the formula to compare 5 % and 20 % water (≈6,590 vs ≈1,890 counts).",
+  "Instrument trade-offs: neutron (wide, shallow, vague), radar (deep, along a line, needs strong layers), drill (exact, slow). Ask students to plan a mission before seeing any data.",
+  "Uncertainty is first-class: one neutron reading with √N noise can mislead. Take two readings of the same block and compare.",
+  "The information-gain helper is a gentle introduction to how scientists (and AI) choose the next experiment: measure where you are most uncertain, not where you already know the answer."
+ ],
+ "tech": [
+  "three.js scene with Draco-compressed glTF models; a pure-maths module (WH) holds the world generator, instruments, belief filter and scoring, separate from drawing.",
+  "Everything derives from seeded hashes, so the same mission seed always gives the same hidden world.",
+  "Typed arrays (Float64Array) hold the 2,000-world belief for speed."
+ ],
+ "sim": "space-astronomy/WaterHuntOnMars",
+ "simSha256": "fd1dec7a65cf2994fb76870c0ca3a85f3c3fd3cb1cf90366ac0e7a54e6effa09",
+ "written": "2026-12-12"
+}

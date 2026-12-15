@@ -1,0 +1,83 @@
+{
+ "summary": "Two real robot subsystems side by side: a magnetometer compass that keeps the rover on a patrol heading using proportional steering, and an 8×8 thermal camera that raises an alarm when something warmer than a threshold is in view. Both read noisy, filtered sensor values rather than the true state, so learners see the gap between what the robot believes and what is real.",
+ "model": [
+  {
+   "plain": "The compass measures Earth's magnetic field in three directions and works out the heading from it, with added sensor noise.",
+   "tech": "B_x = 30·cos h + noise, B_y = 30·sin h + noise, B_z = −42 µT; noise σ = 0.15 + 0.3·vibration; low-pass filter α = 1 − e^(−12·dt); measured heading = atan2(B_y, B_x)."
+  },
+  {
+   "plain": "Steering is proportional: the further off course, the harder it turns, up to a limit. Big errors make it spin on the spot.",
+   "tech": "err = wrap180(target − measured). |err| > 45° → pivot (±50 / ∓50); |err| > deadband → L = 60 + c, R = 60 − c with c = clamp(gain·err, ±35); else straight at 60/60."
+  },
+  {
+   "plain": "Vibration pushes the true heading off course randomly and sometimes jolts it.",
+   "tech": "Heading random walk σ = vibration·√dt per step; jolts at rate 0.025·vibration per second, size 6 + 2.5·vibration degrees."
+  },
+  {
+   "plain": "The heat camera is an 8×8 grid of temperatures. An intruder warms the cells it covers if it is within 7 m and inside a 60° view.",
+   "tech": "Ambient 22 °C; intruder temperature (20–60 °C) blended into cells; status: detect if max ≥ threshold, monitor if max ≥ threshold − 3, else safe."
+  },
+  {
+   "plain": "When it detects an intruder it stops, sounds the buzzer and holds for the alert time.",
+   "tech": "Motors 0/0 while alertT > 0; buzzer is a 2.3 kHz square-wave beep; optional intruder flees 1.2 s after detection."
+  }
+ ],
+ "controls": [
+  [
+   "Target heading (0–359°)",
+   "The patrol direction; each zone sets its own (Zone 1: 90° east, Zone 2: 0° north)."
+  ],
+  [
+   "Heading threshold (1–15°)",
+   "The deadband. Inside it the rover drives straight, so small values cause constant wobble and large values let it drift."
+  ],
+  [
+   "Gain (0.2–2.5)",
+   "Steering strength per degree of error. High gain hits the ±35 limit quickly and overshoots, especially with vibration."
+  ],
+  [
+   "Speed (0.4–2.4)",
+   "How fast the rover moves along the corridor."
+  ],
+  [
+   "Vibration (0–10)",
+   "Raises both compass noise and heading disturbance; at 10 the jolts are 31° and noise σ = 3.15 µT."
+  ],
+  [
+   "Intruder temperature (20–60 °C)",
+   "How warm the intruder is; below the threshold it is never detected, however close."
+  ],
+  [
+   "Alarm threshold (25–50 °C)",
+   "Detection level; within 3 °C below it the status shows Monitoring."
+  ],
+  [
+   "Alert duration (1–10 s)",
+   "How long the rover holds and buzzes."
+  ],
+  [
+   "Auto-correction toggle",
+   "Off: both wheels run at 60 regardless of error. This is a clear before-and-after for feedback control."
+  ]
+ ],
+ "leavesOut": [
+  "Magnetic interference from the rover's own motors and nearby metal, which is the main real problem with robot compasses. Noise here is random, not biased.",
+  "Tilt compensation: the heading uses only the horizontal field, as if the rover were always level.",
+  "Integral and derivative terms: it is a P controller with a deadband, so steady drift is not fully cancelled.",
+  "Thermal camera optics: no lens blur or distance fade inside the 7 m range."
+ ],
+ "teaching": [
+  "Feedback control experiment: set vibration 5 and compare auto-correction off (drifts away) and on. Then raise gain to 2.5 and watch the overshoot in the error chart, a visual tuning lesson.",
+  "Deadband trade-off: a 1° threshold makes the motors twitch all the time (wear and battery), while 15° saves effort but leaves the rover visibly off course. Ask what value a real patrol robot should use.",
+  "False negatives: set the intruder to 34 °C with a 35 °C threshold. It sits in \"Monitoring\" and is never caught, which leads into choosing thresholds for human body heat (~34–37 °C at skin).",
+  "The magnetometer readout shows a negative Z value (−42 µT): Earth's field dips into the ground in the northern hemisphere."
+ ],
+ "tech": [
+  "Canvas 2D map, compass dial, 8×8 heat grid and a 200-sample heading-error chart; Box–Muller Gaussian noise.",
+  "Event log records each correction (rate-limited to one per 0.8 s) and every alarm with its reading.",
+  "Buzzer uses Web Audio with exponential gain ramps to avoid clicks."
+ ],
+ "sim": "robotics/MagnetSecurityRover",
+ "simSha256": "8f830e2b4ac1d832e6293704ef57f60dc892f502b67dd5925a45b5e73458a499",
+ "written": "2026-12-12"
+}

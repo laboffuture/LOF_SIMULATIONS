@@ -1,0 +1,72 @@
+{
+ "summary": "An automatic fan controller for a robot's electronics. Temperature zones with hysteresis choose the fan speed; a smoke sensor overrides with a venting mode; above 40 °C the robot throttles its own performance; at 45 °C it shuts down. The thermal model is a real first-order heat balance, so the steady temperature for each scenario can be calculated.",
+ "model": [
+  {
+   "plain": "Temperature changes by heat produced minus heat removed. The electronics make more heat when the robot works harder; the fan removes heat in proportion to how far the robot is above the 22 °C surroundings, and how hard it blows.",
+   "tech": "dT/dt = HEAT_GEN·(0.35 + 0.65·perf) + load − COOL[mode]·block·(T − 22)/15 − 0.006·(T − 22); HEAT_GEN 0.5."
+  },
+  {
+   "plain": "Zones switch the fan up at 30, 35 and 40 °C (LOW, MEDIUM, HIGH), but only switch back down 0.4 °C lower. That gap (hysteresis) stops the fan flickering between speeds at a boundary.",
+   "tech": "updateZone with ZONE_HYST 0.4; COOL LOW 0.75, MEDIUM 1.3, HIGH 2.2."
+  },
+  {
+   "plain": "Where each scenario settles (no smoke): Cool about 27 °C with the fan off; Mild about 31.5 °C on LOW; Rising about 36.5 °C on MEDIUM; Hot about 41.8 °C on HIGH, with the robot throttled to about 78 % performance. The fan alone cannot hold Hot below 40.",
+   "tech": "Simulated equilibria with HL loads −0.47 / 0.03 / 0.84 / 2.6."
+  },
+  {
+   "plain": "Above 40 °C the robot slows itself: −12 % performance per degree, down to 40 %. That cuts its own heat output. This is how real processors protect themselves (thermal throttling).",
+   "tech": "perf target = clamp(1 − 0.6·(T − 40)/5, 0.4, 1); perf approaches it at 0.6/s."
+  },
+  {
+   "plain": "Blocking the air intake cuts cooling to 35 %. Even on HIGH the robot then climbs from 26 °C to the 45 °C shutdown in about 20 s.",
+   "tech": "blockMult 0.35; SHUTDOWN_T 45; restart only below 41 °C and smoke < 50, after the 6.5 s shutdown sequence plus 1.5 s."
+  },
+  {
+   "plain": "Smoke above the detection threshold switches the fan to VENT (or EMERGENCY if it is also critically hot) and cuts performance to 60 %. VENT moves less heat (1.05) than MEDIUM (1.3), so in the Rising zone smoke raises the temperature by about 1.4 °C, even though the robot is working less. Smoke above 75 forces a shutdown.",
+   "tech": "gasDetected = gasLevel > threshold (1–50); VENT 1.05, EMERGENCY 2.6; SMOKE_SHUTDOWN 75, SMOKE_RESTART 50."
+  },
+  {
+   "plain": "Running the fan costs battery: from 0.006 %/s with the fan off up to 0.095 %/s in EMERGENCY, and fan power from 2 W (LOW) to 11 W (EMERGENCY).",
+   "tech": "BATT_DRAIN and FAN_W tables; FAN_RPM 1,200 / 2,400 / 3,600 / 3,000 / 4,000."
+  }
+ ],
+ "controls": [
+  [
+   "Temperature slider (15–48 °C)",
+   "Sets the starting point. The thermal model then takes over."
+  ],
+  [
+   "Smoke intensity (0–100)",
+   "Compared with the threshold to set 'gas detected'. Above 75 it forces a shutdown."
+  ],
+  [
+   "Detection threshold (1–50)",
+   "A low threshold gives an early but jumpy vent; a high one ignores light smoke."
+  ],
+  [
+   "Scenario buttons",
+   "Apply a fixed heat load (and smoke or blocking) so each case has a known steady state."
+  ],
+  [
+   "Intake Blocked / Clear",
+   "Multiplies cooling by 0.35."
+  ]
+ ],
+ "leavesOut": [
+  "One lumped temperature: no separate CPU, battery or motor hotspots.",
+  "The fan curve is stepped (four speeds), not PWM-proportional.",
+  "Smoke is a level, not a particle concentration with sensor lag."
+ ],
+ "teaching": [
+  "Have students predict the equilibrium temperature on MEDIUM from heat in = heat out, then let the sim settle: about 36.5 °C.",
+  "Use the smoke case in the Rising zone to show that a safety override (VENT) can make another variable worse.",
+  "Discuss why the restart temperature (41 °C) is lower than the shutdown temperature (45 °C)."
+ ],
+ "tech": [
+  "2D canvas robot with an animated airflow path.",
+  "Euler integration with clamping to 15–48 °C."
+ ],
+ "sim": "robotics/AutomatingLostBotCoolingSystem",
+ "simSha256": "913ddbefa8e0e2d9afdb8f2de5c2d8baf1a3b2ccbe645924c80f3b4ff9b9cda2",
+ "written": "2026-12-12"
+}

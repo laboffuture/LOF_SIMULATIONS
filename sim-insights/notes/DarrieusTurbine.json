@@ -1,0 +1,65 @@
+{
+ "summary": "A vertical-axis (Darrieus) wind turbine on an island, driving a generator that charges an LED, battery, phone or signal tower. The whole model hangs on one fact: voltage rises with rpm, and each device needs a minimum voltage before any current flows. Blade count, load drag and gusty versus steady wind decide whether that threshold is reached.",
+ "model": [
+  {
+   "plain": "Wind sets a target rotor speed: Low about 110 rpm, Medium 260, High 450 (with 3 blades). Blade count scales it: 2 blades turn 8 % faster, 4 blades 7 % slower, 5 blades 13 % slower.",
+   "tech": "free rpm = windNow × BLADE_MOD.speed (1.08 / 1.0 / 0.93 / 0.87 for 2–5 blades); base 0 / 110 / 260 / 450."
+  },
+  {
+   "plain": "The generator gives 0.029 V per rpm, so 260 rpm makes about 7.5 V.",
+   "tech": "V = rpm × K_V, K_V = 0.029."
+  },
+  {
+   "plain": "A device only connects if the voltage stays above its minimum even after its own drag slows the rotor. The LED needs 2.5 V and drags 3 %; the battery 5.0 V and 10 %; the phone 5.2 V and 18 %; the tower 9.0 V and 25 %.",
+   "tech": "loaded = free × (1 − draw); connected if loaded × K_V ≥ minV. The check uses the target rpm, not the lagging live rpm, so it does not flicker at the threshold."
+  },
+  {
+   "plain": "Worked thresholds (blower, steady wind): on Low the LED works (3.1 V) but the battery (2.9 V) and phone (2.6 V) do not. On Medium the phone gets 6.2 V. On High the tower gets 9.8 V with 3 blades, 9.1 V with 4, but only 8.5 V with 5, so it fails.",
+   "tech": "Low LED 110×0.97×0.029 = 3.09; phone Medium 260×0.82×0.029 = 6.18; tower High: 3 blades 9.79, 4 blades 9.10, 5 blades 8.51 < 9.0."
+  },
+  {
+   "plain": "In natural wind the sim judges the average at 90 % of the blower value. That tips the marginal cases: with 3 blades the tower averages 8.8 V and fails on natural High; only 2 blades (9.5 V) keep it online. A 5-blade phone on natural Medium averages 4.8 V and does not charge, although it does charge on the blower (5.4 V).",
+   "tech": "avgWouldConnect uses base × 0.9: tower 3 blades 405×0.75×0.029 = 8.81; 2 blades 9.51; phone 5 blades Medium 234×0.87×0.82×0.029 = 4.84."
+  },
+  {
+   "plain": "Fewer blades spin faster but pulse: the voltage wobbles ±5 % with 2 blades and only ±0.6 % with 5. More blades also settle faster after a change.",
+   "tech": "torque ripple factor 1 + ripple·sin(blades·θ), ripple 0.05 / 0.025 / 0.012 / 0.006; exponential settle rates 2.8 / 2.2 / 1.8 / 1.5."
+  },
+  {
+   "plain": "Charging speed follows current, which grows with voltage above the threshold, and slows for bigger stores (the phone's store is 1.6× larger). LED brightness runs from 30 % at threshold to full at 9.5 V above it.",
+   "tech": "charge %/s = current·4/cap; LED brightness = 0.3 + 0.7·(V − minV)/9.5."
+  }
+ ],
+ "controls": [
+  [
+   "Wind source and strength",
+   "The blower is steady at the preset; natural wind varies in gusts and direction around it, so the marginal devices drop in and out."
+  ],
+  [
+   "Blades (2–5)",
+   "Trades speed (higher voltage) against smoothness and settling. This is the deciding factor for the tower and for the phone on Medium."
+  ],
+  [
+   "Device",
+   "Sets the voltage threshold and the drag on the rotor. The heavier the device, the more it slows the rotor it depends on."
+  ]
+ ],
+ "leavesOut": [
+  "Real Darrieus rotors are not self-starting and have a strong tip-speed-ratio peak. Here rpm is proportional to wind.",
+  "Power ∝ v³ is not modelled. Voltage, and so output, is linear in wind speed.",
+  "No battery chemistry (constant-current or constant-voltage stages) and no gearbox.",
+  "Load drag is a fixed percentage, not a torque balance with generator current."
+ ],
+ "teaching": [
+  "Ask students to predict the minimum blade count and wind that brings the tower online, then check: the steady blower on High works with 2–4 blades, natural High only with 2.",
+  "Use the phone on Medium with 5 blades to show that 'works on the test rig' (blower) and 'works outdoors' (natural) are different questions.",
+  "Discuss why a heavier load slows the turbine. The device draws energy from the very rotation that makes its voltage."
+ ],
+ "tech": [
+  "The connection decision is made on the target rpm with hysteresis-free logic, which avoids flicker.",
+  "Blade count also changes the drawn rotor height."
+ ],
+ "sim": "aerospace/DarrieusTurbine",
+ "simSha256": "3c24078450671ee8fac168b11376a2225e7b570afecbdbf6346cdea426bbe19a",
+ "written": "2026-12-12"
+}

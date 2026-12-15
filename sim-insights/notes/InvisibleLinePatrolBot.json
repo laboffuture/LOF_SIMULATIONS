@@ -1,0 +1,69 @@
+{
+ "summary": "A two-sensor line follower where the line is invisible UV ink. Each sensor's reading falls off smoothly with distance from the path (a Gaussian glow), and the bot turns toward whichever side reads stronger. A second mode replaces the line with a moving UV light the bot chases.",
+ "model": [
+  {
+   "plain": "Each sensor reads how close it is to the invisible path; the glow fades smoothly with distance.",
+   "tech": "reading = intensity · e^(−d²/(2σ²)), σ = 22 px, d = distance from sensor to the nearest path segment; sensors 18 px ahead and ±14 px to each side."
+  },
+  {
+   "plain": "A sensor switches \"on\" above the threshold but only switches \"off\" again well below it, so it doesn't flicker at the edge.",
+   "tech": "Hysteresis: on at ≥ threshold, off below 0.75 × threshold."
+  },
+  {
+   "plain": "Both on: go straight. One on: turn toward it. Neither: spiral outward to search.",
+   "tech": "Mode logic forward / left / right / patrol, with a 0.15 s hold before changing mode; differential drive, wheelbase 28 px."
+  },
+  {
+   "plain": "In chaser mode the light is wide and the sensors only see it when the bot faces it.",
+   "tech": "σ = 250 px; facing gate clamp(dot/20 + 0.5, 0, 1); steers on the left–right difference (dead zone ±2); caught within 26 px."
+  },
+  {
+   "plain": "It only searches the part of the path near where it already is, so a looping path doesn't confuse it.",
+   "tech": "Nearest segment searched in a window 6 back and 30 ahead of current progress; full search only if > 120 px away."
+  }
+ ],
+ "controls": [
+  [
+   "UV intensity (20–100)",
+   "Peak glow at the centre of the path. Lower intensity shrinks the width over which a sensor clears the threshold."
+  ],
+  [
+   "Sensor threshold (10–90)",
+   "With intensity 80 and threshold 40, a sensor detects the path up to ≈26 px from its centre line; raise the threshold to 72 and that falls to ≈10 px, narrower than the sensor spacing, so the bot loses the path on bends."
+  ],
+  [
+   "Speed (15–70)",
+   "Faster driving overshoots corners; the spiral search radius is set separately."
+  ],
+  [
+   "Manual motor test (left / right 0–70)",
+   "Drive each wheel directly to see how unequal wheel speeds make a turn."
+  ],
+  [
+   "Search radius (40–160)",
+   "Size of the spiral used when the signal is lost."
+  ],
+  [
+   "Show UV Path",
+   "Reveals the ink so you can compare it with the bot's beliefs."
+  ]
+ ],
+ "leavesOut": [
+  "Ambient UV and floor reflections: the floor reads exactly 0.",
+  "Sensor lag and motor inertia: speeds change instantly.",
+  "A real two-sensor follower usually straddles the line (both off means centred). This model uses the opposite \"both on\" convention, with a wide glow."
+ ],
+ "teaching": [
+  "Use the Gaussian to compute the detection width: d_max = σ·√(2·ln(I/T)). With I = 80 and T = 40, d_max ≈ 26 px. Students can predict when the bot will lose a sharp bend before trying it.",
+  "Hysteresis is worth naming: thermostats and many sensors use the same trick to stop rapid on/off flicker.",
+  "Chaser mode is a model of phototaxis (a moth flying toward a light) and of how light-seeking robots work.",
+  "Real-world link: invisible UV-ink guide lines are used in warehouses and on security patrol routes."
+ ],
+ "tech": [
+  "Canvas 2D with a separate sensor graph canvas; point-to-segment distance for path proximity.",
+  "Path drawn with the pointer, stored as a polyline; progress index prevents jumping across a looped path."
+ ],
+ "sim": "robotics/InvisibleLinePatrolBot",
+ "simSha256": "9ea87911caea81f4aad2a7f5c2b883676b774094df31f48f5675eb84a738a0f3",
+ "written": "2026-12-12"
+}

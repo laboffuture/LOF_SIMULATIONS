@@ -1,0 +1,73 @@
+{
+ "summary": "A vertical-flight model of a multirotor on four worlds. Thrust comes from the standard rotor law (thrust ∝ air density × rotor speed² × radius⁴), weight from mass × local gravity, and a single damping term stands in for air resistance. The worlds differ only in gravity and air density, which is exactly what decides whether a rotorcraft can hover there.",
+ "model": [
+  {
+   "plain": "Rotor lift grows with the square of rotor speed and with the fourth power of blade length, so a slightly longer blade helps far more than spinning a little faster.",
+   "tech": "T = N·C_T·ρ·R⁴·ω², C_T ∈ {0.025, 0.0345, 0.045} by blade pitch; ω = throttle × ω_max, ω_max = 16,000 rpm."
+  },
+  {
+   "plain": "Each world has its own gravity and air.",
+   "tech": "Earth g 9.81, ρ 1.225 kg/m³; Mars g 3.71, ρ ×0.016 (≈0.020 kg/m³); Titan g 1.35, ρ ×4.24 (≈5.19 kg/m³); Moon g 1.62, ρ = 0."
+  },
+  {
+   "plain": "The rotor speed needed to hover is solved exactly.",
+   "tech": "ω_hover = √(m·g / (N·C_T·ρ·R⁴)); infinite when ρ = 0 (Moon)."
+  },
+  {
+   "plain": "The \"effort\" figure shows power, which climbs with the cube of rotor speed.",
+   "tech": "effort = (ω/ω_base)³ × 100 %, ω_base = hover speed of the default drone on Earth."
+  },
+  {
+   "plain": "Climb and descent use Newton's second law with a simple brake for air resistance.",
+   "tech": "a = (T − m·g − 2.2·v)/m, semi-implicit Euler at a fixed 1/120 s step; altitude clamped to 0–40 m."
+  }
+ ],
+ "controls": [
+  [
+   "Throttle (0–100 %)",
+   "Sets rotor speed directly as a fraction of 16,000 rpm. There is no spin-up delay."
+  ],
+  [
+   "Mass (0.4–5.0 kg)",
+   "Raises weight linearly; the hover rotor speed rises with √mass."
+  ],
+  [
+   "Rotor radius (0.08–0.32 m)",
+   "Enters as R⁴: doubling the radius gives 16× the thrust at the same speed, the decisive control on Mars."
+  ],
+  [
+   "Blade pitch (3 settings)",
+   "Picks the thrust coefficient 0.025 / 0.0345 / 0.045."
+  ],
+  [
+   "Wind (0–20 m/s) and gusts",
+   "Moves the drone sideways only (a visual drift that grows with height). It does not change lift, so it cannot cause a crash."
+  ],
+  [
+   "World choice",
+   "Swaps gravity and air density together."
+  ]
+ ],
+ "leavesOut": [
+  "Rotor spin-up time and motor or battery limits: throttle changes rotor speed instantly.",
+  "Ground effect (extra lift near the ground) and the rotor wake.",
+  "Real air resistance, which grows with speed squared; a constant 2.2 N·s/m damping is used instead.",
+  "Thin-air effects on Mars: real rotors there need much higher tip speeds and lose efficiency, while this model keeps the same thrust coefficient on every world.",
+  "Tilt, steering and horizontal flight: the model is vertical only."
+ ],
+ "teaching": [
+  "Worked numbers from the code's own formula, default drone (1.8 kg, 4 rotors, 0.15 m, medium pitch): hover needs ≈4,340 rpm on Earth (27 % throttle), ≈21,100 rpm on Mars (above the 16,000 rpm limit, so it cannot hover), ≈780 rpm on Titan and is impossible on the Moon.",
+  "Mars challenge: with radius 0.32 m the same drone hovers at ≈4,630 rpm. Compare NASA's Ingenuity, which used 1.2 m rotors spinning at about 2,400–2,700 rpm: the same R⁴ lesson.",
+  "Misconception to test: \"lower gravity means easier flight everywhere\". The Moon has low gravity yet nothing can hover because there is no air to push.",
+  "Titan shows the reverse: thick air plus weak gravity makes flight easy. That is why NASA's Dragonfly rotorcraft mission goes there.",
+  "Power rises with ω³: doubling rotor speed needs 8× the power, so long blades turning slowly beat short blades turning fast."
+ ],
+ "tech": [
+  "Fixed 1/120 s physics step with an accumulator; rendering on a DPR-aware canvas.",
+  "Thrust curve and lift equation are drawn on a separate graph canvas when \"Show Lift Equation & Curves\" is on.",
+  "Help text for each control is kept in a HELP object and attached by the shared LOF help layer."
+ ],
+ "sim": "space-astronomy/AeroVoyage",
+ "simSha256": "a70e99ab82ecf59e0c1ebee88609bb0053aefa01cb9ce0c2536ac71b86ef0008",
+ "written": "2026-12-12"
+}

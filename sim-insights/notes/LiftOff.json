@@ -1,0 +1,71 @@
+{
+ "summary": "A water/air-pressure rocket launcher modelled in two parts: a short boost from the launcher's impulse, then a 2-D coast under gravity and air drag with real pitching stability. Fins and nose choices change the distance between the centre of gravity and the centre of pressure, and that stability margin decides whether the rocket flies straight, weathercocks into the wind, or wobbles.",
+ "model": [
+  {
+   "plain": "The launcher gives a push proportional to pressure and air volume; a lighter rocket leaves faster.",
+   "tech": "J = 0.9·P(bar)·V(L) N·s; v₀ = J/m; boost height = ½·v₀·0.12 s."
+  },
+  {
+   "plain": "During the coast, drag grows with speed squared and is bigger for blunt noses.",
+   "tech": "F_d = ½·ρ·C_d·A·v², ρ = 1.225, A = π·(0.0375 m)² = 44.2 cm²; C_d pointed 0.35, rounded 0.45, blunt 0.75; C_d rises by 1 + 1.4·sin²α when flying sideways."
+  },
+  {
+   "plain": "The predicted height uses an exact formula for upward flight with drag.",
+   "tech": "h_coast = (m/2b)·ln(1 + b·v₀²/(m·g)), b = ½ρC_dA."
+  },
+  {
+   "plain": "Stability comes from where the fins put the centre of pressure compared with the centre of mass.",
+   "tech": "x_cg = 0.5·L + nose offset; x_cp = 0.45·L + fin bonus (swept 0.14, straight 0.11, none 0); static margin = (x_cp − x_cg)/0.075 m calibres."
+  },
+  {
+   "plain": "An unstable rocket loses speed at launch and tumbles; a very stable one turns into the wind.",
+   "tech": "Speed factor 1 for margin ≥ 1, 0.6 + 0.4·margin for 0–1, 0.5 below 0; pitch rate driven by −0.12·q·(margin − 0.45)·2·sin(α/2), damping and gust noise; integrated at a fixed step."
+  }
+ ],
+ "controls": [
+  [
+   "Pressure 3 / 5 / 8 bar",
+   "Impulse scales linearly; height grows less than linearly because drag rises with v²."
+  ],
+  [
+   "Body short / medium / long",
+   "Length 0.25 / 0.33 / 0.42 m, mass 0.09 / 0.12 / 0.16 kg, air volume 0.6 / 0.9 / 1.2 L."
+  ],
+  [
+   "Nose pointed / rounded / blunt",
+   "Drag coefficient 0.35 / 0.45 / 0.75, and it shifts the centre of gravity (+4 mm, 0, −12 mm)."
+  ],
+  [
+   "Fins swept / straight / none",
+   "Moves the centre of pressure back by 0.14 / 0.11 / 0 m. No fins gives a negative margin (≈ −0.2 cal on the medium body): unstable."
+  ],
+  [
+   "Crosswind 0–10 m/s",
+   "A stable rocket turns into the wind (weathercocking) and drifts, shifting where it lands."
+  ],
+  [
+   "Mission: Open Field / Crosswind / Precision",
+   "Target height bands 35–65 m, 42–58 m (4 m/s wind) and 47–53 m (3 m/s wind)."
+  ]
+ ],
+ "leavesOut": [
+  "The real thrust phase: the push is a single impulse over 0.12 s, not a pressure curve that falls as water or air is expelled.",
+  "Mass change during the boost, and the water in a water rocket.",
+  "Parachutes and recovery: the flight ends at the ground.",
+  "Changing air density with height (irrelevant at ~50–80 m) and spin."
+ ],
+ "teaching": [
+  "Worked numbers from the code: medium body, pointed nose, 8 bar gives v₀ ≈ 54 m/s and a predicted apogee ≈ 80 m. With no air the same launch would reach ≈ 149 m, so drag removes nearly half the height. A blunt nose drops it to ≈ 56 m.",
+  "Stability rule of thumb used by rocketeers: a static margin of 1–2 calibres. Students can compute the margin with the code's formula and check it against the flight behaviour.",
+  "Weathercocking is counter-intuitive: a stable rocket turns into the wind, not away from it. Ask students to predict, then test with 6 m/s crosswind.",
+  "The Precision Pad mission (47–53 m) rewards choosing parts by calculation rather than trial and error: the equation panel gives the numbers needed."
+ ],
+ "tech": [
+  "Fixed-step integrator with an accumulator (guarded to 40 steps per frame) and frame time clamped to 0.1 s.",
+  "Up to 4 previous flight traces kept for comparison; telemetry sampled every 20 ms.",
+  "Equation panel recomputes the boost and coast formulas live with the chosen parts."
+ ],
+ "sim": "space-astronomy/LiftOff",
+ "simSha256": "07f85c917e3d6f8633ff7c2ead7fc81118943f08a57d71b8a272187d754600e0",
+ "written": "2026-12-12"
+}

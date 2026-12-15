@@ -1,0 +1,71 @@
+{
+ "summary": "A Mars rover driving model built on real terramechanics. Wheels sink into soft ground and lose grip by slipping, rocks follow the size distribution measured at Mars landing sites, tipping is decided by the rover's geometry, and power comes from motors, heaters and dust-filtered sunlight. Each mission hides faults (rigid axle, small wheels, badly tuned drive code and more), and the learner has to diagnose them only from telemetry.",
+ "model": [
+  {
+   "plain": "Wheels sink into soft ground; deeper sinkage means much more effort to roll.",
+   "tech": "Bekker pressure–sinkage: z₀ = (p/k)^(1/n), p = m·g/(N·b·r); rolling resistance R_c = b·k·z^(n+1)/(n+1); slip increases sinkage ×(1 + 3s)."
+  },
+  {
+   "plain": "Grip rises with wheel slip up to a peak, then falls away as the wheels spin and dig.",
+   "tech": "μ(s) = μ_peak·(s/0.2)·e^(1 − s/0.2): peak at 20 % slip; μ_peak 0.6 on rock, 0.35 on sand."
+  },
+  {
+   "plain": "Rocks of each size appear as often as they do on real Mars.",
+   "tech": "Cumulative rock area F_k(D) = k·e^(−(1.79 + 0.152/k)·D): the Golombek–Rapp model used for Mars landing-site safety; k = rock abundance per mission."
+  },
+  {
+   "plain": "The rover tips over when its centre of mass moves outside its wheels.",
+   "tech": "Static tip angles: roll = atan(w/2h), pitch = atan(L/2h); reference rover (w 0.6 m, L 0.8 m, h 0.45 m) tips at 33.7° roll and 41.6° pitch."
+  },
+  {
+   "plain": "Driving uses battery power; climbing and soft ground cost more; cold needs heating; dust dims the solar panel.",
+   "tech": "P = m·g·(C·cos θ + sin θ)·v / (η·(1 − s)) + P_base + heater (0.083 W/K below 0 °C); solar = S·0.5 m²·28 %·e^(−τ): Mars S 590 W/m², τ 0.5 gives ≈50 W."
+  },
+  {
+   "plain": "The drive code steers toward the path with a gain and a reaction delay, which can become unstable.",
+   "tech": "Heading controller with gain K (per s) and delay τ; oscillation grows when K·τ > π/2; optional slip limiter; physics at a fixed 0.01 s step."
+  }
+ ],
+ "controls": [
+  [
+   "Missions: Flat Plains, Boulder Field, Crater Canyon (+ challenges)",
+   "Each has its own terrain recipe (rock abundance, slope, sand, craters) and a set of hidden faults."
+  ],
+  [
+   "Drive by hand or let the drive code steer; set speed and brake",
+   "Stopping distance is v²/(2·0.6·μ·g): about 0.37 m from 1 m/s on Mars versus 0.14 m on Earth."
+  ],
+  [
+   "Swap one part at the 60 m checkpoint (rocker-bogie, larger wheels, tuned code…)",
+   "The debrief replays the second half with each option so you see what each would have done."
+  ],
+  [
+   "Test Yard and Twin Run",
+   "Change single parameters and compare two rovers on identical ground."
+  ],
+  [
+   "Garage: name, paint",
+   "Cosmetic only."
+  ]
+ ],
+ "leavesOut": [
+  "A full multibody suspension: rocker-bogie is modelled through contact counts and tilt rules, not jointed links.",
+  "Shear failure of the soil (Janosi–Hanamoto) and wheel grousers: grip is a single slip curve.",
+  "Communication delay with Earth: the rover responds immediately.",
+  "Thermal effects on batteries beyond a simple cold factor."
+ ],
+ "teaching": [
+  "The faults are real engineering lessons in disguise: rigid axle vs rocker-bogie (why NASA rovers have six independent wheels), small wheels vs step height (a wheel climbs about its own radius), and gain × delay > π/2 (classic control instability).",
+  "Raising the centre of gravity from 0.45 m to 0.60 m cuts the roll tip angle from 33.7° to 26.6°. Students can predict this with atan(w/2h) before testing.",
+  "Diagnosis from telemetry is the main skill: the effects are visible (roll, slip, current), never the cause. It mirrors how Spirit and Opportunity's teams worked from data.",
+  "Mars's lower gravity is a double-edged sword: less weight to carry, but also less grip, so stopping distances are 2.6× longer than on Earth at the same speed."
+ ],
+ "tech": [
+  "three.js 3D scene with procedural terrain and rocks from seeded generators; the physics module (TT) is separate from rendering.",
+  "Terrain sampled every 0.05 m along a 126 m course with a ±6 m corridor; seeded placement makes runs repeatable (daily seed challenge).",
+  "Telemetry recorded for debrief replays; photo gallery and ghost runs stored in localStorage (tt1.*)."
+ ],
+ "sim": "space-astronomy/TerrainTrek",
+ "simSha256": "6740960467e528edf2b2c0e3d8365951e8810356f121e47c7ac3dab24bea6be5",
+ "written": "2026-12-12"
+}

@@ -1,0 +1,57 @@
+{
+ "summary": "An energy-budget model of a small solar station: panel power in, device power out, a battery in between. It runs as a simple charge balance every frame, with power falling off as the panel tilts away from the sun and dropping to zero at night.",
+ "model": [
+  {
+   "plain": "Panel output depends on how bright the sun is and how squarely the panel faces it.",
+   "tech": "P_solar = P_sun × clamp(1 − |θ|/180, 0.15, 1), P_sun ∈ {30, 65, 100} for Low / Medium / High; 0 at night."
+  },
+  {
+   "plain": "The battery fills from the panel and empties into the device at the same time.",
+   "tech": "dB/dt = 5.5·(P_solar/100) − drain, battery clamped 0–100 %; drains: LED 0.6, Phone 1.0, Pump 1.6 %/s."
+  },
+  {
+   "plain": "The device switches off when the battery is nearly flat.",
+   "tech": "Device runs while battery > 1 %."
+  },
+  {
+   "plain": "The pump needs a minimum charge and gets stronger as the battery fills.",
+   "tech": "Pump flow = clamp((B − 15)/(100 − 15), 0, 1); the flower blooms over 3 s while water flows."
+  }
+ ],
+ "controls": [
+  [
+   "Panel angle (−90° to +90°)",
+   "Output falls linearly with tilt: 45° keeps 75 %, 90° keeps 50 %. The code's best angle is 0° (sun assumed overhead)."
+  ],
+  [
+   "Sunlight Low / Medium / High",
+   "Sets the available power: 30 / 65 / 100."
+  ],
+  [
+   "Day / Night",
+   "Night sets solar power to zero; only the battery runs the device."
+  ],
+  [
+   "Device: LED / Pump / Phone",
+   "Changes the drain: LED 0.6, Phone 1.0, Pump 1.6 %/s. In Low sun the pump almost cancels the best possible charge rate (1.65 %/s)."
+  ]
+ ],
+ "leavesOut": [
+  "Real panel physics: actual output follows the cosine of the angle to the sun, so it reaches 0 at 90°. This model falls in a straight line and never drops below 15 %.",
+  "The sun moving through the day: the sun sprite moves, but the best angle stays at 0°.",
+  "Temperature, clouds and battery chemistry (charging is linear; no tapering when nearly full).",
+  "Units: power is in percent of panel output, not watts."
+ ],
+ "teaching": [
+  "Balance question with exact numbers from the code: in Low sun with the panel flat, the battery gains 5.5 × 0.30 = 1.65 %/s. The pump drains 1.6 %/s, so it barely gains. Tilt the panel 10° and it loses charge.",
+  "Ask students to compare the code's straight-line angle rule with the real cosine rule (cos 60° = 50 %, but the model gives 67 %). This makes a good critical-thinking exercise about simplified models.",
+  "Night planning: how long will a full battery run the phone? 100 % ÷ 1.0 %/s = 100 s of simulated time. Then ask what that means for sizing a battery."
+ ],
+ "tech": [
+  "Canvas 2D scene scaled from a 640×520 design size; a 50 s day/sun cycle for the sun sprite.",
+  "Battery, charging and device status chips update every frame from the same state object."
+ ],
+ "sim": "aerospace/SolarChargingStation",
+ "simSha256": "5320477dfa0df579c0e8275626e90014dfabc87eb58b41f0f9cb479c0d60d944",
+ "written": "2026-12-12"
+}

@@ -1,0 +1,71 @@
+{
+ "summary": "A cup anemometer that measures wind the way a real one does: it never sees wind speed, only how fast the cups go round, and turns that back into m/s with a calibration line. Wind arrives through a site with a workshop and a tree line that shelter some directions, plus gusts and turbulence, so the reading lags and under-reads exactly the way a field instrument does.",
+ "model": [
+  {
+   "plain": "The cups only spin once the wind beats a starting threshold. Above it, cup speed grows in a straight line with wind (one third of the extra wind). Small cups need 1.6 m/s to start, medium 1.0, large 0.5.",
+   "tech": "target cup speed = max(0, v_eff − v_th)/K with K = 3; v_th = 1.6 / 1.0 / 0.5 m/s for 35 / 50 / 65 mm cups."
+  },
+  {
+   "plain": "The instrument works backwards: it counts turns, turns them into cup speed, then uses the same straight line to report the wind. That is why it reads 0 below the threshold even when there is a breeze.",
+   "tech": "ω = cup/arm; rpm = 60·ω/2π; reading = K·cup + v_th (0 below 0.005 m/s cup speed), smoothed with a 0.25 s time constant."
+  },
+  {
+   "plain": "The rotor has inertia. Big cups catch up in about 0.6 s, small ones in 1.3 s, and every rotor slows down almost twice as slowly as it speeds up, so a gusty wind makes the reading sit above the true average.",
+   "tech": "first-order lag, τ = 0.6 / 0.9 / 1.3 s; τ × 1.8 when decelerating (target < current)."
+  },
+  {
+   "plain": "Worked example (medium cups, 80 mm arm, 7 m/s): cup speed (7 − 1)/3 = 2 m/s, so 25 rad/s or about 239 rpm. Shrink the arm to 50 mm and the same wind gives about 382 rpm but the same reported wind speed, because the calibration uses cup speed, not rpm.",
+   "tech": "ω = 2/0.08 = 25 rad/s → 238.7 rpm; arm 0.05 → 40 rad/s → 382 rpm. Arm range 0.05–0.12 m."
+  },
+  {
+   "plain": "The site shelters some directions. Wind from the west (the workshop) loses up to 35 %, from the east (trees) up to 15 %, tapering smoothly over about 42° and 50° either side.",
+   "tech": "exposure = 1 − Σ loss·smooth(1 − |Δθ|/width); workshop 270°, w 42°, 35 %; trees 90°, w 50°, 15 %."
+  },
+  {
+   "plain": "The wind vane is a spring-and-damper: it swings past the wind and settles, faster in strong wind (stiffness rises with speed up to 14 m/s).",
+   "tech": "vaneVel += (ωn²·sin(err) − 2·0.4·ωn·vaneVel)·dt; ωn = 0.55·min(v,14); damping ratio ζ = 0.4 (under-damped, ~25 % overshoot)."
+  },
+  {
+   "plain": "Gusts arrive every 3–6 s: a rise in about half a second, a 1.5 s die-away, and a shift in direction of 8–20°. On top of that there is a small, constant wobble.",
+   "tech": "turbulence = sum of sines at 5 %, 3.5 %, 2 % of base; gust amplitude ≥ 3 m/s or 0.5–0.9 × base, rise 0.45 s, decay 1.5 s, veer ±8–20°."
+  }
+ ],
+ "controls": [
+  [
+   "Wind (Off/Low/Medium/High)",
+   "Base speed 0 / 3 / 7 / 12 m/s before shelter and gusts."
+  ],
+  [
+   "Rotor size",
+   "Changes both the start threshold (1.6 / 1.0 / 0.5 m/s) and the response time (1.3 / 0.9 / 0.6 s). Small cups at 3 m/s turn at only 0.47 m/s; large cups turn at 0.83 m/s."
+  ],
+  [
+   "Arm length",
+   "Changes rpm only. The reported wind speed stays the same, because K links wind to cup speed."
+  ],
+  [
+   "Wind direction",
+   "Moves the wind into or out of the workshop and tree shelter sectors, cutting the effective wind by up to 35 %."
+  ]
+ ],
+ "leavesOut": [
+  "Real cup anemometers do not have a perfectly linear K; it drifts with speed, and the over-speeding bias in gusts is larger than a symmetric lag gives.",
+  "Air density does not change anything here (in reality it shifts the start threshold).",
+  "Vertical wind, icing and bearing wear are not modelled.",
+  "The 3D airflow streaks are decorative; they do not bend around the workshop or trees."
+ ],
+ "teaching": [
+  "Ask students why the display reads 0.0 m/s at 0.8 m/s with medium cups, even though the air is moving. This shows the starting threshold.",
+  "Have students time spin-up against spin-down: deceleration is 1.8× slower, so a gusty day over-reads. This is a real field bias.",
+  "Ask: if the arm is longer, does the anemometer measure a different wind? (No. Only rpm changes.) This separates the raw signal from the calibrated value.",
+  "Set the wind from 270° and compare the reading with the free-stream value to discuss where to mount weather instruments."
+ ],
+ "tech": [
+  "Single HTML file with a three.js 3D site view; instanced meshes are used for the airflow streaks.",
+  "30 s rolling history graph.",
+  "The vane uses a sin(err) restoring term, so it behaves non-linearly for large errors."
+ ],
+ "sim": "aerospace/Anemometer",
+ "simSha256": "d2e6a8fe4467291d18234476ef3d696d51e2f46c7d735b23fb7dbfc2773aca30",
+ "written": "2026-12-12"
+}

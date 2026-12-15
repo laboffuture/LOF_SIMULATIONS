@@ -1,0 +1,64 @@
+{
+ "summary": "A Mars-style salvage rover with the 6-axis arm on its deck, commanded from a dashboard over Wi-Fi through an ESP32 to motor drivers and servos. It combines the arm's motion-profile physics with a communications chain that can be weak, down or faulted at any link. Its central skill is fault-finding: working out where a command stops along dashboard → Wi-Fi → ESP32 → driver or servo.",
+ "model": [
+  {
+   "plain": "Every command is a packet. On a strong link it arrives in 25–60 ms. On a weak link it takes 180–460 ms and 22 % of packets are lost, so the rover sometimes ignores a press. With the link down nothing arrives at all.",
+   "tech": "latency = weak ? rand(180, 460) : rand(25, 60) ms; lost = weak && rand < 0.22; per-axis sequence numbers."
+  },
+  {
+   "plain": "Faults stop the command at different points, and the dashboard lights each stage it reaches. ESP32 not responding: Wi-Fi lights, the controller does not. Motor driver fault: the arm works, driving does not. Servo not responding: driving works, one joint does not. The Mystery fault asks you to diagnose from these patterns.",
+   "tech": "arrive(): fault.type esp32 / motor / servo short-circuits at the matching node; quiz options wifi / esp32 / motor / servo."
+  },
+  {
+   "plain": "The rover tops out at 4.2 units/s and takes about 0.2 s to respond to the motors and to brakes, with the speed slider scaling it from 20 % to 100 %.",
+   "tech": "VMAX 4.2, MOTOR_TAU 0.2, BRAKE_TAU 0.2; speed slider 20–100 %, step 5."
+  },
+  {
+   "plain": "The arm is the same 6-axis model as the Axes6 bench arm: trapezoidal servo profiles (Smooth / Normal / Fast), a 500 g limit, and wrist and jaw alignment for a grip.",
+   "tech": "Shared H0 1.6, L1 2.6, L2 2.3; SPEEDS table; HEAVY_LIMIT_G 500; UNSAFE 8°."
+  },
+  {
+   "plain": "Knocked objects can tip over. Tall objects pivot on an edge and fall once pushed past their tipping angle; squat ones rock back. Hard landings bounce at 25 %.",
+   "tech": "tilt'' = −(3g/(4·r_c))·sin(crit − tilt); topple at π/2; can-type objects allowed to tip, others clamped at 0.8·crit."
+  }
+ ],
+ "controls": [
+  [
+   "Drive pad + speed",
+   "Rover motion through the motor-driver path."
+  ],
+  [
+   "Arm sliders + gripper",
+   "Servo path; motion profile as in Axes6."
+  ],
+  [
+   "Wi-Fi (Auto / Strong / Weak / Off)",
+   "Latency and packet loss on every command."
+  ],
+  [
+   "Fault injection / Mystery fault",
+   "Breaks one link in the chain for diagnosis practice."
+  ],
+  [
+   "Course (Salvage bay / Slalom / Gates / Open) + obstacle editor",
+   "Navigation challenge, including placing your own barrels, cones and walls."
+  ]
+ ],
+ "leavesOut": [
+  "No retransmission or acknowledgement. A lost packet is gone, and the user must resend.",
+  "No battery or power budget for the rover.",
+  "Mars gravity is not applied to the arm's payload limit."
+ ],
+ "teaching": [
+  "Run the Mystery fault and have students record which dashboard lights come on for each command type, then name the faulty component.",
+  "Drive a slalom on a weak link to feel what 180–460 ms latency and lost packets do to control. Then discuss rover autonomy on Mars, where delays are 4–24 minutes."
+ ],
+ "tech": [
+  "three.js arena with an astronaut walking a patrol path.",
+  "Commands go through setTimeout to simulate latency.",
+  "Collisions use three circles along the rover's length."
+ ],
+ "sim": "robotics/CosmicGripRover",
+ "simSha256": "683e5c679f63c937f5160c7df6eeabf1ae57abd4ec739224912a5e30ce216b3e",
+ "written": "2026-12-12"
+}

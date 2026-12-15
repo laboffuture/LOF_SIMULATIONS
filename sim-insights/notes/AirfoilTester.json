@@ -1,0 +1,66 @@
+{
+ "summary": "A bench wind tunnel where an airfoil on a stand rises once its lift beats its weight. The aerodynamics are standard textbook ones (thin-airfoil lift slope, parabolic drag polar, a stall cliff), applied to a 0.02 m² model weighing 0.2 N. That makes it possible to compute exactly which angle lifts which shape at each fan speed.",
+ "model": [
+  {
+   "plain": "Lift = dynamic pressure × wing area × lift coefficient. The fan gives 4, 7 or 10 m/s, so the dynamic pressure is about 10, 30 or 61 Pa on a 0.02 m² wing.",
+   "tech": "q = ½·1.225·v²; L = q·0.02·C_L; D = q·0.02·C_D; v = 4 / 7 / 10 m/s."
+  },
+  {
+   "plain": "The lift coefficient rises in a straight line with angle until stall. The symmetrical foil starts at 0 and gains 0.09 per degree; the cambered foil already has 0.45 at 0° and gains 0.08 per degree; the flat plate gains only 0.07 per degree and stalls early, at 8° instead of 15°.",
+   "tech": "C_L = cl0 + slope·α for α ≤ α_stall; sym (0, 0.09, 15°), cambered (0.45, 0.08, 15°), flat (0, 0.07, 8°)."
+  },
+  {
+   "plain": "Past stall, lift fades by up to half over the next 6° and drag jumps.",
+   "tech": "C_L = C_L,stall·(1 − 0.5·min(1,(α − α_s)/6)); C_D += 0.12 when stalled."
+  },
+  {
+   "plain": "Drag is a base value plus a part that grows with the square of lift (induced drag), so making more lift always costs drag.",
+   "tech": "C_D = cd0 + k·C_L²; cd0 0.022 / 0.03 / 0.05, k 0.06 / 0.06 / 0.09."
+  },
+  {
+   "plain": "The foil rises when lift ≥ 0.2 N. Minimum angles to rise: Low fan – symmetrical 11.4°, cambered 7.1°, flat plate never (it stalls first). Medium – symmetrical 3.7°, cambered at 0°, flat plate 4.8°. High – symmetrical 1.8°, cambered at 0°, flat plate 2.3°.",
+   "tech": "Required C_L = 0.2/(q·0.02) = 1.020 / 0.333 / 0.163. Flat plate max C_L = 0.56 at 8°, below 1.02, so it never rises on Low."
+  },
+  {
+   "plain": "Best efficiency (lift ÷ drag): symmetrical about 13.8 at 6.7°, cambered about 11.8 at 3.2°, flat plate about 7.2 at its 8° stall limit.",
+   "tech": "max L/D at C_L = √(cd0/k): sym 0.606 → 13.8; cambered 0.707 → 11.8; flat limited by stall: 0.56/0.0782 = 7.2."
+  }
+ ],
+ "controls": [
+  [
+   "Airfoil shape",
+   "Changes all five coefficients. Camber buys lift at zero angle; the flat plate is the worst on every count."
+  ],
+  [
+   "Angle of attack (0–20°, 1° steps)",
+   "Moves along the lift line to stall. Over 15° (8° for the flat plate) lift falls and drag jumps."
+  ],
+  [
+   "Fan speed",
+   "Lift scales with v²: going from 4 to 10 m/s gives 6.25× the lift at the same angle."
+  ],
+  [
+   "Load",
+   "All three load settings are currently 0.2 N in the code, so this selector does not change whether the foil rises."
+  ]
+ ],
+ "leavesOut": [
+  "No Reynolds-number effects. At 4–10 m/s on a model this size, real airfoils behave noticeably worse than the textbook slopes.",
+  "Stall is a smooth fade, with no hysteresis and no sudden break.",
+  "The flow lines are drawn shapes, not a computed flow field (no pressure distribution).",
+  "The light / medium / heavy load values are identical (0.2 N each). Either intentional simplification or something to fix in the sim."
+ ],
+ "teaching": [
+  "Give students the rise rule (L ≥ 0.2 N) and the lift formula; have them predict the minimum angle for each foil at each fan speed, then test. The values above are the answer key.",
+  "Show that the flat plate never lifts on Low: it stalls at C_L 0.56, before reaching the 1.02 it needs.",
+  "Compare the angle of best L/D with the angle of maximum lift to show why aircraft do not cruise near stall."
+ ],
+ "tech": [
+  "Built as a minified React bundle; the physics lives in functions ad (C_L), dd (forces) and cd (dynamic pressure).",
+  "The 'rises' height is proportional to (L − W)/W + 0.15, capped at 1.",
+  "Wind spin-up and spin-down is eased (rate 0.9 up, 1.6 down), so lift ramps in with wf²."
+ ],
+ "sim": "aerospace/AirfoilTester",
+ "simSha256": "d19e76ae3445c57320487f6d85d55f58da7cf92c8d8757d973a0a65edc079759",
+ "written": "2026-12-12"
+}

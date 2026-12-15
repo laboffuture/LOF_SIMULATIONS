@@ -1,0 +1,69 @@
+{
+ "summary": "A receiver tracking a stranded robot's distress beacon, which sends an 8-symbol code of short and long pulses. The whole chain is modelled: received strength from distance and antenna aim, signal-to-noise against interference, per-symbol flip and erasure probabilities, and a decoder that majority-votes over the last 5 frames and then snaps to the nearest valid message. That is real error correction in miniature.",
+ "model": [
+  {
+   "plain": "Signal strength falls with distance and depends on where the receiver points. Aimed straight at the beacon at half the maximum range it reads about 31 out of 100; at full range about 10. Pointing 45° away keeps about 64 % of that; 90° away, only 18 %.",
+   "tech": "rssi = 100 · 1/(1 + 9·(d/MAX_RANGE)²) · (0.18 + 0.82·max(0, cos err)^1.7)."
+  },
+  {
+   "plain": "Interference raises the noise floor (4 plus 0.62 per interference point, so 13.3 at the default 15). What matters is the signal-to-noise ratio, converted into a 0–1 link quality.",
+   "tech": "snr = rssi − noiseFloor; linkQ = clamp((snr + 18)/58, 0, 1); 5 bars at rssi 8 / 22 / 40 / 58 / 76."
+  },
+  {
+   "plain": "Poor link quality and robot damage make each pulse likely to be misread (short ↔ long), and in the worst cases erased. The pulse pattern divides that risk: long bursts are 1.55× more robust, short 0.8×, the continuous carrier only 0.55×, because without gaps the receiver cannot tell where pulses end.",
+   "tech": "raw = ((1 − linkQ)·0.62 + damage·0.0055 + glitch 0.12)/robust; pFlip = min(raw, 0.5); pDrop = clamp((raw − 0.45)·0.75, 0, 0.55)."
+  },
+  {
+   "plain": "The decoder votes each symbol across the last 5 received frames, then picks whichever known message matches best. At half range on default settings a short-burst symbol is misread 37 % of the time, but the 5-frame vote cuts that to 27 %. Long bursts go from 19 % to 5 %. The carrier sits at the 50 % ceiling, where voting cannot help.",
+   "tech": "LOCK_FRAMES 5, CODE_LEN 8; confidence = matching symbols/8. P(majority wrong) = Σ_{k≥3} C(5,k)p^k(1−p)^(5−k)."
+  },
+  {
+   "plain": "Double Pulse sends every symbol twice. When the two copies disagree, the receiver knows that symbol is suspect (an erasure, not a silent error), which is the idea behind parity checks.",
+   "tech": "PATTERNS.double rep 2; disagreeing copies are marked '?'."
+  },
+  {
+   "plain": "The proximity buzzer beeps faster as the signal grows, from about once a second down to 18 times a second, and goes silent below 10.",
+   "tech": "interval = lerp(0.95, 0.055, (rssi/100)^0.85) s; silent when rssi < 10."
+  }
+ ],
+ "controls": [
+  [
+   "Receiver position and direction (0–359°)",
+   "Distance and aim set the received strength. Aiming is the cheapest gain available."
+  ],
+  [
+   "Damage (0–100)",
+   "Adds up to +0.55 to the raw error before the pattern's robustness."
+  ],
+  [
+   "Interference / noise (0–100)",
+   "Raises the noise floor from 4 to 66."
+  ],
+  [
+   "Pulse pattern",
+   "Robustness against speed. Long bursts take about 2.4× as long to send."
+  ],
+  [
+   "Message",
+   "The 'glitch' message adds its own 0.12 error."
+  ]
+ ],
+ "leavesOut": [
+  "No multipath or terrain blocking; the antenna pattern is a simple cosine power.",
+  "Errors are independent per symbol (no burst errors).",
+  "The ring speed is visual; the propagation delay is scaled to the screen."
+ ],
+ "teaching": [
+  "Tabulate the decoding error for each pattern at a fixed position, then explain the trade-off: robustness costs time.",
+  "Walk students through the majority vote by hand for 5 frames, then show that it cannot fix p = 0.5.",
+  "Use Double Pulse to introduce the difference between detecting an error and correcting one."
+ ],
+ "tech": [
+  "2D canvas plus an OLED canvas.",
+  "Each frame is corrupted independently and the decode runs on every new frame.",
+  "The waveform buffer is delayed by distance ÷ ring speed."
+ ],
+ "sim": "robotics/CosmicPulseTracker",
+ "simSha256": "c5d46a573bf554d24e746d3ad140222a9042aa052e1858c33d9b777d844ca128",
+ "written": "2026-12-12"
+}

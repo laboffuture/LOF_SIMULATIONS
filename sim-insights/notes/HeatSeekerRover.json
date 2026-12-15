@@ -1,0 +1,74 @@
+{
+ "summary": "A flame-finding rover that works like a real one: it swings a heat sensor left, centre and right, turns toward the hottest reading, drives a short way, and repeats until the heat crosses a stop threshold. Heat spreads from the flame with distance and is partly blocked by walls, and an ultrasonic sensor stops it bumping into obstacles.",
+ "model": [
+  {
+   "plain": "Heat from the flame fades with distance, smoothly rather than suddenly.",
+   "tech": "h = intensity × F/(F + d²), F = 55,000 px² (half heat at ≈235 px, 107 cm)."
+  },
+  {
+   "plain": "Walls between the rover and the flame block some heat.",
+   "tech": "14 samples along the line to the flame; each wall sample multiplies heat by 0.8, minimum 18 %."
+  },
+  {
+   "plain": "The heat sensor is directional: it feels most when pointed straight at the flame.",
+   "tech": "reading = h · cos²(angle off flame) · sensitivity/100, clamped 0–100; cos² gives a narrow lobe."
+  },
+  {
+   "plain": "It scans, decides, turns, then drives in a fixed loop (a state machine).",
+   "tech": "States scan (1.6 s sweep over ±spread) → decide (pick max of left / front / right) → turn → drive 80 px → hold if body heat ≥ threshold; warn if blocked."
+  },
+  {
+   "plain": "An ultrasonic sensor checks the way ahead.",
+   "tech": "Ray-march in 3 px steps up to 360 px; blocked if distance < range (cm, 2.2 px per cm)."
+  }
+ ],
+ "controls": [
+  [
+   "Heat intensity (10–100 %)",
+   "Flame strength. If it is below the threshold the rover can never stop, which the sim warns about."
+  ],
+  [
+   "Heat threshold (20–90 %)",
+   "Stop-and-hold level measured at the rover's body."
+  ],
+  [
+   "Flame sensitivity (40–180 %)",
+   "Sensor gain; high gain saturates at 100 so left, front and right look equal and decisions get worse."
+  ],
+  [
+   "Ultrasonic range (20–120 cm)",
+   "Obstacle-stop distance."
+  ],
+  [
+   "Rover speed (20–110 px/s)",
+   "Drive speed; turning speed also rises (1.5 + speed/48 rad/s)."
+  ],
+  [
+   "Scan spread (20–75°)",
+   "How far the sensor swings. Wide spreads find a flame to the side sooner but take coarser turns."
+  ],
+  [
+   "Walls and Move Flame",
+   "Place walls on the 60 px grid to see occlusion and detours."
+  ]
+ ],
+ "leavesOut": [
+  "Real flame sensors respond to infrared light in a line of sight. Walls here reduce heat partially rather than blocking it fully.",
+  "Path planning: it only greedily turns toward the hottest direction, so a U-shaped wall can trap it. This is a good failure to discuss.",
+  "Wheel slip and sensor noise: readings are exact."
+ ],
+ "teaching": [
+  "Greedy search versus planning: build a wall cup between rover and flame. The rover keeps turning toward the heat and gets stuck, which shows why real robots also need mapping or wall-following.",
+  "Saturation: set sensitivity to 180 near the flame; all three readings hit 100 and the decision becomes arbitrary. This links to choosing sensor gain.",
+  "The cos² lobe means a reading 45° off is only half strength. Ask why a narrow sensor helps with aiming but hurts with finding.",
+  "Real-world link: firefighting robot competitions (e.g. Trinity College) use exactly this scan, turn, approach and hold loop."
+ ],
+ "tech": [
+  "Canvas 2D; the heat map is rendered at 1/16 resolution with ImageData and redrawn only when walls or the flame move.",
+  "Colour ramp with 7 stops from dark blue to white-hot; alpha follows (h/100)^1.25.",
+  "Slider definitions are generated from a data table (label, range, unit, help)."
+ ],
+ "sim": "robotics/HeatSeekerRover",
+ "simSha256": "4bfeefe8183639ea71d324d991a44df588130f61fc5bfc924588969585e8f394",
+ "written": "2026-12-12"
+}

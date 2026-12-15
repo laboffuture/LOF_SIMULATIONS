@@ -1,0 +1,84 @@
+{
+ "summary": "A model-rocket design-and-fly lab that uses the same methods as hobby rocketry software. The centre of pressure comes from the Barrowman equations, drag is built up part by part, motors are read from real NAR class codes (like C6-5), and each flight is integrated with a fourth-order Runge–Kutta solver through boost, coast, deployment and parachute descent. Optional two-stage flights drop a spent booster that falls on its own path.",
+ "model": [
+  {
+   "plain": "Where the air pushes on the rocket (centre of pressure) is calculated from the nose and fin shapes, the way rocket clubs do it.",
+   "tech": "Barrowman: nose C_Nα = 2 at X_n = k·L_nose; fins C_Nα = K_fb·4N(s/d)² / (1 + √(1 + (2·L_f/(c_r + c_t))²)), K_fb = 1 + R/(s + R); X_cp = weighted mean."
+  },
+  {
+   "plain": "Stability is the gap between the centre of pressure and the centre of mass, measured in body widths.",
+   "tech": "margin = (X_cp − X_cg)/d calibres; < 1 unstable, 1–2 stable, > 2 over-stable."
+  },
+  {
+   "plain": "Drag is added up from the nose, skin friction, fins and the flat base, and the base drag drops while the motor is firing.",
+   "tech": "C_D = C_D,nose + 0.004·(wetted/frontal) + fins (0.004·2·S_fin/A + 0.002·S_fin/A) + base (0.12 coasting, 0.03 thrusting)."
+  },
+  {
+   "plain": "A motor code like D12-5 is decoded into impulse, thrust, burn time and fuel mass.",
+   "tech": "Class letter → NAR total-impulse range (A = 1.26–2.5 N·s, each class doubles); impulse = class midpoint; t_burn = I/F_avg; propellant = I/(I_sp·g), I_sp = 100 s; '-P' = plugged (no ejection delay)."
+  },
+  {
+   "plain": "The flight is solved with a high-accuracy method, including pitching in the wind.",
+   "tech": "RK4 on (x, y, vx, vy, θ, ω); torque = −lever·C_Nα·q·A·sin(θ − θ_wind) − damping; 1/240 s steps in fast flight, 1/40 s under a canopy; held straight for the 1 m launch rod; 1° built-in tilt so unstable designs reveal themselves."
+  },
+  {
+   "plain": "Recovery: a parachute (or drogue then main) slows the fall; safe landing is 4.5–6 m/s.",
+   "tech": "Canopy C_D = 1.5; drogue area 15 % of main; main opens at the backup altitude in dual-deploy; opening above 50 m/s flags a deployment shock; cumulative pitch swing over 270° = tumble."
+  }
+ ],
+ "controls": [
+  [
+   "Nose shape (conical / ogive / parabolic / rounded) and length",
+   "Changes the nose's pressure drag and where its lift acts."
+  ],
+  [
+   "Body diameter (10–150 mm) and length (50–1000 mm)",
+   "Diameter sets frontal area (drag) and the calibre used for stability; length moves the fins back."
+  ],
+  [
+   "Fins: count 2–5, span, root/tip chord, sweep",
+   "The strongest stability controls: span enters squared in the Barrowman fin term."
+  ],
+  [
+   "Dry mass (5–2000 g) and centre of gravity",
+   "Heavier noses move the CG forward and raise the margin."
+  ],
+  [
+   "Motor code (e.g. C6-5)",
+   "Class gives impulse, the number gives average thrust, the last number is the ejection delay in seconds."
+  ],
+  [
+   "Recovery: motor delay or dual deploy; chute area 50–3000 cm²; backup altitude 20–300 m",
+   "Chute area decides landing speed; the delay decides whether the chute opens near apogee or while still fast."
+  ],
+  [
+   "Two-stage option (booster mass 5–500 g, length)",
+   "Adds a booster that burns first, separates, and falls separately."
+  ],
+  [
+   "Launch angle 0–15° and wind",
+   "Tilted launches gain range; over-stable rockets turn hard into the wind."
+  ]
+ ],
+ "leavesOut": [
+  "Real thrust curves: thrust is the motor's average value for the whole burn, with propellant mass falling linearly.",
+  "Centre of gravity moving as propellant burns.",
+  "Mach effects (fine for small motors) and air density changing with altitude.",
+  "Parachute opening time and swinging; the canopy is fully open at once.",
+  "Fin flutter and structural strength apart from the deployment-shock warning."
+ ],
+ "teaching": [
+  "The 1–2 calibre rule is coded exactly as clubs use it. Students can design a rocket at 0.8, 1.5 and 3 calibres in the same wind and see tumbling, straight flight and heavy weathercocking.",
+  "Delay choice: a C6-3 versus C6-7 on the same rocket shows early deployment (chute opens while climbing fast, with a shock risk) versus late (falling fast before it opens). Ask which delay puts deployment closest to apogee.",
+  "Parachute sizing by calculation: landing speed v = √(2·m·g/(ρ·C_D·A)). For a 100 g rocket to land at 5 m/s it needs about 0.042 m² (420 cm²) with C_D 1.5. Check it in the sim.",
+  "Real-world link: these are the same Barrowman and RK4 methods used in OpenRocket, the free design tool many school rocketry teams use."
+ ],
+ "tech": [
+  "Integrator: classic RK4 with adaptive phase steps (1/240 s, 1/40 s); ground contact is interpolated to get the true touchdown speed.",
+  "Flight history sampled every 0.05 s; the previous flight is kept as a ghost trace; booster track propagated separately.",
+  "Nose profiles drawn from their true geometry (conical, tangent ogive, parabolic, rounded)."
+ ],
+ "sim": "space-astronomy/AeroBuild",
+ "simSha256": "6bb9ad3acb00304073ae4daca41006da97b43ed9751865af87a145c8138e2a28",
+ "written": "2026-12-12"
+}

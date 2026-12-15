@@ -1,0 +1,78 @@
+{
+ "summary": "A delivery drone flown either by a planned autopilot route or by hand, with three flight-controller assist levels. Underneath is a real force model: thrust against weight, quadratic air drag relative to a wind that strengthens with height, a braking limit that shrinks with payload, and a battery whose drain rises steeply with the load it carries. Payloads are judged on touch-down speed.",
+ "model": [
+  {
+   "plain": "Two airframes. The quad has 4.5 kg and 118 N of thrust (2.7× its weight); the hexa has 7.5 kg and 215 N (2.9×). With the 3.5 kg tool kit the quad drops to 1.5× and has to fly at about 67 % throttle just to hover, while the hexa keeps 2.0× at 50 %.",
+   "tech": "hover throttle = m·g/thrust: quad 0.37 empty → 0.67 heavy; hexa 0.34 → 0.50. Payloads 0.4 / 1.5 / 3.5 kg."
+  },
+  {
+   "plain": "Battery drain rises with the load to the power 1.5, plus a speed term. Hovering on a full battery lasts about 9 min for the empty quad but only 3.8 min with the tool kit. The hexa lasts about 12.3 min empty and 6.9 min loaded. Flying fast adds about half again to the quad's empty drain.",
+   "tech": "dBat/dt = 0.0016·drain·(m_total/m_drone)^1.5 + 8e-6·v²; drain 1.15 quad / 0.85 hexa; battery 0–1. Quad empty 0.00184/s → 543 s; heavy 0.00436/s → 229 s. Speed term at 11 m/s = 0.00097/s."
+  },
+  {
+   "plain": "Payload makes the drone slower to stop: braking falls from 3.5 m/s² to about 2 m/s² for the quad carrying the tool kit, so stopping from 11 m/s needs about 31 m instead of 17 m.",
+   "tech": "brakeA = 3.5·m_drone/(m_drone + m_pay); turn rate 6 m/s² (4.5 loaded)."
+  },
+  {
+   "plain": "Wind grows with height following a standard power law: 45 m sees about 27 % more wind than 10 m. Gusts are two overlapping waves along the wind plus a sideways sway.",
+   "tech": "windProfile(h) = (max(h,1.5)/10)^0.16; along = spd·f + g·f·(0.6 sin + 0.4 sin); across = 0.55·g·f·sin."
+  },
+  {
+   "plain": "Drag is computed on the drone's speed relative to the air, so in a headwind it flies slower over the ground for the same effort, and in a crosswind it has to lean into the wind.",
+   "tech": "a_drag = −½ρ·CdA·|v_rel|·v_rel/m; CdA 0.07 quad / 0.08 hexa (+½ payload CdA); extra vertical damping 0.3·v_y."
+  },
+  {
+   "plain": "Payloads survive by touch-down speed: the medicine pouch up to 3.5 m/s, the food packet 2.5, the tool kit only 1.8 (dented below 6 / 4.5 / 3.5 m/s). The autopilot's final set-down of 0.45–0.8 m/s is always safe; by hand it often is not.",
+   "tech": "PAY.okV / dentV; SPD.df = 0.45 / 0.6 / 0.8 m/s for slow / medium / fast."
+  },
+  {
+   "plain": "Assist levels match real flight controllers. GPS holds position and height when you let go. ATTI holds only height, so the wind carries the drone away. Off is raw throttle, hovering at about half throttle, and the drone will not arm with the throttle raised.",
+   "tech": "arming refused if thr > 0.6 (0.08 in Off); thrRest 0.5 unless manual + Off."
+  }
+ ],
+ "controls": [
+  [
+   "Drone (Scout quad / Cargo hexa)",
+   "Mass, thrust, drag, drain and agility. The hexa trades turning for endurance and wind stability."
+  ],
+  [
+   "Altitude (10 / 25 / 45 m)",
+   "Higher means clearer of trees but more wind (factor 1.0 / 1.16 / 1.27)."
+  ],
+  [
+   "Speed (4 / 7 / 11 m/s)",
+   "Also sets the autopilot's descent rate (1.5 / 2.2 / 3 m/s) and final set-down speed."
+  ],
+  [
+   "Payload",
+   "Sets the weight to lift (battery life falls steeply), the braking and the touch-down tolerance."
+  ],
+  [
+   "Autopilot / Manual + assist",
+   "Who flies, and how much the flight controller helps."
+  ],
+  [
+   "Wind",
+   "Strength, direction and gustiness, applied through the height profile."
+  ]
+ ],
+ "leavesOut": [
+  "No individual motor dynamics or attitude control loop. Tilt follows commands with a short time constant (0.12–0.16 s).",
+  "Battery voltage sag and temperature are not modelled; drain is a smooth function.",
+  "No obstacle avoidance on the autopilot. The route is flown as planned.",
+  "Ground effect and rotor downwash on the payload are not included."
+ ],
+ "teaching": [
+  "Have students estimate the hover throttle from m·g/thrust before flying in Off mode, then check that it hovers there.",
+  "Use the battery formula to show why doubling the payload more than doubles the energy cost (exponent 1.5).",
+  "Fly the same route in GPS and then ATTI in a crosswind to show what position hold does."
+ ],
+ "tech": [
+  "three.js 3D world with a procedurally placed lake, island, houses and trees.",
+  "Seeded random generator (16807 LCG) keeps the layouts repeatable.",
+  "A rewind buffer records the flight."
+ ],
+ "sim": "aerospace/AutonomousDrone",
+ "simSha256": "57ec9b3064681a50e149ff4822e3027613f953941dbb184828481209f74f5d76",
+ "written": "2026-12-12"
+}

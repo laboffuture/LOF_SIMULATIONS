@@ -1,0 +1,70 @@
+{
+ "summary": "A radio-controlled model aircraft flight simulator with a 6-degree-of-freedom aerodynamic model: lift and drag curves with stall, a propeller whose thrust fades with airspeed, sideslip, dihedral and ground effect. The two airframes are parameterised like real RC models, so stall speed, top speed and climb rate can be computed from the code and checked in flight.",
+ "model": [
+  {
+   "plain": "Lift grows in a straight line with angle of attack up to stall (14° for the trainer, 15° for the aerobat), then blends over 5° into the flat-plate curve. Stall speed comes out at about 7.0 m/s for the trainer and 7.6 m/s for the aerobat.",
+   "tech": "C_L = CL0 + CLa·α; post-stall lerp to 0.95·sin2α. VS = √(2W/(ρ·S·CL_max)): trainer CL_max 1.32 → 6.96 m/s; aerobat 1.26 → 7.64 m/s."
+  },
+  {
+   "plain": "Drag includes a base value, induced drag and a large extra term at high angle (a wing flat to the air acts like a brake). Best glide is about 8.4:1 at around 8.7 m/s for the trainer; with the motor off it can glide about 8 m forward for every metre of height.",
+   "tech": "C_D = CD0 + K·C_L² + 0.9·sin²α; (L/D)max ≈ 1/(2√(CD0·K)) = 8.45 (trainer), 8.33 (aerobat)."
+  },
+  {
+   "plain": "Propeller thrust is greatest at standstill and fades to zero at the propeller's pitch speed (34 or 40 m/s). Top level speed works out at about 19.5 m/s for the trainer, just under its 21 m/s never-exceed speed, and 25.4 m/s for the aerobat (limit 30). Best climb is about 3.9 m/s for the trainer and 8.0 m/s for the aerobat.",
+   "tech": "T = Tmax·thr·max(0, 1 − v_f/Vp); trainer 7 N (T/W 0.71), aerobat 12 N (T/W 1.11, so it can hang on the prop)."
+  },
+  {
+   "plain": "Ground effect: within about 1.6 m of the ground the wing gets up to 12 % more lift and 45 % less induced drag. That is why the plane 'floats' in the flare.",
+   "tech": "ge = clamp(1 − h/1.6, 0, 1)²; C_L·(1 + 0.12·ge); induced drag ×(1 − 0.45·ge)."
+  },
+  {
+   "plain": "Control surfaces lose effect at low speed (all controls scale with speed ÷ 12 m/s, down to 12 %), but the propeller wash keeps the tail working even when slow, so throttle helps steering on take-off.",
+   "tech": "eff = clamp(V/12, 0.12, 1.5); effTail = clamp((V + 7·thr)/12, 0.15, 1.6)."
+  },
+  {
+   "plain": "The trainer has strong dihedral (it rolls itself level); the aerobat almost none (it stays where you point it). Runway friction is half that of grass (0.12 against 0.24).",
+   "tech": "kDih 1.6 vs 0.25; muRwy 0.12, muGrass 0.24; side force −q·kY·β."
+  },
+  {
+   "plain": "Flight modes copy real RC receivers: Trainer limits the bank and pitch angle (30–45° and 18–25° depending on rates), Gyro damps the motion, and Manual sets rates directly. The range warning is at 300 m, signal is lost at 400 m, and the ceiling is 120 m (the usual hobby legal limit).",
+   "tech": "RATES: k 0.3 / 0.5 / 0.8, bank 30 / 38 / 45°, pitch 18 / 22 / 25°; RANGE_WARN 300, RANGE_LOST 400, CEIL 120."
+  }
+ ],
+ "controls": [
+  [
+   "Plane (Trainer / Aerobat)",
+   "Swaps every aerodynamic constant. The aerobat is faster, has more thrust than weight, is neutral in roll and has a higher stall speed."
+  ],
+  [
+   "Flight mode",
+   "How much the flight controller helps: angle-limited, rate-damped, or raw."
+  ],
+  [
+   "Rates / Expo",
+   "Stick sensitivity and the curve near centre. These do not change the aircraft's physics."
+  ],
+  [
+   "Wind (None / Mild / Crosswind)",
+   "Air moves relative to the ground. All forces use the airspeed, so landing into wind shortens the roll."
+  ]
+ ],
+ "leavesOut": [
+  "One propeller model with no torque roll or P-factor.",
+  "No battery sag. Full throttle gives the same thrust for the whole flight.",
+  "No structural limit; exceeding the never-exceed speed is a warning, not a breakup.",
+  "Wind is uniform with height (no gradient near the ground)."
+ ],
+ "teaching": [
+  "Have students compute the stall speed from W, S, ρ and CL_max, then fly slower and slower until the plane drops: about 7 m/s.",
+  "Cut the motor at a known height and measure the glide distance; compare with L/D of about 8.",
+  "Compare trainer and aerobat dihedral: release the sticks in a bank and watch which one rolls level."
+ ],
+ "tech": [
+  "three.js 3D with automatic low-quality fallback (shadows and grass off) when frames average over 40 ms.",
+  "Semi-implicit Euler integration; the body frame comes from the f/u/r vectors.",
+  "Web Audio motor tone follows throttle and airspeed."
+ ],
+ "sim": "aerospace/RCPlane",
+ "simSha256": "ce4d8e2be897141d9d15fb0e67e501d9f3bed9df8588eb2903a3b28fa2364f02",
+ "written": "2026-12-12"
+}

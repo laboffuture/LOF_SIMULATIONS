@@ -1,0 +1,68 @@
+{
+ "summary": "A 6-axis desktop robot arm (base, shoulder, elbow, wrist pitch, wrist rotation, gripper) driven by servo commands or sliders, with motion profiles that change the result. Each joint follows a trapezoidal speed-and-acceleration profile; jerky acceleration while holding something shakes it loose; the grip needs the wrist pointing down and the jaws lined up with the object's symmetry; dropped objects skid with friction.",
+ "model": [
+  {
+   "plain": "Each servo speeds up, cruises and slows down to its target (a trapezoidal profile). The speed setting changes both top speed and acceleration: Smooth 40°/s and 90°/s², Normal 80 and 300, Fast 240 and 5,000. A 90° move takes about 2.7 s, 1.4 s and 0.4 s respectively.",
+   "tech": "vDes = sign(err)·min(vmax, √(2a|err|)); dv clamped to ±a·dt; t(90°) = 90/v + v/a."
+  },
+  {
+   "plain": "Holding an object, acceleration above a limit counts as a jerk; two jerks drop it. The limit falls as the object gets heavier: about 2,100°/s² for a 150 g crate, 1,500 for 300 g, 1,160 for 500 g. Fast mode (5,000) always exceeds it, Normal (300) never does.",
+   "tech": "limit = 1500·√(300/max(150, g)); jerkCool 0.9 s; drop after jerkCount ≥ 2."
+  },
+  {
+   "plain": "The smoothness meter scores from 100 % down to 0 as peak acceleration rises past 320°/s². Smooth and Normal stay at 100 %; Fast scores 0 %.",
+   "tech": "now = clamp(100 − (maxAcc − 320)/45, 0, 100), time-averaged while moving."
+  },
+  {
+   "plain": "A grip only holds if both jaw pads touch, the wrist points within 20° of straight down, and the jaws are lined up with the object to within 12°. The crate repeats every 90°, the battery pack every 180°, and the can is round so any angle works.",
+   "tech": "|pitch + 90| ≤ 20, alignErr(sym) ≤ 12; OBJ sym 90 / 180 / 0; objects 150 / 300 / 200 g. Over 500 g is refused."
+  },
+  {
+   "plain": "Knocked objects skid and slow with friction (crate μ 0.45, battery 0.5, can 0.4) and bounce off the arm's base.",
+   "tech": "v -= μ·G_FRIC·dt with G_FRIC 78 (world units); max launch 9 u/s; base bounce restitution 0.3."
+  },
+  {
+   "plain": "Each joint has an 8° 'unsafe' band at both ends of its range, shown on the slider bars. Real servos strain and wear when driven against their end stops.",
+   "tech": "UNSAFE = 8°; PWM pulse width displayed per axis."
+  }
+ ],
+ "controls": [
+  [
+   "Mode (Joint Test / Pick and Place …)",
+   "Joint Test moves one servo at a time; task modes chain poses."
+  ],
+  [
+   "Speed profile (Smooth / Normal / Fast)",
+   "The key variable: Fast saves about 1 s per 90° move but drops held objects."
+  ],
+  [
+   "Servo sliders",
+   "Direct joint targets; the profile still governs the motion."
+  ],
+  [
+   "Weight (50–1,000 g)",
+   "Lowers the jerk limit as weight rises; over 500 g the grip is refused."
+  ],
+  [
+   "Object",
+   "Changes size, friction and grip symmetry."
+  ]
+ ],
+ "leavesOut": [
+  "Servo torque and stall are not modelled; weight affects only the jerk limit and the 500 g cutoff.",
+  "No dynamic coupling between joints (moving the shoulder does not disturb the wrist).",
+  "Gravity on the falling object is slowed for visibility (29.4 world units/s²)."
+ ],
+ "teaching": [
+  "Have students time the same 90° move in each profile and fit t = θ/v + v/a.",
+  "Pick up the battery pack on Fast versus Normal; then ask why industrial robots ramp acceleration (S-curves) when carrying loads.",
+  "Discuss the symmetry rule: why can a can be gripped at any wrist rotation, but a battery only at two?"
+ ],
+ "tech": [
+  "three.js laboratory scene with a decorative 3D printer, oscilloscope and weather station.",
+  "Forward kinematics with H0 1.6, L1 2.6, L2 2.3, wrist 0.35 + 1.1, tip 0.22."
+ ],
+ "sim": "robotics/Axes6",
+ "simSha256": "edf0bdbcb073ce989193b87766d16d9163625c18674822d3d869e50a0de772a6",
+ "written": "2026-12-12"
+}

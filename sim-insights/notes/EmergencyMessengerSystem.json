@@ -1,0 +1,64 @@
+{
+ "summary": "An emergency messaging device used after a storm knocks out the mobile network. Whether a message gets through is decided by a simple score: transmit power plus weather, minus a penalty for low battery. Battery cost rises at high power and low charge, so the real lesson is a budgeting problem: how many messages, at what power, in what weather.",
+ "model": [
+  {
+   "plain": "Each send scores power (Low 1, Medium 2, High 3) plus weather (Clear +1, Light rain 0, Storm −1), minus 1 if the battery is at 25 % or less. A score of 2 or more is delivered, 1 is a weak signal, and 0 or less fails.",
+   "tech": "score = P.p + WEATHER.w − (bat ≤ 25); delivered ≥ 2, weak = 1, failed ≤ 0."
+  },
+  {
+   "plain": "Full outcome table at good battery: in Clear every power level gets through (Low is delivered). In Rain Low is weak and Medium and High are delivered. In a Storm Low fails, Medium is weak and only High is delivered.",
+   "tech": "Low: 2/1/0; Medium: 3/2/1; High: 4/3/2 (clear/rain/storm)."
+  },
+  {
+   "plain": "Battery cost is 5 % (Low), 10 % (Medium) or 20 % (High) per message, but High costs 30 % once the battery is at 50 % or less. If a message costs more than is left, the battery dies part-way through and the send fails whatever the score.",
+   "tech": "cost = P.cost·(high && bat ≤ 50 ? 1.5 : 1); empty if cost > bat → failed."
+  },
+  {
+   "plain": "So at 25 % battery High power always fails (it needs 30 %), and Medium in a storm scores 2 − 1 − 1 = 0 and fails. There is no way to get a delivered message out of a storm at 25 % battery.",
+   "tech": "bat 25: High → empty; Medium storm → 0; Low storm → −1."
+  },
+  {
+   "plain": "From 100 % at High power: 100 → 80 → 60 → 40 (the 20 % rate), then 40 → 10 (the 30 % rate), and the fifth send fails. That is four messages. Medium gives ten messages, but in a storm they are all weak.",
+   "tech": "High sequence 100, 80, 60, 40, 10."
+  },
+  {
+   "plain": "Timing: delivered messages take 2.4 s, weak ones 4.4 s (slower, broken-up packets) and failed ones 3 s. The network tower is struck at 2.6 s into the scenario.",
+   "tech": "RESULT dur 2.4 / 4.4 / 3.0 s, travel 0.9 / 1.8 / 1.1; TOWER_T = 2.6."
+  }
+ ],
+ "controls": [
+  [
+   "Battery level (25 / 50 / 100 %)",
+   "Sets the starting charge. 25 % adds the −1 low-battery penalty and makes High impossible."
+  ],
+  [
+   "Signal strength (Low / Medium / High)",
+   "Adds +1 / +2 / +3 to the score and costs 5 / 10 / 20 % (30 % for High at or below 50 %)."
+  ],
+  [
+   "Weather",
+   "Adds +1 / 0 / −1 to the score. The storm also adds lightning and heavier rain visuals."
+  ],
+  [
+   "Message keys + rocker switch",
+   "Choose which response the rescue team brings. The device must be ON to send."
+  ]
+ ],
+ "leavesOut": [
+  "The signal is a points score, not a link budget (no distance, antenna, frequency or decibels).",
+  "Rain fade is a fixed −0 / −1 per weather type; it does not depend on how hard it is raining.",
+  "There is no retry, acknowledgement or store-and-forward. Each send stands alone."
+ ],
+ "teaching": [
+  "Hand out the scoring rule and ask students to fill in the 3 × 3 outcome table before testing it. The answer is above.",
+  "Pose the budget problem: with 100 % in a storm, how many guaranteed deliveries can you send? (Four at High.)",
+  "Discuss why real emergency beacons use low data rates and high power in short bursts."
+ ],
+ "tech": [
+  "2D canvas scene: island, tower, helicopter rescue sequence and an OLED device mock-up.",
+  "Steps: Storm → Network down → EMS on → Select → Send → Received → Success."
+ ],
+ "sim": "aerospace/EmergencyMessengerSystem",
+ "simSha256": "915019ad639bb23b3bbabd129d4500ecee12ec930396cea94b4db1c1f892d95a",
+ "written": "2026-12-12"
+}

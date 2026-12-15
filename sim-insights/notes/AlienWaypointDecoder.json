@@ -1,0 +1,71 @@
+{
+ "summary": "A grid robot that reads the colour of the tile under it and turns each colour into a command. It is a model of a colour sensor plus a nearest-match classifier: the reading is compared with five reference colours, and anything too dark or too far from every reference is treated as Stop.",
+ "model": [
+  {
+   "plain": "The rover's sensor sees a tile as three numbers (red, green, blue). It picks whichever known colour is closest.",
+   "tech": "Nearest neighbour in RGB space: d = √(ΔR² + ΔG² + ΔB²) against Red (220,40,40), Yellow (230,210,40), Green (40,200,90), Grey (130,130,130), Black (18,18,26)."
+  },
+  {
+   "plain": "Each colour is a command.",
+   "tech": "Red → forward, Yellow → backward, Green → turn left, Grey → turn right, Black → stop."
+  },
+  {
+   "plain": "If the reading is too dim, or doesn't look like any known colour, the rover stops for safety.",
+   "tech": "Stop if max(R,G,B) < sensitivity (5–90, default 40) or if the nearest distance > 90."
+  },
+  {
+   "plain": "The light level scales the reading, but it scales the reference colours too.",
+   "tech": "applyBright multiplies both the tile reading and the references by brightness (30–100 %), so dimming never causes a wrong colour, only a drop below the sensitivity threshold."
+  },
+  {
+   "plain": "Movement is on a square grid with walls and edges.",
+   "tech": "Grid N×N (6–16, default 10); four headings; a wall triggers the front or back bumper; leaving the grid is refused with an error."
+  }
+ ],
+ "controls": [
+  [
+   "Paint tiles (5 colours) and Obstacle tool",
+   "Builds the route the rover will decode; walls become bumper hits."
+  ],
+  [
+   "Speed (1–12)",
+   "Decoding steps per second when Run is on."
+  ],
+  [
+   "Brightness (30–100 %)",
+   "Dims what the sensor sees. Grey (130) at 30 % reads as 39, below the default sensitivity of 40, so the rover stops on grey tiles in dim light."
+  ],
+  [
+   "Sensitivity (5–90)",
+   "The darkness cut-off. Black (max 26) only counts as a real Black reading if sensitivity is set below 26; otherwise it is \"too dark\"."
+  ],
+  [
+   "Grid size (6–16)",
+   "Changes the base size."
+  ],
+  [
+   "Run / Step / Undo / Redo",
+   "Step runs one decode-and-move cycle; history keeps up to 60 states."
+  ]
+ ],
+ "leavesOut": [
+  "Real sensor noise and surface glare: a tile always reads exactly its colour times brightness.",
+  "Ambient light colour (a yellow lamp would shift readings).",
+  "Partial tiles: the rover is always centred on one tile.",
+  "Wheel slip and turning radius: turns are instant 90° steps."
+ ],
+ "teaching": [
+  "Ask students to predict, then test: lowering brightness to 30 % makes the rover stop on grey tiles but still read red and yellow. Why? Grey's brightest channel (130) drops to 39, under the threshold of 40, while red's (220) is still 66.",
+  "Black and Stop: by default Black is stopped by the darkness rule, not by colour matching. Lower sensitivity under 26 to see \"Black detected\" instead. This is a good discussion about two rules giving the same result for different reasons.",
+  "The classifier is the same idea as k-nearest-neighbour in machine learning, with k = 1. Students can calculate a distance by hand from the RGB readout.",
+  "Extension: design a route that only works in bright light. This is a real problem for line-following and colour-sorting robots."
+ ],
+ "tech": [
+  "Canvas 2D grid; pointer painting with drag; undo/redo stack capped at 60.",
+  "Fixed-rate stepping: an accumulator converts the speed setting into discrete decode steps.",
+  "RGB readout bars show percentages of 255."
+ ],
+ "sim": "robotics/AlienWaypointDecoder",
+ "simSha256": "436cf61ba9fd39be835c0d744497ce71b79711294701dee01d7df193d8b3eb96",
+ "written": "2026-12-12"
+}

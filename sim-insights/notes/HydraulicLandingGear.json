@@ -1,0 +1,66 @@
+{
+ "summary": "A full take-off-to-landing flight in which the player raises and lowers hydraulic landing gear. The core is a force balance: the piston force (pressure × area) has to beat the gear's weight plus an airflow load that rises with the fourth power of speed. If the margin is small the gear moves slowly; if it is gone the gear stalls. Three aircraft show how the sizing changes.",
+ "model": [
+  {
+   "plain": "Piston force is pressure × piston area. The business jet's 207 bar on 15 cm² gives about 31 kN, the airliner's 345 bar on 60 cm² gives 207 kN, and the transport's 207 bar on 40 cm² gives 83 kN.",
+   "tech": "Fmax = P·area/100 (bar·cm² → kN). Pumps count as ready at 70 % pressure."
+  },
+  {
+   "plain": "Airflow pushing on the gear grows with speed to the fourth power. At lift-off the jet's gear sees only 15 % of the air load it would see at the gear speed limit (VLO), so retracting right after lift-off is far easier than retracting late.",
+   "tech": "air = airK·(spd/VLO)⁴ × (0.3 + 0.7x), zero on the ground. Lift-off/VLO ratio: jet (125/200)⁴ = 0.153, airliner (165/270)⁴ = 0.139, transport (115/170)⁴ = 0.209."
+  },
+  {
+   "plain": "The gear moves at a rate set by the spare force, but only as its square root. Twice the spare force is only 41 % faster, and nothing gains beyond about 0.9 × the piston's maximum force. Below 2 % spare, it stalls; stalled for 1.5 s counts as a failure.",
+   "tech": "rate = (1/baseT)·√(min(2, net/(0.45·Fmax))), 0 if net ≤ 0.02·Fmax; failed when stallT > 1.5 s. baseT 3.2 / 5 / 4.5 s (jet / airliner / transport)."
+  },
+  {
+   "plain": "The gear's own weight matters differently up and down: the load term runs from 0.6 to 1.1 × the gear weight depending on direction and position.",
+   "tech": "gravity term: dir>0 → gearW·(0.6 + 0.5x); else gearW·(1.1 − 0.4(1 − x)); gearW 14 / 95 / 38 kN."
+  },
+  {
+   "plain": "Uplocks and downlocks: the gear has to unlock (0.6 s) before it moves. The aircraft cannot accelerate past VLO with the gear out; speed is held at VLO until the gear is stowed.",
+   "tech": "unlockT 0.6 s; 'stowed' = lockUp and unlockT = 0; speed clamp at VLO while not clean."
+  },
+  {
+   "plain": "The shock strut (oleo) is a stiffening spring with damping. As the wings take weight during the take-off roll, the strut extends; on landing a hard sink rate can bottom it out.",
+   "tech": "spring = (s/XS)^1.5, sv += (9(wFrac − spring) − 5·sv)·dt; wFrac = 1 − 0.9(spd/VLOF)² on the roll; bottomed if s reaches 1 with sv > 0.4."
+  },
+  {
+   "plain": "Approach has gates at 2,000, 1,000 and 500 ft (gear down and locked) and a flare at 200 ft. The transport adds gusts and a rough 1,100 m strip.",
+   "tech": "kt→m/s 0.5144; scenarios: jet 1,800 m dry, airliner 3,500 m wet night rain, transport 1,100 m rough gusty."
+  }
+ ],
+ "controls": [
+  [
+   "Scenario",
+   "Swaps the whole hydraulic sizing (P, area, gear weight, airK, baseT, VLO) plus the runway and weather. These are three different engineering problems, not skins."
+  ],
+  [
+   "Gear lever",
+   "Commands extend or retract. Timing against speed is the real skill, because air load climbs with speed⁴."
+  ],
+  [
+   "Throttle / flight inputs",
+   "Set speed and therefore air load. They also set the sink rate at touchdown, which the oleo has to absorb."
+  ]
+ ],
+ "leavesOut": [
+  "No hydraulic flow limit or accumulator. Pressure is a single value and the piston speed comes from the √ force rule, not from flow ÷ area.",
+  "No asymmetric gear (one leg failing) and no alternate free-fall extension.",
+  "Air load is a single lumped term rather than door and strut aerodynamics.",
+  "No brakes or anti-skid logic beyond a fixed deceleration."
+ ],
+ "teaching": [
+  "Have students compute Fmax for each aircraft before flying: 31, 207 and 83 kN. Then ask why the airliner still takes longest (baseT 5 s): bigger gear, bigger load.",
+  "Retract once at lift-off and once near VLO. The fourth-power law makes the second noticeably slower and can stall it.",
+  "Discuss why real aircraft have a placard 'max gear operating speed', and why it is lower than the cruise speed."
+ ],
+ "tech": [
+  "Phases: pre → roll → climb → approach → rollout, or crash.",
+  "Callouts at 80 kt, ROTATE and LIFT-OFF.",
+  "The oleo is integrated with semi-implicit Euler."
+ ],
+ "sim": "aerospace/HydraulicLandingGear",
+ "simSha256": "904b1c7bd9a3b443e635a6730fb3a1679798f8e73cb90f53cad2f3be58ce028d",
+ "written": "2026-12-12"
+}
