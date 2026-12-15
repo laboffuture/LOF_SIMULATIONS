@@ -670,8 +670,8 @@ def project_tooling():
 # sha256 of the simulation file it was written against, so a later edit to the
 # simulation flags the note as possibly out of date.
 def sha256(p):
-    import hashlib
-    return hashlib.sha256(rd(p)).hexdigest()
+    """File hash with line endings normalised, so Windows and GitHub checkouts agree."""
+    return hashlib.sha256(rd(p).replace(b"\r\n", b"\n")).hexdigest()
 
 
 def load_notes():
