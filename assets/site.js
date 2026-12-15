@@ -8,7 +8,7 @@
   const box = document.createElement("div");
   box.className = "head-actions";
   box.innerHTML = `
-    <a class="head-btn insights" href="${new URL("insights/", root).href}" target="_blank" rel="noopener" title="Open Sim Insights (password needed)">
+    <a class="head-btn" href="${new URL("insights/", root).href}" target="_blank" rel="noopener" title="Open Sim Insights (password needed)">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Sim Insights
     </a>
     <button class="head-btn theme-btn" type="button">
@@ -26,7 +26,7 @@
   btn.addEventListener("click", () => {
     const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
     document.documentElement.dataset.theme = next;
-    try { localStorage.setItem("lof-theme", next); } catch (e) {}
+    try { localStorage.setItem("lof-gallery-theme", next); } catch (e) {}
     label();
   });
   label();
