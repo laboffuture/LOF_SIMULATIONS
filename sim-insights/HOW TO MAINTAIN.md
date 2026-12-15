@@ -57,22 +57,20 @@ Run these from the `sim-insights` folder:
 | `python serve.py` | Local live copy; opens the browser. |
 | `python serve.py --no-browser` | Local live copy, without opening a browser. |
 
-## Adding a simulation
+## Adding or removing a simulation
 
-1. Put the file at `sims/<category>/<Folder>/<file>.html`. The category is `aerospace`, `robotics` or `space-astronomy`, and each folder holds one HTML file.
-2. Add its card to `data/projects.js` with `url: "../sims/<category>/<Folder>/<file>.html"`. Insights takes the title, description and status from that entry. Without it the simulation shows the "Not in the gallery" improvement.
-3. Add its SCORM package as `scorm file/<category>/<Folder>.zip`. Without it the simulation shows the "SCORM package out of date" critical check.
-4. Write its note (see below).
-5. Push. Insights updates on its own.
+Follow the steps in the root `README.md`. Insights picks up the change on the next build.
 
-Folders under `sims/testing-dummies(do-not-commit/push to git)/` are always skipped.
+What Insights reports when a step is missed:
 
-## Removing a simulation
+| Missing | Check shown |
+|---|---|
+| Card in `data/projects.js` | Not in the gallery (improvement) |
+| Zip in `scorm file/` | SCORM package out of date (critical) |
+| Note in `notes/` | "Note needs to be created" on the sim's page |
+| Card left after the sim was deleted | Gallery link to a missing simulation (critical) |
 
-1. Delete the simulation folder.
-2. Delete its card in `data/projects.js`. If you leave the card, the "Gallery link to a missing simulation" check fails.
-3. Delete its zip.
-4. Delete its note: a note with no matching simulation is ignored, but leaving it is untidy.
+Folders named `testing-dummies…` under `sims/` are always skipped.
 
 ## Notes ("Inside the sim")
 

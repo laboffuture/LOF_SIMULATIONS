@@ -770,8 +770,7 @@ def build(quiet=False):
     data = dict(
         generatedAt=datetime.now().strftime("%Y-%m-%d %H:%M:%S"), buildSeconds=round(time.time() - t0, 1),
         repo=dict(head=head[0].strip() if head else "", headDate=head[1] if len(head) > 1 else "", headSubject=(head[2].strip()[:200] if len(head) > 2 else ""),
-                  totalCommits=sum(t["commits"] for t in team), firstCommit=min((t["first"] for t in team), default=""),
-                  catalogPlaceholders=len(re.findall(r'status:\s*"coming-soon"', rd(os.path.join(ROOT, "data", "projects.js")).decode("utf-8", "replace"))) if os.path.exists(os.path.join(ROOT, "data", "projects.js")) else 0),
+                  totalCommits=sum(t["commits"] for t in team), firstCommit=min((t["first"] for t in team), default="")),
         sims=sims, team=team, months=months,
         checkedAt=datetime.now().strftime("%Y-%m-%d %H:%M:%S"), syntaxChecked=syntax_ok, catalogProblems=catalog_problems(cat),
         apiDefs=[a[:3] for a in APIS], practiceDefs=[p[:5] for p in PRACTICES], tooling=project_tooling(),
