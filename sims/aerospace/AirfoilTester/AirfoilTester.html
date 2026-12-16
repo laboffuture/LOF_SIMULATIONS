@@ -8,6 +8,3857 @@
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M2 20 Q10 10 20 12 Q28 14 30 18 Q22 22 12 22 Q5 22 2 20 Z' fill='%232a78d6'/%3E%3C/svg%3E"
     />
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+    <script id="af3d">
+/* Airfoil Lift Tester — 3D wind tunnel on its test frame in an aerodynamics test room, in one view, with camera presets
+   (Side, Overview, Wing, Inside, Fan, Room, Top).
+   The view can be dragged, zoomed and clicked to glide to a spot. If three.js or WebGL is missing, window.AF3D stays undefined and the page keeps its 2D drawing. */
+(function () {
+  "use strict";
+  if (!window.THREE) return;
+  try {
+    const c = document.createElement("canvas");
+    if (!(c.getContext("webgl2") || c.getContext("webgl"))) return;
+  } catch (e) {
+    return;
+  }
+  const T = window.THREE;
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const D2R = Math.PI / 180;
+  const col = (h) => new T.Color(h).convertSRGBToLinear();
+
+  // ---------- sizes (metres). The 2D drawing's pixel units map onto the rig: chord 170 px = 11 cm ----------
+  const PXM = 0.11 / 170;
+  const FLOOR_PX = 368; // floor line of the 2D test section
+  const REST_PX = 296; // wing centre resting on its stand
+  const IH = 0.176, // inside height of the test section
+    IW = 0.18; // inside width
+  const YC = IH / 2;
+  const TX0 = -0.11, // honeycomb (upstream end of the test section)
+    TX1 = 0.11; // start of the diffuser
+  const DX1 = 0.62; // diffuser outlet, where the fan sits
+  const OHH = 0.15, // half the inside height and width at the outlet
+    OHW = 0.15;
+  const SPAN = 0.172;
+  const ROD_Z = 0.05;
+  const TABLE_Y = -0.08; // top of the lab rig's tooling plate
+  const FLOOR_LAB = -0.92; // room floor: the test frame is 84 cm tall
+  // the test room (metres) and where the camera may go inside it
+  // the room is built in real metres and shown at RS about the floor, so the tunnel setup stands 25 % larger
+  const RS = 1 / 1.25;
+  const ROOM = { x0: -3.8, x1: 4.4, z0: -3.1, z1: 3.5, y1: 2.88 }; // test room (8.2 x 6.6 x 3.8 m); control room behind x0
+  const ROOMW = { x0: ROOM.x0 * RS, x1: ROOM.x1 * RS, z0: ROOM.z0 * RS, z1: ROOM.z1 * RS, y1: FLOOR_LAB + (ROOM.y1 - FLOOR_LAB) * RS };
+  const BOUND = { min: [ROOMW.x0 + 0.13, FLOOR_LAB + 0.06, ROOMW.z0 + 0.13], max: [ROOMW.x1 - 0.13, ROOMW.y1 - 0.13, ROOMW.z1 - 0.13], maxD: 6.4 };
+  const SPEED = { low: 4, medium: 7, high: 10 }; // same as the bench
+  const WASHERS = { light: 1, medium: 2, heavy: 4 }; // 10 g brass washers on each of the two rods
+  const TOP_PX = { symmetrical: 12.3, cambered: 15.4, flatplate: 2.5 }; // wing surface above / below its centre, at the rods
+  const BOT_PX = { symmetrical: 12.3, cambered: 1.45, flatplate: 2.5 };
+  const yOf = (px) => (FLOOR_PX - px) * PXM;
+
+  // air path around the wing, in the 2D drawing's pixels (the same field the 2D drawing uses)
+  function field(u, C, d, O, S, L, N, F, tp, ang) {
+    const th = tp === "cambered" ? [16, 2.5] : tp === "flatplate" ? [3.5, 3.5] : [13, 13],
+      ar = ((ang || 0) * Math.PI) / 180,
+      sn = Math.sin(ar),
+      Xc = 85 * Math.cos(ar),
+      xr = u - C,
+      xcl = Math.max(-Xc, Math.min(Xc, xr)),
+      yc = O + xcl * sn,
+      yle = O - Xc * sn,
+      up = d <= yle,
+      sd = up ? -1 : 1,
+      dy = d - yc,
+      p = sd * dy,
+      ady = Math.abs(dy),
+      Y = Math.exp(-((ady - 16) ** 2) / 7688);
+    let D = 0;
+    const cs = Math.max(0, 1 - (xr / 92) ** 2),
+      w = xr < -Xc ? Math.max(0, 1 - ((-Xc - xr) / 46) ** 2) : xr > Xc ? Math.max(0, 1 - ((xr - Xc) / 210) ** 2) : 1;
+    if (w > 0) {
+      const surf = ((up ? th[0] : th[1]) + 3) * Math.sqrt(cs),
+        lift = (up ? 1 : 0.6) * (4 + 9 * S) * Math.sqrt(cs),
+        h = sd * (d - yle),
+        B = Math.exp(-((h / 95) ** 2)),
+        p2 = p + B * (surf + 0.45 * h - p),
+        o = 0.5 * (p2 + surf + Math.hypot(p2 - surf, 9));
+      D += w * (yc + sd * (o + lift * Y) - d);
+    }
+    const te = C + 170 * 0.55;
+    if (u > te) {
+      const $ = Math.min(1, (u - te) / 260);
+      D += S * 16 * Y * $ * $ * (3 - 2 * $);
+    }
+    const Q = L ? 1 : N * 0.5;
+    if (Q > 0.06 && up && Y > 0.3 && u > C - 170 * 0.15) {
+      const $ = Math.min(1, (u - (C - 170 * 0.15)) / 180),
+        le = 5 * Q * $ * Y;
+      D += Math.sin(u * 0.09 + F * 6 + d * 0.8) * le;
+      D += Math.sin(u * 0.21 - F * 9.5 + d) * le * 0.5;
+    }
+    return D;
+  }
+  const ROUGH = { symmetrical: 0.1, cambered: 0.15, flatplate: 0.55 };
+  const LABEL = { symmetrical: "Symmetrical", cambered: "Cambered", flatplate: "Flat plate" };
+  // the tunnel widens after the test section: the air spreads out and slows down
+  const widen = (x) => (x <= TX1 ? 1 : lerp(1, OHH / YC, clamp((x - TX1) / (DX1 - TX1), 0, 1)));
+  const widenZ = (x) => (x <= TX1 ? 1 : lerp(1, OHW / (IW / 2), clamp((x - TX1) / (DX1 - TX1), 0, 1)));
+
+  // ---------- small helpers ----------
+  // a texture drawn on a canvas in (w, h) units; small and medium ones are drawn at twice the pixels so text stays sharp
+  function canvasTex(w, h, draw, sc) {
+    if (sc == null) sc = w * h <= 1.1e6 ? 2 : 1;
+    const c = document.createElement("canvas");
+    c.width = Math.round(w * sc);
+    c.height = Math.round(h * sc);
+    const x = c.getContext("2d");
+    if (sc !== 1) x.scale(sc, sc);
+    draw(x, w, h);
+    const t = new T.CanvasTexture(c);
+    t.encoding = T.sRGBEncoding;
+    t.anisotropy = 16;
+    return t;
+  }
+  let _noise = null;
+  function noiseTex() {
+    if (_noise) return _noise;
+    const c = document.createElement("canvas");
+    c.width = c.height = 256;
+    const x = c.getContext("2d");
+    const im = x.createImageData(256, 256);
+    let r = 12345;
+    const rnd = () => ((r = (r * 16807) % 2147483647) / 2147483647);
+    for (let i = 0; i < 256 * 256; i++) {
+      const v = 120 + rnd() * 40 + rnd() * 20;
+      im.data[i * 4] = im.data[i * 4 + 1] = im.data[i * 4 + 2] = v;
+      im.data[i * 4 + 3] = 255;
+    }
+    x.putImageData(im, 0, 0);
+    _noise = new T.CanvasTexture(c);
+    _noise.wrapS = _noise.wrapT = T.RepeatWrapping;
+    _noise.repeat.set(3, 3);
+    return _noise;
+  }
+  // a surface with fine grain: its roughness varies a little across it (the map averages about 0.55)
+  const grain = (hex, rough, extra) => new T.MeshStandardMaterial(Object.assign({ color: col(hex), roughness: rough / 0.55, roughnessMap: noiseTex(), metalness: 0 }, extra || {}));
+  const std = (hex, rough, extra) => new T.MeshStandardMaterial(Object.assign({ color: col(hex), roughness: rough, metalness: 0 }, extra || {}));
+  function mesh(geo, mat, cast = true, recv = true) {
+    const m = new T.Mesh(geo, mat);
+    m.castShadow = cast;
+    m.receiveShadow = recv;
+    return m;
+  }
+  function box(parent, mat, x0, x1, y0, y1, z0, z1, cast = true) {
+    const m = mesh(new T.BoxGeometry(x1 - x0, y1 - y0, z1 - z0), mat, cast);
+    m.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+    parent.add(m);
+    return m;
+  }
+  function quad(a, b, c, d) {
+    const g = new T.BufferGeometry();
+    g.setAttribute("position", new T.Float32BufferAttribute([...a, ...b, ...c, ...a, ...c, ...d], 3));
+    g.computeVertexNormals();
+    return g;
+  }
+  function cylX(r, len, mat, seg = 24) {
+    const g = new T.CylinderGeometry(r, r, len, seg);
+    g.rotateZ(Math.PI / 2);
+    return mesh(g, mat);
+  }
+
+  // wing sections, the same outlines as the 2D drawing (pixels, y down) turned into metres (y up)
+  function foilShape(tp) {
+    const s = new T.Shape();
+    const P = (x, y) => [x * PXM, -y * PXM];
+    const mv = (x, y) => s.moveTo(...P(x, y));
+    const bz = (a, b, c, d, e, f) => s.bezierCurveTo(...P(a, b), ...P(c, d), ...P(e, f));
+    if (tp === "symmetrical") {
+      mv(-85, 0);
+      bz(-84, -9, -60, -13, -30, -12.5);
+      bz(10, -11, 60, -4, 85, 0);
+      bz(60, 4, 10, 11, -30, 12.5);
+      bz(-60, 13, -84, 9, -85, 0);
+    } else if (tp === "cambered") {
+      mv(-85, 0);
+      bz(-84, -11, -55, -17, -20, -16);
+      bz(20, -14, 62, -5, 85, -1);
+      bz(60, 0.6, 20, 1.6, -20, 1.4);
+      bz(-55, 1.2, -80, 1.6, -85, 0);
+    } else {
+      mv(-83, -2.5);
+      s.lineTo(...P(83, -2.5));
+      s.quadraticCurveTo(...P(87, 0), ...P(83, 2.5));
+      s.lineTo(...P(-83, 2.5));
+      s.quadraticCurveTo(...P(-87, 0), ...P(-83, -2.5));
+    }
+    const g = new T.ExtrudeGeometry(s, { depth: SPAN, bevelEnabled: false, curveSegments: 28 });
+    g.translate(0, 0, -SPAN / 2);
+    return g;
+  }
+
+  // rounded box: a rounded rectangle extruded with a rounded bevel, so every edge is rounded by about r
+  function rbox(parent, mat, x0, x1, y0, y1, z0, z1, r, cast = true) {
+    const w = x1 - x0,
+      h = y1 - y0,
+      d = z1 - z0;
+    const b = Math.max(0.0004, Math.min(r * 0.5, w / 4.4, h / 4.4, d / 4.4));
+    const hx = w / 2 - b,
+      hy = h / 2 - b,
+      c = Math.max(0.0002, Math.min(b, hx * 0.9, hy * 0.9));
+    const s = new T.Shape();
+    s.moveTo(-hx + c, -hy);
+    s.lineTo(hx - c, -hy);
+    s.absarc(hx - c, -hy + c, c, -Math.PI / 2, 0, false);
+    s.lineTo(hx, hy - c);
+    s.absarc(hx - c, hy - c, c, 0, Math.PI / 2, false);
+    s.lineTo(-hx + c, hy);
+    s.absarc(-hx + c, hy - c, c, Math.PI / 2, Math.PI, false);
+    s.lineTo(-hx, -hy + c);
+    s.absarc(-hx + c, -hy + c, c, Math.PI, Math.PI * 1.5, false);
+    const geo = new T.ExtrudeGeometry(s, { depth: Math.max(0.0002, d - 2 * b), bevelEnabled: true, bevelThickness: b, bevelSize: b, bevelSegments: 3, curveSegments: 4 });
+    geo.translate(0, 0, -(d - 2 * b) / 2);
+    const m = mesh(geo, mat, cast);
+    m.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+    parent.add(m);
+    return m;
+  }
+  // a cylinder from point a to point b (radius r at a, r2 at b)
+  function rod(parent, mat, a, b, r, seg = 16, r2) {
+    const A = new T.Vector3(...a),
+      B = new T.Vector3(...b);
+    const m = mesh(new T.CylinderGeometry(r2 == null ? r : r2, r, A.distanceTo(B), seg), mat);
+    m.position.copy(A).add(B).multiplyScalar(0.5);
+    m.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), B.clone().sub(A).normalize());
+    parent.add(m);
+    return m;
+  }
+  // a cable through the given points (centripetal spline, so it does not overshoot the points). With several materials
+  // the wires lie side by side as a flat ribbon; the side direction is carried along the cable without twisting
+  function cable(parent, pts, r, mats, side0) {
+    const c = new T.CatmullRomCurve3(
+      pts.map((p) => new T.Vector3(...p)),
+      false,
+      "centripetal"
+    );
+    const n = Math.min(420, Math.max(24, Math.round(c.getLength() * 320)));
+    mats = Array.isArray(mats) ? mats : [mats];
+    const out = [];
+    if (mats.length === 1) {
+      const m = mesh(new T.TubeGeometry(c, n, r, 10, false), mats[0]);
+      m.userData.cable = r;
+      parent.add(m);
+      return [m];
+    }
+    const tan = [];
+    for (let i = 0; i <= n; i++) tan.push(c.getTangentAt(i / n));
+    const s = side0 ? new T.Vector3(...side0) : new T.Vector3().crossVectors(tan[0], new T.Vector3(0, 1, 0));
+    if (s.lengthSq() < 1e-8) s.set(1, 0, 0);
+    s.sub(tan[0].clone().multiplyScalar(s.dot(tan[0]))).normalize();
+    const side = [s.clone()];
+    const q = new T.Quaternion();
+    for (let i = 1; i <= n; i++) {
+      q.setFromUnitVectors(tan[i - 1], tan[i]);
+      s.applyQuaternion(q);
+      s.sub(tan[i].clone().multiplyScalar(s.dot(tan[i]))).normalize();
+      side.push(s.clone());
+    }
+    mats.forEach((mat, k) => {
+      const off = (k - (mats.length - 1) / 2) * r * 2.04;
+      const Q = [];
+      for (let i = 0; i <= n; i++) Q.push(c.getPointAt(i / n).add(side[i].clone().multiplyScalar(off)));
+      const m = mesh(new T.TubeGeometry(new T.CatmullRomCurve3(Q, false, "centripetal"), n, r, 8, false), mat);
+      m.userData.cable = r;
+      parent.add(m);
+      out.push(m);
+    });
+    return out;
+  }
+  // soft contact shadow on the floor under furniture
+  let _blob = null;
+  function blob(parent, x, z, w, d, y, op = 0.38) {
+    if (!_blob)
+      _blob = canvasTex(128, 128, (c, w, h) => {
+        const gr = c.createRadialGradient(w / 2, h / 2, 2, w / 2, h / 2, w / 2);
+        gr.addColorStop(0, "rgba(0,0,0,1)");
+        gr.addColorStop(0.55, "rgba(0,0,0,0.55)");
+        gr.addColorStop(1, "rgba(0,0,0,0)");
+        c.fillStyle = gr;
+        c.fillRect(0, 0, w, h);
+      });
+    const m = new T.Mesh(new T.PlaneGeometry(w, d), new T.MeshBasicMaterial({ map: _blob, transparent: true, opacity: op, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+    m.rotation.x = -Math.PI / 2;
+    m.position.set(x, y + 0.002, z);
+    m.raycast = () => {};
+    parent.add(m);
+    return m;
+  }
+  // a flat printed panel (sign, label, screen face) facing +z in the parent's frame
+  function decal(parent, tex, w, h, pos, rough = 0.55, basic = false) {
+    const mat = basic ? new T.MeshBasicMaterial({ map: tex, toneMapped: false }) : new T.MeshStandardMaterial({ map: tex, roughness: rough });
+    const m = mesh(new T.PlaneGeometry(w, h), mat, false, true);
+    m.position.set(...pos);
+    parent.add(m);
+    return m;
+  }
+  const FONT = "'Rajdhani', 'Segoe UI', Arial, sans-serif";
+  const HAND = "'Segoe Print', 'Bradley Hand', 'Comic Sans MS', cursive";
+  // a plain text sign: lines of [text, size px, colour, weight]
+  function textSign(w, h, bg, lines, align = "center") {
+    return canvasTex(w, h, (c) => {
+      c.fillStyle = bg;
+      c.fillRect(0, 0, w, h);
+      c.textBaseline = "middle";
+      c.textAlign = align;
+      const tot = lines.reduce((s, l) => s + l[1] * 1.25, 0);
+      let y = (h - tot) / 2;
+      for (const [t, px, colr, wt] of lines) {
+        c.font = `${wt || 700} ${px}px ${FONT}`;
+        c.fillStyle = colr;
+        c.fillText(t, align === "center" ? w / 2 : 24, y + px * 0.62);
+        y += px * 1.25;
+      }
+    }, 3);
+  }
+  // a group whose frame sits on a wall: local z = 0 is the wall surface, +z points into the room, local x runs along it
+  function onWall(parent, wall, a, room) {
+    const q = new T.Group();
+    if (wall === "back") q.position.set(a, 0, room.z0);
+    else if (wall === "right") {
+      q.rotation.y = -Math.PI / 2;
+      q.position.set(room.x1, 0, a);
+    } else if (wall === "front") {
+      q.rotation.y = Math.PI;
+      q.position.set(a, 0, room.z1);
+    } else {
+      q.rotation.y = Math.PI / 2;
+      q.position.set(room.x0, 0, a);
+    }
+    parent.add(q);
+    return q;
+  }
+
+  // a steel door in a wall frame (centred on x = 0): frame, leaf, vision panel, kick plate, hinges, lever handle, lock,
+  // overhead closer and signs
+  function buildDoor(p, Y0, o) {
+    const w = o.w || 1.0,
+      h = o.h || 2.1;
+    const mFr = std(o.frame || "#6b747c", 0.34, { metalness: 0.6 });
+    const mLeaf = grain(o.leaf || "#8c969e", 0.42, { metalness: 0.25 });
+    const mChrome = std("#dfe3e6", 0.16, { metalness: 1 });
+    const fw = 0.065;
+    rbox(p, mFr, -w / 2 - fw, -w / 2, Y0, Y0 + h + fw, 0, 0.05, 0.008);
+    rbox(p, mFr, w / 2, w / 2 + fw, Y0, Y0 + h + fw, 0, 0.05, 0.008);
+    rbox(p, mFr, -w / 2 - fw, w / 2 + fw, Y0 + h, Y0 + h + fw, 0, 0.05, 0.008);
+    box(p, std("#16181b", 0.85), -w / 2, w / 2, Y0, Y0 + h, 0, 0.004, false);
+    const lw = w - 0.012;
+    rbox(p, mLeaf, -lw / 2, lw / 2, Y0 + 0.01, Y0 + h - 0.005, 0.004, 0.048, 0.01);
+    // two pressed panels on the leaf
+    const mPanel = grain(o.leaf || "#8c969e", 0.5, { metalness: 0.2 });
+    rbox(p, mPanel, -lw / 2 + 0.07, lw / 2 - 0.07, Y0 + 0.36, Y0 + 0.98, 0.046, 0.052, 0.006);
+    if (o.vision !== false) {
+      const vx0 = -0.05,
+        vx1 = 0.25,
+        vy0 = Y0 + 1.2,
+        vy1 = Y0 + 1.88;
+      const mB = std("#1f2226", 0.45);
+      rbox(p, mB, vx0 - 0.025, vx1 + 0.025, vy0 - 0.025, vy1 + 0.025, 0.046, 0.056, 0.006);
+      const gl = new T.MeshPhysicalMaterial({ color: col("#20303a"), roughness: 0.04, metalness: 0.3, clearcoat: 1, clearcoatRoughness: 0.03 });
+      gl.envMapIntensity = 1.4;
+      const pg = mesh(new T.PlaneGeometry(vx1 - vx0, vy1 - vy0), gl, false, false);
+      pg.position.set((vx0 + vx1) / 2, (vy0 + vy1) / 2, 0.0565);
+      p.add(pg);
+    } else rbox(p, mPanel, -lw / 2 + 0.07, lw / 2 - 0.07, Y0 + 1.12, Y0 + 1.9, 0.046, 0.052, 0.006);
+    // stainless kick plate
+    box(p, std("#cdd2d6", 0.2, { metalness: 0.95 }), -lw / 2 + 0.025, lw / 2 - 0.025, Y0 + 0.03, Y0 + 0.29, 0.048, 0.0505, false);
+    // hinges on the left edge
+    for (const y of [0.24, 1.06, 1.88]) {
+      rod(p, mChrome, [-lw / 2 - 0.006, Y0 + y - 0.06, 0.03], [-lw / 2 - 0.006, Y0 + y + 0.06, 0.03], 0.0095, 14);
+      rod(p, mChrome, [-lw / 2 - 0.006, Y0 + y + 0.06, 0.03], [-lw / 2 - 0.006, Y0 + y + 0.07, 0.03], 0.006, 10);
+    }
+    // lever handle on a rosette, and the lock cylinder below it
+    const hx = lw / 2 - 0.08,
+      hy = Y0 + 1.02;
+    rod(p, mChrome, [hx, hy, 0.048], [hx, hy, 0.058], 0.03, 28);
+    rod(p, mChrome, [hx, hy, 0.058], [hx, hy, 0.1], 0.009, 16);
+    const lever = rod(p, mChrome, [hx + 0.008, hy, 0.1], [hx - 0.135, hy - 0.004, 0.1], 0.0095, 16);
+    lever.castShadow = true;
+    rod(p, mChrome, [hx - 0.135, hy - 0.004, 0.1], [hx - 0.14, hy - 0.004, 0.1], 0.0095, 16, 0.007);
+    rod(p, mChrome, [hx, hy - 0.14, 0.048], [hx, hy - 0.14, 0.058], 0.02, 24);
+    box(p, std("#25282b", 0.4), hx - 0.0018, hx + 0.0018, hy - 0.149, hy - 0.131, 0.058, 0.0586, false);
+    // overhead closer and its arm
+    const mCl = std("#bfc4c8", 0.3, { metalness: 0.7 });
+    rbox(p, mCl, -lw / 2 + 0.08, -lw / 2 + 0.44, Y0 + h - 0.115, Y0 + h - 0.045, 0.048, 0.1, 0.012);
+    box(p, mCl, -lw / 2 + 0.42, -lw / 2 + 0.66, Y0 + h - 0.03, Y0 + h - 0.015, 0.075, 0.085);
+    box(p, mCl, -lw / 2 + 0.62, -lw / 2 + 0.7, Y0 + h + 0.005, Y0 + h + 0.04, 0.05, 0.09);
+    for (const s of o.signs || []) decal(p, s.tex, s.w, s.h, [s.x, Y0 + s.y, 0.0525]);
+  }
+
+  // a CO2 fire extinguisher hung on a wall bracket, with its sign above (wall frame; x is its centre, yb its base)
+  function buildExtinguisher(p, x, yb) {
+    const mRed = new T.MeshPhysicalMaterial({ color: col("#c3141b"), roughness: 0.26, metalness: 0.1, clearcoat: 0.8, clearcoatRoughness: 0.12 });
+    const mBlk = std("#151617", 0.6);
+    const mChrome = std("#e1e4e6", 0.14, { metalness: 1 });
+    const zc = 0.105;
+    const prof = [
+      [0, 0],
+      [0.07, 0],
+      [0.079, 0.006],
+      [0.082, 0.02],
+      [0.082, 0.4],
+      [0.079, 0.44],
+      [0.068, 0.475],
+      [0.046, 0.5],
+      [0.025, 0.512],
+      [0.02, 0.53],
+      [0, 0.53],
+    ].map(([r, y]) => new T.Vector2(r, y));
+    const body = mesh(new T.LatheGeometry(prof, 44), mRed);
+    body.position.set(x, yb, zc);
+    p.add(body);
+    rod(p, mBlk, [x, yb - 0.004, zc], [x, yb + 0.03, zc], 0.0838, 44);
+    const lt = canvasTex(256, 300, (c, w, h) => {
+      c.fillStyle = "#f4f4f2";
+      c.fillRect(0, 0, w, h);
+      c.fillStyle = "#c3141b";
+      c.fillRect(0, 0, w, 18);
+      c.fillRect(0, h - 18, w, 18);
+      c.fillStyle = "#151617";
+      c.fillRect(0, 26, w, 54);
+      c.fillStyle = "#ffffff";
+      c.textAlign = "center";
+      c.textBaseline = "middle";
+      c.font = `800 44px ${FONT}`;
+      c.fillText("CO2", w / 2, 54);
+      c.fillStyle = "#151617";
+      c.font = `700 30px ${FONT}`;
+      c.fillText("FIRE", w / 2, 112);
+      c.fillText("EXTINGUISHER", w / 2, 146);
+      c.font = `600 22px ${FONT}`;
+      c.fillText("5 kg · class B", w / 2, 186);
+      c.strokeStyle = "#151617";
+      c.lineWidth = 3;
+      c.strokeRect(36, 210, w - 72, 56);
+      c.font = `600 18px ${FONT}`;
+      c.fillText("PULL PIN · AIM · SQUEEZE", w / 2, 238);
+    });
+    const lab = mesh(new T.CylinderGeometry(0.0826, 0.0826, 0.19, 28, 1, true, -0.95, 1.9), new T.MeshStandardMaterial({ map: lt, roughness: 0.45 }), false, true);
+    lab.position.set(x, yb + 0.24, zc);
+    p.add(lab);
+    // valve head: neck, valve body, carry handle, squeeze lever, safety pin, pressure gauge
+    rod(p, mChrome, [x, yb + 0.525, zc], [x, yb + 0.56, zc], 0.017, 20);
+    rbox(p, std("#3a3d40", 0.35, { metalness: 0.7 }), x - 0.024, x + 0.024, yb + 0.555, yb + 0.605, zc - 0.019, zc + 0.019, 0.006);
+    rbox(p, mBlk, x + 0.01, x + 0.125, yb + 0.562, yb + 0.574, zc - 0.012, zc + 0.012, 0.004);
+    const lev = new T.Group();
+    lev.position.set(x + 0.01, yb + 0.6, zc);
+    lev.rotation.z = 0.14;
+    rbox(lev, mBlk, 0, 0.12, -0.006, 0.006, -0.013, 0.013, 0.004);
+    p.add(lev);
+    const pin = mesh(new T.TorusGeometry(0.011, 0.0018, 8, 20), std("#e0c02a", 0.4, { metalness: 0.6 }));
+    pin.position.set(x + 0.035, yb + 0.585, zc + 0.03);
+    p.add(pin);
+    rod(p, mChrome, [x - 0.006, yb + 0.582, zc + 0.019], [x - 0.006, yb + 0.582, zc + 0.031], 0.015, 24);
+    const gt = canvasTex(128, 128, (c, w, h) => {
+      c.fillStyle = "#f2f2ee";
+      c.beginPath();
+      c.arc(64, 64, 62, 0, 7);
+      c.fill();
+      c.lineWidth = 14;
+      c.strokeStyle = "#d23a2a";
+      c.beginPath();
+      c.arc(64, 64, 44, Math.PI * 0.8, Math.PI * 1.25);
+      c.stroke();
+      c.strokeStyle = "#2fa84f";
+      c.beginPath();
+      c.arc(64, 64, 44, Math.PI * 1.25, Math.PI * 1.75);
+      c.stroke();
+      c.strokeStyle = "#d23a2a";
+      c.beginPath();
+      c.arc(64, 64, 44, Math.PI * 1.75, Math.PI * 2.2);
+      c.stroke();
+      c.strokeStyle = "#111";
+      c.lineWidth = 4;
+      c.beginPath();
+      c.moveTo(64, 64);
+      c.lineTo(64 + 38 * Math.cos(-Math.PI / 2 + 0.1), 64 + 38 * Math.sin(-Math.PI / 2 + 0.1));
+      c.stroke();
+    });
+    const gf = new T.Mesh(new T.CircleGeometry(0.0135, 24), new T.MeshStandardMaterial({ map: gt, roughness: 0.3 }));
+    gf.position.set(x - 0.006, yb + 0.582, zc + 0.0312);
+    p.add(gf);
+    // hose down the side to the horn, which sits in a clip
+    cable(p, [
+      [x - 0.024, yb + 0.575, zc],
+      [x - 0.07, yb + 0.56, zc + 0.02],
+      [x - 0.115, yb + 0.48, zc + 0.04],
+      [x - 0.122, yb + 0.33, zc + 0.04],
+      [x - 0.12, yb + 0.2, zc + 0.035],
+    ], 0.0075, mBlk);
+    rod(p, mBlk, [x - 0.12, yb + 0.2, zc + 0.035], [x - 0.12, yb + 0.07, zc + 0.035], 0.012, 24, 0.034);
+    box(p, mBlk, x - 0.105, x - 0.07, yb + 0.15, yb + 0.165, zc + 0.02, zc + 0.04);
+    // wall bracket: back plate, strap round the body
+    rbox(p, std("#2e3236", 0.4, { metalness: 0.6 }), x - 0.035, x + 0.035, yb + 0.18, yb + 0.47, 0, 0.022, 0.005);
+    const strap = mesh(new T.CylinderGeometry(0.0845, 0.0845, 0.03, 44, 1, true), std("#2e3236", 0.4, { metalness: 0.6, side: T.DoubleSide }));
+    strap.position.set(x, yb + 0.4, zc);
+    p.add(strap);
+    // sign above
+    const st = canvasTex(256, 320, (c, w, h) => {
+      c.fillStyle = "#c3141b";
+      c.fillRect(0, 0, w, h);
+      c.fillStyle = "#ffffff";
+      c.fillRect(98, 70, 60, 150);
+      c.beginPath();
+      c.arc(128, 70, 30, Math.PI, 0);
+      c.fill();
+      c.fillRect(118, 26, 20, 22);
+      c.fillRect(138, 30, 46, 10);
+      c.fillStyle = "#c3141b";
+      c.fillRect(106, 120, 44, 50);
+      c.fillStyle = "#ffffff";
+      c.textAlign = "center";
+      c.textBaseline = "middle";
+      c.font = `800 30px ${FONT}`;
+      c.fillText("FIRE", w / 2, 252);
+      c.fillText("EXTINGUISHER", w / 2, 288);
+    });
+    decal(p, st, 0.2, 0.25, [x, yb + 0.86, 0.004]);
+  }
+
+  // the whiteboard: the lift equation, worked through for the run that is set up in the side panel, and the CL curve of
+  // the chosen airfoil with the current angle marked. Drawn in 1600 x 900 units.
+  const FOIL_MODEL = { symmetrical: [0, 0.09, 15], cambered: [0.45, 0.08, 15], flatplate: [0, 0.07, 8] };
+  function clOf(tp, al) {
+    const [c0, k, as] = FOIL_MODEL[tp] || FOIL_MODEL.cambered;
+    if (al <= as) return c0 + k * al;
+    return (c0 + k * as) * (1 - 0.5 * Math.min(1, (al - as) / 6));
+  }
+  function drawBoard(c, w, h, s, a, V) {
+    c.fillStyle = "#fbfcfc";
+    c.fillRect(0, 0, w, h);
+    c.lineCap = "round";
+    c.lineJoin = "round";
+    c.textAlign = "left";
+    c.textBaseline = "alphabetic";
+    const blue = "#1f4fb3",
+      red = "#c62828",
+      blk = "#20242a",
+      grn = "#1d7a3e";
+    const tp = s.airfoil || "cambered",
+      al = +s.angle || 0;
+    const q = 0.5 * 1.225 * V * V;
+    const cl = a ? a.cl : clOf(tp, al);
+    const L = a ? a.liftN : q * 0.02 * cl;
+    const Wt = a ? a.weightN : 0.1962;
+    const g = (n) => Math.round((n / 9.80665) * 1000);
+    const name = { symmetrical: "Symmetrical", cambered: "Cambered", flatplate: "Flat plate" }[tp] || tp;
+    c.fillStyle = blk;
+    c.font = `700 60px ${HAND}`;
+    c.fillText("LIFT", 60, 96);
+    c.fillStyle = blue;
+    c.font = `700 64px ${HAND}`;
+    c.fillText("L = ½ · ρ · v² · S · CL", 60, 180);
+    c.fillStyle = blk;
+    c.font = `500 36px ${HAND}`;
+    c.fillText("ρ = 1.225 kg/m³      S = 0.02 m²", 60, 240);
+    c.strokeStyle = "rgba(32,36,42,0.35)";
+    c.lineWidth = 3;
+    c.beginPath();
+    c.moveTo(60, 272);
+    c.lineTo(900, 272);
+    c.stroke();
+    c.fillStyle = red;
+    c.font = `700 38px ${HAND}`;
+    c.fillText(`This run: ${name},  α = ${al}°,  v = ${V.toFixed(1)} m/s`, 60, 326);
+    c.fillStyle = blk;
+    c.font = `500 36px ${HAND}`;
+    c.fillText(`q = ½ × 1.225 × ${V.toFixed(1)}² = ${q.toFixed(1)} Pa`, 60, 386);
+    c.fillText(`CL = ${cl.toFixed(2)}${a && a.stalled ? "  (stalled)" : ""}`, 60, 442);
+    c.fillText(`L = ${q.toFixed(1)} × 0.02 × ${cl.toFixed(2)} = ${L.toFixed(3)} N = ${g(L)} g`, 60, 498);
+    const up = L >= Wt;
+    c.fillStyle = up ? grn : red;
+    c.font = `700 38px ${HAND}`;
+    c.fillText(`${g(L)} g ${up ? ">" : "<"} load ${g(Wt)} g  →  ${up ? "the wing rises" : "the wing stays down"}`, 60, 558);
+    // the chosen section, tilted to the angle, with streamlines
+    const ox = 230,
+      oy = 760;
+    c.save();
+    c.strokeStyle = blue;
+    c.lineWidth = 3;
+    for (let k = -2; k <= 2; k++) {
+      if (!k) continue;
+      const y0 = oy + k * 44;
+      c.beginPath();
+      c.moveTo(ox - 170, y0);
+      c.bezierCurveTo(ox - 40, y0, ox + 20, y0 - (k < 0 ? 34 : 10) / Math.abs(k), ox + 140, y0 - (k < 0 ? 24 : 6) / Math.abs(k));
+      c.lineTo(ox + 430, y0 + 10);
+      c.stroke();
+    }
+    c.translate(ox + 120, oy);
+    c.rotate((-al * Math.PI) / 180 / 1.5);
+    c.strokeStyle = blk;
+    c.lineWidth = 5;
+    c.beginPath();
+    if (tp === "flatplate") {
+      c.rect(-160, -5, 320, 10);
+    } else if (tp === "cambered") {
+      c.moveTo(-160, 0);
+      c.bezierCurveTo(-150, -40, -40, -50, 160, 0);
+      c.bezierCurveTo(40, 4, -100, 6, -160, 0);
+    } else {
+      c.moveTo(-160, 0);
+      c.bezierCurveTo(-150, -32, -40, -36, 160, 0);
+      c.bezierCurveTo(-40, 36, -150, 32, -160, 0);
+    }
+    c.stroke();
+    c.restore();
+    c.fillStyle = red;
+    c.strokeStyle = red;
+    c.lineWidth = 6;
+    const arrow = (x0, y0, x1, y1) => {
+      c.beginPath();
+      c.moveTo(x0, y0);
+      c.lineTo(x1, y1);
+      c.stroke();
+      const an = Math.atan2(y1 - y0, x1 - x0);
+      c.beginPath();
+      c.moveTo(x1, y1);
+      c.lineTo(x1 - 22 * Math.cos(an - 0.4), y1 - 22 * Math.sin(an - 0.4));
+      c.lineTo(x1 - 22 * Math.cos(an + 0.4), y1 - 22 * Math.sin(an + 0.4));
+      c.closePath();
+      c.fill();
+    };
+    const la = clamp(L / 0.8, 0.15, 1) * 130;
+    arrow(ox + 110, oy - 30, ox + 110, oy - 30 - la);
+    c.font = `700 34px ${HAND}`;
+    c.fillText("lift", ox + 130, oy - 40 - la * 0.6);
+    c.fillStyle = blue;
+    c.fillText("air →", ox - 170, oy - 120);
+    // CL against angle for the chosen airfoil, with this run marked
+    const gx = 1000,
+      gy = 760,
+      gw = 520,
+      gh = 560,
+      amax = 20,
+      cmax = 1.8;
+    const X = (v) => gx + (v / amax) * gw,
+      Y = (v) => gy - (v / cmax) * gh;
+    c.strokeStyle = blk;
+    c.lineWidth = 4;
+    c.beginPath();
+    c.moveTo(gx, gy - gh - 10);
+    c.lineTo(gx, gy);
+    c.lineTo(gx + gw + 10, gy);
+    c.stroke();
+    c.fillStyle = blk;
+    c.font = `600 32px ${HAND}`;
+    c.fillText("CL", gx - 64, gy - gh + 10);
+    c.fillText("α (deg)", gx + gw - 110, gy + 76);
+    c.font = `500 26px ${HAND}`;
+    for (const v of [0, 5, 10, 15, 20]) {
+      c.fillText(String(v), X(v) - 10, gy + 36);
+      c.beginPath();
+      c.moveTo(X(v), gy);
+      c.lineTo(X(v), gy + 10);
+      c.stroke();
+    }
+    for (const v of [0.5, 1.0, 1.5]) {
+      c.fillText(v.toFixed(1), gx - 60, Y(v) + 9);
+      c.beginPath();
+      c.moveTo(gx - 10, Y(v));
+      c.lineTo(gx, Y(v));
+      c.stroke();
+    }
+    c.strokeStyle = blue;
+    c.lineWidth = 5;
+    c.beginPath();
+    for (let v = 0; v <= amax; v += 0.25) (v ? c.lineTo : c.moveTo).call(c, X(v), Y(clOf(tp, v)));
+    c.stroke();
+    const st = (FOIL_MODEL[tp] || FOIL_MODEL.cambered)[2];
+    c.strokeStyle = red;
+    c.setLineDash([10, 10]);
+    c.lineWidth = 3;
+    c.beginPath();
+    c.moveTo(X(st), Y(clOf(tp, st)));
+    c.lineTo(X(st), gy);
+    c.stroke();
+    c.setLineDash([]);
+    c.fillStyle = red;
+    c.font = `700 34px ${HAND}`;
+    c.fillText("stall", X(st) - 30, Y(clOf(tp, st)) - 22);
+    c.beginPath();
+    c.arc(X(al), Y(cl), 13, 0, 7);
+    c.fill();
+    c.fillStyle = blk;
+    c.font = `700 30px ${HAND}`;
+    c.fillText(`${al}°, ${cl.toFixed(2)}`, X(al) + 20, Y(cl) + 40);
+    c.fillStyle = blue;
+    c.font = `700 34px ${HAND}`;
+    c.fillText(name, gx + 20, gy - gh + 10);
+  }
+  // ---------- the rig ----------
+  function buildRig(scene) {
+    const R = {};
+    const mBlack = grain("#151617", 0.5, { metalness: 0.05 });
+    const mMatte = grain("#141515", 0.78);
+    const mCream = std("#ece5d3", 0.75);
+    const mAlu = std("#aeb4ba", 0.42, { metalness: 0.65 });
+    const mAcr = new T.MeshPhysicalMaterial({ color: 0xffffff, transparent: true, opacity: 0.08, roughness: 0.03, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.02, reflectivity: 0.55, depthWrite: false, side: T.DoubleSide });
+    mAcr.envMapIntensity = 1.7;
+    const mSteel = std("#d2d6da", 0.25, { metalness: 1 });
+    const mYellow = std("#f2c21a", 0.45);
+    const mBrass = std("#c9a04a", 0.32, { metalness: 0.9 });
+    const mOrange = std("#f4761f", 0.42);
+    const mFoam = std("#f5f3ec", 0.82, { bumpMap: noiseTex(), bumpScale: 0.0012 });
+    const mRed = std("#b3181f", 0.3, { metalness: 0.7 });
+    const mProp = std("#18191b", 0.35);
+    R.acrylic = mAcr;
+
+    const g = new T.Group();
+    scene.add(g);
+    // intake box, kit fan and test frame
+    const gL = new T.Group();
+    g.add(gL);
+    R.labOnly = gL;
+    R.mats = { mBlack, mMatte, mAlu, mSteel, mRed, mProp };
+
+    // test section: metal floor plate, clear walls and lid, black end frames and lid clamps
+    box(g, mAlu, TX0, TX1, -0.012, 0, -IW / 2 - 0.006, IW / 2 + 0.006);
+    for (const s of [-1, 1]) {
+      const w = box(g, mAcr, TX0, TX1, 0, IH, s * (IW / 2) - 0.003 + s * 0.003, s * (IW / 2) + 0.003 + s * 0.003, false);
+      w.receiveShadow = false;
+    }
+    const lid = box(g, mAcr, TX0 - 0.012, TX1 + 0.012, IH, IH + 0.006, -IW / 2 - 0.006, IW / 2 + 0.006, false);
+    lid.receiveShadow = false;
+    // clear edges of the walls and lid, so the box reads as glass
+    {
+      const eg = new T.EdgesGeometry(new T.BoxGeometry(TX1 - TX0, IH + 0.006, IW + 0.012));
+      const e = new T.LineSegments(eg, new T.LineBasicMaterial({ color: col("#cfe0ee"), transparent: true, opacity: 0.55 }));
+      e.position.set(0, (IH + 0.006) / 2, 0);
+      g.add(e);
+    }
+    for (const x of [TX0 - 0.009, TX1 + 0.009]) {
+      const t = 0.018,
+        y0 = -0.018,
+        y1 = IH + 0.018,
+        z = IW / 2 + 0.022;
+      box(g, mBlack, x - t / 2, x + t / 2, y1 - 0.018, y1, -z, z);
+      box(g, mBlack, x - t / 2, x + t / 2, y0, y0 + 0.018, -z, z);
+      box(g, mBlack, x - t / 2, x + t / 2, y0, y1, -z, -z + 0.022);
+      box(g, mBlack, x - t / 2, x + t / 2, y0, y1, z - 0.022, z);
+    }
+    for (const x of [TX0 + 0.004, TX1 - 0.004]) box(g, mBlack, x - 0.011, x + 0.011, IH + 0.006, IH + 0.016, -IW / 2 - 0.03, IW / 2 + 0.03);
+
+    // intake: charcoal box with a dark red front frame holding one deep honeycomb that straightens the air
+    {
+      const x0 = -0.17,
+        x1 = TX0 - 0.018;
+      const mBox = grain("#34383c", 0.6),
+        mRedF = std("#5a1016", 0.5);
+      box(gL, mBox, x0, x1, IH + 0.004, IH + 0.016, -IW / 2 - 0.016, IW / 2 + 0.016);
+      box(gL, mBox, x0, x1, -0.016, -0.004, -IW / 2 - 0.016, IW / 2 + 0.016);
+      for (const s of [-1, 1]) box(gL, mBox, x0, x1, -0.016, IH + 0.016, s > 0 ? IW / 2 + 0.004 : -IW / 2 - 0.016, s > 0 ? IW / 2 + 0.016 : -IW / 2 - 0.004);
+      // front: a thin rounded frame round the mouth; behind it a honeycomb of open hexagonal tubes 2.5 cm deep
+      const fo = 0.018,
+        fi = 0.004;
+      const rr = (p, hw, hh, r, hole) => {
+        const P = hole ? new T.Path() : p;
+        P.moveTo(-hw + r, -hh);
+        P.lineTo(hw - r, -hh);
+        P.quadraticCurveTo(hw, -hh, hw, -hh + r);
+        P.lineTo(hw, hh - r);
+        P.quadraticCurveTo(hw, hh, hw - r, hh);
+        P.lineTo(-hw + r, hh);
+        P.quadraticCurveTo(-hw, hh, -hw, hh - r);
+        P.lineTo(-hw, -hh + r);
+        P.quadraticCurveTo(-hw, -hh, -hw + r, -hh);
+        return P;
+      };
+      const fsh = rr(new T.Shape(), IW / 2 + fo, IH / 2 + fo, 0.01, false);
+      fsh.holes.push(rr(null, IW / 2 + fi, IH / 2 + fi, 0.004, true));
+      const fgeo2 = new T.ExtrudeGeometry(fsh, { depth: 0.012, bevelEnabled: true, bevelThickness: 0.002, bevelSize: 0.002, bevelSegments: 2, curveSegments: 6 });
+      const frm = mesh(fgeo2, mRedF);
+      frm.rotation.y = Math.PI / 2;
+      frm.position.set(x0 - 0.014, YC, 0);
+      gL.add(frm);
+      {
+        // every cell wall is a thin quad from the front of the block to the back, clipped to the mouth
+        const r = 0.0052,
+          hw = IW / 2 + fi,
+          hh = IH / 2 + fi,
+          xa = x0 - 0.008,
+          xb = x0 + 0.017;
+        const pos = [];
+        const cz = (z) => clamp(z, -hw, hw),
+          cy = (y) => clamp(y, YC - hh, YC + hh);
+        for (let row = -1; row * r * 1.5 < 2 * hh + 2 * r; row++)
+          for (let k = -1; k * r * Math.sqrt(3) < 2 * hw + 2 * r; k++) {
+            const zc = -hw + k * r * Math.sqrt(3) + (row % 2 ? (r * Math.sqrt(3)) / 2 : 0),
+              yc = YC - hh + row * r * 1.5;
+            for (let q = 0; q < 3; q++) {
+              const a0 = Math.PI / 6 + (q * Math.PI) / 3,
+                a1 = a0 + Math.PI / 3;
+              const z0 = cz(zc + r * Math.cos(a0)),
+                y0 = cy(yc + r * Math.sin(a0)),
+                z1 = cz(zc + r * Math.cos(a1)),
+                y1 = cy(yc + r * Math.sin(a1));
+              if (Math.abs(z0 - z1) + Math.abs(y0 - y1) < 1e-5) continue;
+              pos.push(xa, y0, z0, xb, y0, z0, xb, y1, z1, xa, y0, z0, xb, y1, z1, xa, y1, z1);
+            }
+          }
+        const hg = new T.BufferGeometry();
+        hg.setAttribute("position", new T.Float32BufferAttribute(pos, 3));
+        hg.computeVertexNormals();
+        const hcm = mesh(hg, new T.MeshStandardMaterial({ color: col("#62131a"), roughness: 0.55, side: T.DoubleSide }), false, false);
+        gL.add(hcm);
+      }
+    }
+
+    // diffuser: four black walls that open out to the fan
+    {
+      const x0 = TX1 + 0.018,
+        x1 = DX1;
+      const a0 = 0.1,
+        b0 = IW / 2 + 0.022, // outer half height / width at the start
+        a1 = OHH + 0.008,
+        b1 = OHW + 0.008;
+      const P = (x, a, sy, b, sz) => [x, YC + sy * a, sz * b];
+      const walls = [
+        quad(P(x0, a0, 1, b0, -1), P(x0, a0, 1, b0, 1), P(x1, a1, 1, b1, 1), P(x1, a1, 1, b1, -1)),
+        quad(P(x0, a0, -1, b0, 1), P(x0, a0, -1, b0, -1), P(x1, a1, -1, b1, -1), P(x1, a1, -1, b1, 1)),
+        quad(P(x0, a0, -1, b0, 1), P(x1, a1, -1, b1, 1), P(x1, a1, 1, b1, 1), P(x0, a0, 1, b0, 1)),
+        quad(P(x0, a0, 1, b0, -1), P(x1, a1, 1, b1, -1), P(x1, a1, -1, b1, -1), P(x0, a0, -1, b0, -1)),
+      ];
+      const dm = mMatte.clone();
+      dm.side = T.DoubleSide;
+      for (const w of walls) g.add(mesh(w, dm));
+      // rim at the outlet shows the wall thickness
+      const t = 0.008;
+      box(g, mBlack, x1 - 0.004, x1 + 0.002, YC + a1 - t, YC + a1, -b1, b1);
+      box(g, mBlack, x1 - 0.004, x1 + 0.002, YC - a1, YC - a1 + t, -b1, b1);
+      box(g, mBlack, x1 - 0.004, x1 + 0.002, YC - a1, YC + a1, b1 - t, b1);
+      box(g, mBlack, x1 - 0.004, x1 + 0.002, YC - a1, YC + a1, -b1, -b1 + t);
+      R.outletBottom = YC - a1;
+    }
+    // stand under the test section and a foot under the outlet
+    box(gL, mBlack, -0.15, 0.17, TABLE_Y, -0.018, -0.075, 0.075);
+    box(gL, mBlack, 0.5, 0.6, TABLE_Y, R.outletBottom - 0.001, -0.085, 0.085);
+
+    // fan: orange bar across the outlet with the motor and a two-blade propeller behind it
+    {
+      const bx0 = DX1 + 0.002,
+        bx1 = DX1 + 0.036;
+      box(gL, mOrange, bx0, bx1, YC - 0.0175, YC + 0.0175, -OHW - 0.03, OHW + 0.03);
+      const mScrew = std("#cfd3d6", 0.3, { metalness: 1 });
+      for (const [y, z] of [[0.007, 0], [-0.007, 0], [0, OHW + 0.018], [0, -OHW - 0.018]]) {
+        const s = cylX(0.0022, 0.002, mScrew, 12);
+        s.position.set(bx1 + 0.001, YC + y, z);
+        gL.add(s);
+      }
+      const motor = cylX(0.016, 0.03, mProp);
+      motor.position.set(DX1 - 0.013, YC, 0);
+      gL.add(motor);
+      const hub = cylX(0.011, 0.012, mRed);
+      hub.position.set(DX1 - 0.034, YC, 0);
+      gL.add(hub);
+      const prop = new T.Group();
+      prop.position.set(DX1 - 0.045, YC, 0);
+      const spin = new T.Mesh(new T.ConeGeometry(0.009, 0.018, 20), mRed);
+      spin.rotation.z = Math.PI / 2;
+      spin.position.x = -0.009;
+      prop.add(spin);
+      const bs = new T.Shape();
+      bs.moveTo(-0.007, 0.008);
+      bs.bezierCurveTo(-0.016, 0.03, -0.014, 0.08, -0.006, 0.128);
+      bs.quadraticCurveTo(0.0, 0.134, 0.005, 0.128);
+      bs.bezierCurveTo(0.01, 0.08, 0.012, 0.03, 0.007, 0.008);
+      bs.closePath();
+      const bg = new T.ExtrudeGeometry(bs, { depth: 0.0022, bevelEnabled: false, curveSegments: 16 });
+      bg.translate(0, 0, -0.0011);
+      bg.rotateY(Math.PI / 2);
+      for (const k of [0, 1]) {
+        const arm = new T.Group();
+        arm.rotation.x = k * Math.PI;
+        const b = mesh(bg, mProp);
+        b.rotation.y = 0.38; // blade pitch
+        arm.add(b);
+        prop.add(arm);
+      }
+      gL.add(prop);
+      R.prop = prop;
+      // spinning blur disc, faint, so a fast propeller reads as a disc
+      const blurM = new T.MeshBasicMaterial({ color: col("#1b1c1f"), transparent: true, opacity: 0, depthWrite: false, side: T.DoubleSide });
+      const blur = new T.Mesh(new T.RingGeometry(0.012, 0.132, 48), blurM);
+      blur.rotation.y = Math.PI / 2;
+      blur.position.set(DX1 - 0.045, YC, 0);
+      gL.add(blur);
+      R.blur = blurM;
+      // motor leads
+      const lead = (hex, dz) => {
+        const c = new T.CatmullRomCurve3([
+          new T.Vector3(DX1 - 0.02, YC - 0.012, dz),
+          new T.Vector3(DX1 - 0.03, YC - 0.06, dz + 0.02),
+          new T.Vector3(DX1 - 0.05, YC - 0.11, dz + 0.06),
+          new T.Vector3(DX1 - 0.045, R.outletBottom + 0.012, dz + 0.09),
+        ]);
+        gL.add(mesh(new T.TubeGeometry(c, 30, 0.0018, 8), std(hex, 0.5)));
+      };
+      lead("#c41d1d", 0.004);
+      lead("#1c1c1c", -0.004);
+    }
+
+    // guide rods with black rest sleeves; the wing slides up the rods when its lift beats the load
+    R.sleeves = [];
+    for (const z of [-ROD_Z, ROD_Z]) {
+      const rod = mesh(new T.CylinderGeometry(0.0021, 0.0021, IH, 14), mSteel);
+      rod.position.set(0, IH / 2, z);
+      g.add(rod);
+      const sl = mesh(new T.CylinderGeometry(0.0034, 0.0034, 1, 14), mBlack);
+      g.add(sl);
+      R.sleeves.push(sl);
+      const foot = mesh(new T.CylinderGeometry(0.008, 0.008, 0.004, 18), mBlack);
+      foot.position.set(0, 0.002, z);
+      g.add(foot);
+    }
+
+    // the wing: one mesh per airfoil type, with the brass washers (the load) and yellow stop collars on top
+    const foil = new T.Group();
+    g.add(foil);
+    R.foil = foil;
+    R.foils = {};
+    for (const tp of ["symmetrical", "cambered", "flatplate"]) {
+      const m = mesh(foilShape(tp), mFoam);
+      m.visible = false;
+      foil.add(m);
+      R.foils[tp] = m;
+    }
+    // the load sits on the rods (level, centred on them) and moves up and down with the wing, without tilting
+    const load = new T.Group();
+    g.add(load);
+    R.load = load;
+    R.washers = [];
+    const wg = new T.CylinderGeometry(0.0095, 0.0095, 0.0026, 28);
+    for (const z of [-ROD_Z, ROD_Z])
+      for (let i = 0; i < 4; i++) {
+        const w = mesh(wg, mBrass);
+        w.position.z = z;
+        load.add(w);
+        R.washers.push({ m: w, i });
+      }
+    R.collars = [];
+    for (const z of [-ROD_Z, ROD_Z]) {
+      const c = mesh(new T.CylinderGeometry(0.0045, 0.0045, 0.008, 18), mYellow);
+      c.position.z = z;
+      load.add(c);
+      R.collars.push(c);
+    }
+    buildLabFrame(gL, R);
+    return R;
+  }
+
+  // ---------- lab rig: the tunnel's test frame (aluminium extrusion, tooling plate, force balance, blower drive) ----------
+  function buildLabFrame(gL, R) {
+    const { mSteel } = R.mats;
+    const mPlate = grain("#b9bec3", 0.3, { metalness: 0.75 });
+    const mExt = std("#c4c9ce", 0.28, { metalness: 0.85 });
+    const mDark = grain("#262a2f", 0.48, { metalness: 0.3 });
+    const mFoot = std("#1a1b1d", 0.6);
+    const top = TABLE_Y - 0.016,
+      bot = FLOOR_LAB + 0.03,
+      e = 0.04;
+    box(gL, mPlate, -0.36, 0.7, top, TABLE_Y, -0.21, 0.21);
+    const xs = [-0.33, 0.18, 0.67],
+      zs = [-0.18, 0.18];
+    const slot = std("#7d848b", 0.5, { metalness: 0.6 });
+    for (const x of xs)
+      for (const z of zs) {
+        box(gL, mExt, x - e / 2, x + e / 2, bot, top, z - e / 2, z + e / 2);
+        // the T-slots on the outer faces
+        box(gL, slot, x - 0.004, x + 0.004, bot, top, z + Math.sign(z) * (e / 2) - 0.001, z + Math.sign(z) * (e / 2) + 0.0005, false);
+        const f = mesh(new T.CylinderGeometry(0.03, 0.034, 0.012, 28), mFoot);
+        f.position.set(x, FLOOR_LAB + 0.006, z);
+        gL.add(f);
+        const sp = mesh(new T.CylinderGeometry(0.007, 0.007, 0.02, 14), mSteel);
+        sp.position.set(x, FLOOR_LAB + 0.021, z);
+        gL.add(sp);
+      }
+    for (const y of [top - e / 2, FLOOR_LAB + 0.2]) {
+      for (const z of zs) box(gL, mExt, xs[0] - e / 2, xs[2] + e / 2, y - e / 2, y + e / 2, z - e / 2, z + e / 2);
+      for (const x of xs) box(gL, mExt, x - e / 2, x + e / 2, y - e / 2, y + e / 2, zs[0] + e / 2, zs[1] - e / 2);
+    }
+    // lower shelf with the blower drive and the data unit (their cables are laid in buildSetup)
+    box(gL, mPlate, xs[0] + e / 2, xs[2] - e / 2, FLOOR_LAB + 0.22, FLOOR_LAB + 0.226, zs[0] - e / 2, zs[1] + e / 2);
+    const y0 = FLOOR_LAB + 0.226;
+    R.shelfY = y0;
+    R.frameTop = top;
+    // blower drive: white case with side vents, speed display, power switch and emergency stop
+    const mCase = grain("#e6e9ec", 0.38);
+    rbox(gL, mCase, 0.3, 0.52, y0, y0 + 0.26, -0.1, 0.11, 0.014);
+    rbox(gL, std("#1c2126", 0.4), 0.318, 0.502, y0 + 0.13, y0 + 0.215, 0.106, 0.116, 0.006);
+    R.driveCanvas = document.createElement("canvas");
+    R.driveCanvas.width = 512;
+    R.driveCanvas.height = 256;
+    R.driveTex = new T.CanvasTexture(R.driveCanvas);
+    R.driveTex.encoding = T.sRGBEncoding;
+    const dsp = new T.Mesh(new T.PlaneGeometry(0.1, 0.05), new T.MeshBasicMaterial({ map: R.driveTex, toneMapped: false }));
+    dsp.position.set(0.39, y0 + 0.1725, 0.1162);
+    gL.add(dsp);
+    decal(gL, textSign(256, 40, "#e6e9ec", [["BLOWER DRIVE", 26, "#3a4148", 700]]), 0.12, 0.019, [0.41, y0 + 0.237, 0.1102], 0.5);
+    for (let i = 0; i < 6; i++) box(gL, std("#3a4046", 0.6), 0.5195, 0.5205, y0 + 0.06 + i * 0.026, y0 + 0.068 + i * 0.026, -0.065, 0.075, false);
+    // power rocker switch
+    rbox(gL, std("#141516", 0.5), 0.325, 0.36, y0 + 0.05, y0 + 0.095, 0.108, 0.118, 0.003);
+    const rk = box(gL, std("#c62828", 0.4), 0.329, 0.356, y0 + 0.072, y0 + 0.09, 0.118, 0.122);
+    rk.rotation.x = -0.12;
+    // emergency stop: yellow plate, red mushroom
+    box(gL, std("#e6b820", 0.45), 0.435, 0.5, y0 + 0.03, y0 + 0.098, 0.108, 0.113, false);
+    rod(gL, std("#2a2a2a", 0.5), [0.4675, y0 + 0.064, 0.113], [0.4675, y0 + 0.064, 0.122], 0.016, 24);
+    rod(gL, std("#c41d1d", 0.32), [0.4675, y0 + 0.064, 0.122], [0.4675, y0 + 0.064, 0.134], 0.022, 28, 0.02);
+    // data unit: dark case, status lights, signal sockets
+    rbox(gL, mDark, -0.1, 0.16, y0, y0 + 0.12, -0.12, 0.08, 0.01);
+    for (let i = 0; i < 6; i++) {
+      const led = new T.Mesh(new T.PlaneGeometry(0.006, 0.006), new T.MeshBasicMaterial({ color: i % 3 ? new T.Color(0.3, 2.2, 0.6) : new T.Color(2.4, 1.4, 0.2), toneMapped: false }));
+      led.position.set(-0.07 + i * 0.022, y0 + 0.09, 0.0808);
+      gL.add(led);
+    }
+    decal(gL, textSign(192, 48, "#262a2f", [["DATA UNIT", 28, "#b9c2cb", 700]]), 0.07, 0.0175, [0.105, y0 + 0.09, 0.0806], 0.5);
+    for (let i = 0; i < 4; i++) {
+      rod(gL, std("#c9ced2", 0.25, { metalness: 0.95 }), [-0.065 + i * 0.045, y0 + 0.042, 0.08], [-0.065 + i * 0.045, y0 + 0.042, 0.092], 0.0065, 18);
+      rod(gL, std("#101112", 0.6), [-0.065 + i * 0.045, y0 + 0.042, 0.092], [-0.065 + i * 0.045, y0 + 0.042, 0.0925], 0.0035, 12);
+    }
+    // force balance under the test section: the wing's lift reaches it through the stand
+    rbox(gL, mDark, -0.08, 0.08, top - 0.09, top, -0.07, 0.07, 0.008);
+    box(gL, std("#d6a21e", 0.45), -0.075, 0.075, top - 0.024, top - 0.016, 0.0695, 0.0712, false);
+    rod(gL, std("#c9ced2", 0.25, { metalness: 0.95 }), [0.05, top - 0.064, 0.069], [0.05, top - 0.064, 0.082], 0.0075, 18);
+    R.balance = { x: 0.05, y: top - 0.064, z: 0.082 };
+  }
+
+  // floor / wall planes: inward-facing, receive shadows only
+  function plane(parent, mat, w, h, pos, rx, ry) {
+    const m = mesh(new T.PlaneGeometry(w, h), mat, false, true);
+    m.position.set(...pos);
+    m.rotation.set(rx || 0, ry || 0, 0);
+    parent.add(m);
+    return m;
+  }
+  const glowMat = (r, g, b) => new T.MeshBasicMaterial({ color: new T.Color(r, g, b), toneMapped: false });
+  function textTex(w, h, draw) {
+    return canvasTex(w, h, draw);
+  }
+
+  // ---------- the wind tunnel test room, and the control room behind a window in its left wall ----------
+  // Built in real metres in a group scaled by RS about the floor, so the tunnel and its frame stand a little larger
+  // against the room and its furniture.
+  function buildLab(scene, R) {
+    const g = new T.Group();
+    g.scale.setScalar(RS);
+    g.position.y = FLOOR_LAB * (1 - RS);
+    scene.add(g);
+    const X0 = ROOM.x0,
+      X1 = ROOM.x1,
+      Z0 = ROOM.z0,
+      Z1 = ROOM.z1,
+      Y0 = FLOOR_LAB,
+      Y1 = ROOM.y1;
+    const W = X1 - X0,
+      D = Z1 - Z0,
+      Hh = Y1 - Y0;
+    const WX0 = -2.0,
+      WX1 = 2.0,
+      WY0 = Y0 + 0.95,
+      WY1 = Y0 + 2.25; // control room window (along the left wall)
+    const M = {
+      steel: std("#b9bfc5", 0.32, { metalness: 0.85 }),
+      chrome: std("#e1e4e6", 0.15, { metalness: 1 }),
+      dark: grain("#262a2f", 0.48, { metalness: 0.3 }),
+      black: std("#141516", 0.55),
+      rubber: std("#1a1a1a", 0.85),
+      grey: grain("#6f7880", 0.45, { metalness: 0.4 }),
+      white: grain("#eef0f2", 0.45),
+      foam: std("#f5f3ec", 0.8),
+    };
+    const wood = canvasTex(512, 512, (c, w, h) => {
+      c.fillStyle = "#c9a477";
+      c.fillRect(0, 0, w, h);
+      for (let i = 0; i < 140; i++) {
+        const y = Math.random() * h;
+        c.strokeStyle = `rgba(${110 + Math.random() * 40},${70 + Math.random() * 30},${30 + Math.random() * 20},${0.08 + Math.random() * 0.14})`;
+        c.lineWidth = 1 + Math.random() * 3;
+        c.beginPath();
+        c.moveTo(0, y);
+        for (let x = 0; x <= w; x += 32) c.lineTo(x, y + Math.sin(x * 0.01 + i) * 4);
+        c.stroke();
+      }
+    });
+    wood.wrapS = wood.wrapT = T.RepeatWrapping;
+    wood.repeat.set(3, 3);
+    M.wood = new T.MeshStandardMaterial({ map: wood, roughness: 0.55 });
+
+    // epoxy floor with the keep-clear line round the tunnel
+    const ft = canvasTex(2048, 2048, (c, w, h) => {
+      c.fillStyle = "#7e858c";
+      c.fillRect(0, 0, w, h);
+      for (let i = 0; i < 20000; i++) {
+        const v = 115 + Math.random() * 30;
+        c.fillStyle = `rgba(${v},${v + 4},${v + 8},0.07)`;
+        c.fillRect(Math.random() * w, Math.random() * h, 2 + Math.random() * 8, 2 + Math.random() * 8);
+      }
+      const P = (x, z) => [((x / RS - X0) / W) * w, ((z / RS - Z0) / D) * h]; // world → texture
+      c.strokeStyle = "#e2b322";
+      c.lineWidth = 12;
+      const [ax, az] = P(-0.5, -0.5),
+        [bx, bz] = P(1.0, 0.5);
+      c.strokeRect(ax, az, bx - ax, bz - az);
+      // floor seams
+      c.strokeStyle = "rgba(40,45,50,0.18)";
+      c.lineWidth = 2;
+      for (let x = 0; x < w; x += w / 8) {
+        c.beginPath();
+        c.moveTo(x, 0);
+        c.lineTo(x, h);
+        c.stroke();
+      }
+    });
+    plane(g, new T.MeshStandardMaterial({ map: ft, roughness: 0.3, metalness: 0, envMapIntensity: 0.6 }), W, D, [(X0 + X1) / 2, Y0, (Z0 + Z1) / 2], -Math.PI / 2);
+    // walls: acoustic panels above a light dado and a dark skirting
+    const wt = canvasTex(512, 1024, (c, w, h) => {
+      c.fillStyle = "#d8dce0";
+      c.fillRect(0, 0, w, h);
+      const dado = h * 0.74;
+      c.fillStyle = "#39414a";
+      c.fillRect(0, 0, w, dado);
+      c.fillStyle = "#4a5560";
+      const gap = 8,
+        ph = (dado - gap) / 6;
+      for (let i = 0; i < 6; i++) {
+        c.fillRect(gap, gap + i * ph, w / 2 - gap * 1.5, ph - gap);
+        c.fillRect(w / 2 + gap / 2, gap + i * ph, w / 2 - gap * 1.5, ph - gap);
+      }
+      for (let i = 0; i < 9000; i++) {
+        c.fillStyle = `rgba(255,255,255,${Math.random() * 0.03})`;
+        c.fillRect(Math.random() * w, Math.random() * dado, 2, 2);
+      }
+      c.fillStyle = "#9aa3ab";
+      c.fillRect(0, dado, w, 6);
+      c.fillStyle = "#2c3238";
+      c.fillRect(0, h - 26, w, 26);
+    });
+    wt.wrapS = T.RepeatWrapping;
+    const wallMat = (rep) => {
+      const t = wt.clone();
+      t.needsUpdate = true;
+      t.repeat.set(rep, 1);
+      return new T.MeshStandardMaterial({ map: t, roughness: 0.92 });
+    };
+    plane(g, wallMat(W / 1.2), W, Hh, [(X0 + X1) / 2, (Y0 + Y1) / 2, Z1], 0, Math.PI);
+    plane(g, wallMat(D / 1.2), D, Hh, [X1, (Y0 + Y1) / 2, (Z0 + Z1) / 2], 0, -Math.PI / 2);
+    plane(g, wallMat(W / 1.2), W, Hh, [(X0 + X1) / 2, (Y0 + Y1) / 2, Z0], 0, 0);
+    // the left wall, with the control room window, in its own frame: local z = 0 is the wall, +z faces into the test
+    // room, local x runs along the wall
+    const side = new T.Group();
+    side.rotation.y = Math.PI / 2;
+    side.position.set(X0, 0, (Z0 + Z1) / 2);
+    g.add(side);
+    {
+      const g = side;
+      const L0 = -D / 2,
+        L1 = D / 2,
+        Z0 = 0;
+      plane(g, wallMat((WX0 - L0) / 1.2), WX0 - L0, Hh, [(L0 + WX0) / 2, (Y0 + Y1) / 2, Z0], 0, 0);
+      plane(g, wallMat((L1 - WX1) / 1.2), L1 - WX1, Hh, [(WX1 + L1) / 2, (Y0 + Y1) / 2, Z0], 0, 0);
+      plane(g, std("#d8dce0", 0.85), WX1 - WX0, WY0 - Y0, [0, (Y0 + WY0) / 2, Z0], 0, 0);
+      plane(g, std("#39414a", 0.92), WX1 - WX0, Y1 - WY1, [0, (WY1 + Y1) / 2, Z0], 0, 0);
+      box(g, std("#2c3238", 0.6), WX0, WX1, Y0, Y0 + 0.05, Z0, Z0 + 0.012, false);
+      // window: frame with a sill, mullions, double glazing
+      const mFrame = std("#2f363d", 0.35, { metalness: 0.6 });
+      rbox(g, mFrame, WX0 - 0.06, WX1 + 0.06, WY0 - 0.06, WY0, Z0 - 0.13, Z0 + 0.07, 0.01);
+      rbox(g, mFrame, WX0 - 0.06, WX1 + 0.06, WY1, WY1 + 0.06, Z0 - 0.13, Z0 + 0.03, 0.01);
+      for (const x of [WX0 - 0.03, -0.667, 0.667, WX1 + 0.03]) rbox(g, mFrame, x - 0.03, x + 0.03, WY0, WY1, Z0 - 0.13, Z0 + 0.03, 0.008);
+      const gm = new T.MeshPhysicalMaterial({ color: col("#d9e8f0"), transparent: true, opacity: 0.1, roughness: 0.02, clearcoat: 1, depthWrite: false, side: T.DoubleSide });
+      for (const zz of [Z0 - 0.02, Z0 - 0.08]) plane(g, gm, WX1 - WX0, WY1 - WY0, [0, (WY0 + WY1) / 2, zz]).receiveShadow = false;
+      const t = canvasTex(1024, 128, (c, w, h) => {
+        c.fillStyle = "#17293b";
+        c.fillRect(0, 0, w, h);
+        c.fillStyle = "#ffffff";
+        c.font = `600 64px ${FONT}`;
+        c.textBaseline = "middle";
+        c.fillText("WIND TUNNEL TEST ROOM", 40, h / 2 + 3);
+        c.fillStyle = "#d03b3b";
+        c.fillRect(w - 80, 34, 48, 60);
+      });
+      decal(g, t, 1.6, 0.2, [0, WY1 + 0.32, Z0 + 0.005], 0.6).receiveShadow = false;
+    }
+    // ceiling: framed LED panels, a supply duct on hangers, smoke detectors
+    plane(g, std("#e9ecef", 0.9), W, D, [(X0 + X1) / 2, Y1, (Z0 + Z1) / 2], Math.PI / 2);
+    const led = glowMat(3.2, 3.2, 3.1);
+    const mTrim = std("#c9ced3", 0.35, { metalness: 0.6 });
+    for (let x = X0 + 0.9; x < X1 - 0.5; x += 1.4)
+      for (let z = Z0 + 0.9; z < Z1 - 0.9; z += 1.4) {
+        box(g, mTrim, x - 0.32, x + 0.32, Y1 - 0.012, Y1, z - 0.32, z + 0.32, false);
+        box(g, led, x - 0.29, x + 0.29, Y1 - 0.014, Y1 - 0.012, z - 0.29, z + 0.29, false);
+      }
+    const mDuct = grain("#c9ced3", 0.4, { metalness: 0.7 });
+    const dz = Z1 - 0.32,
+      dy = Y1 - 0.3;
+    const duct = cylX(0.16, W, mDuct, 40);
+    duct.castShadow = false;
+    duct.position.set((X0 + X1) / 2, dy, dz);
+    g.add(duct);
+    for (let x = X0 + 0.6; x < X1 - 0.3; x += 1.5) {
+      const band = cylX(0.166, 0.05, mDuct, 40);
+      band.castShadow = false;
+      band.position.set(x, dy, dz);
+      g.add(band);
+      rod(g, M.steel, [x, dy + 0.16, dz], [x, Y1, dz], 0.006, 8).castShadow = false;
+    }
+    for (const x of [-1.2, 1.6]) {
+      box(g, M.dark, x - 0.2, x + 0.2, dy - 0.17, dy - 0.14, dz - 0.07, dz + 0.07, false);
+      for (let k = 0; k < 7; k++) box(g, M.black, x - 0.18 + k * 0.06, x - 0.16 + k * 0.06, dy - 0.172, dy - 0.17, dz - 0.06, dz + 0.06, false);
+    }
+    for (const [x, z] of [
+      [-1.6, -1.2],
+      [2.2, 1.1],
+    ]) {
+      rod(g, M.white, [x, Y1 - 0.045, z], [x, Y1, z], 0.06, 28, 0.065).castShadow = false;
+      const l = new T.Mesh(new T.CircleGeometry(0.004, 10), glowMat(2.5, 0.3, 0.2));
+      l.rotation.x = Math.PI / 2;
+      l.position.set(x + 0.03, Y1 - 0.046, z);
+      g.add(l);
+    }
+
+    // ---- back wall: whiteboard with the lift equation, wall clock, workbench with tool board ----
+    {
+      const B = onWall(g, "back", 0, ROOM);
+      // whiteboard
+      // whiteboard: redrawn whenever the run set up in the side panel changes
+      const wbC = document.createElement("canvas");
+      wbC.width = 2048;
+      wbC.height = 1152;
+      const wb = new T.CanvasTexture(wbC);
+      wb.encoding = T.sRGBEncoding;
+      wb.anisotropy = 16;
+      R.board = (st, a, V) => {
+        const c = wbC.getContext("2d");
+        c.setTransform(2048 / 1600, 0, 0, 1152 / 900, 0, 0);
+        drawBoard(c, 1600, 900, st, a, V);
+        wb.needsUpdate = true;
+      };
+      R.board({ airfoil: "cambered", angle: 5 }, null, 7);
+      const bx0 = -2.9,
+        bx1 = -0.9,
+        by0 = Y0 + 0.95,
+        by1 = Y0 + 2.07;
+      rbox(B, M.steel, bx0, bx1, by0, by1, 0, 0.026, 0.01);
+      const wbm = new T.MeshStandardMaterial({ map: wb, roughness: 0.18, metalness: 0 });
+      wbm.envMapIntensity = 0.5;
+      const wbs = mesh(new T.PlaneGeometry(bx1 - bx0 - 0.05, by1 - by0 - 0.05), wbm, false, true);
+      wbs.position.set((bx0 + bx1) / 2, (by0 + by1) / 2, 0.0265);
+      B.add(wbs);
+      rbox(B, M.steel, bx0 + 0.25, bx1 - 0.25, by0 - 0.03, by0 - 0.012, 0, 0.075, 0.005);
+      box(B, M.steel, bx0 + 0.25, bx1 - 0.25, by0 - 0.03, by0 - 0.004, 0.068, 0.075, false);
+      [
+        ["#1f4fb3", -2.3],
+        ["#c62828", -2.18],
+        ["#20242a", -2.06],
+      ].forEach(([hx, x]) => {
+        rod(B, std(hx, 0.4), [x, by0 - 0.0035, 0.04], [x + 0.1, by0 - 0.0035, 0.04], 0.0085, 14);
+        rod(B, std("#eeeeee", 0.5), [x + 0.1, by0 - 0.0035, 0.04], [x + 0.13, by0 - 0.0035, 0.04], 0.0088, 14);
+      });
+      rbox(B, std("#2a2f35", 0.6), -1.75, -1.6, by0 - 0.012, by0 + 0.03, 0.025, 0.065, 0.006);
+      rbox(B, std("#d9dcdf", 0.9), -1.75, -1.6, by0 + 0.02, by0 + 0.03, 0.026, 0.064, 0.003);
+      // wall clock
+      {
+        const cy = Y0 + 2.45,
+          cx = 0.2;
+        rod(B, M.black, [cx, cy, 0], [cx, cy, 0.045], 0.175, 48);
+        const ct = canvasTex(512, 512, (c, w, h) => {
+          c.fillStyle = "#f7f7f4";
+          c.beginPath();
+          c.arc(256, 256, 256, 0, 7);
+          c.fill();
+          c.fillStyle = "#1a1c1f";
+          for (let i = 0; i < 60; i++) {
+            const a = (i / 60) * Math.PI * 2,
+              big = i % 5 === 0;
+            c.save();
+            c.translate(256 + Math.sin(a) * 222, 256 - Math.cos(a) * 222);
+            c.rotate(a);
+            c.fillRect(big ? -5 : -2, -(big ? 22 : 9), big ? 10 : 4, big ? 30 : 12);
+            c.restore();
+          }
+          c.font = `700 52px ${FONT}`;
+          c.textAlign = "center";
+          c.textBaseline = "middle";
+          for (let i = 1; i <= 12; i++) {
+            const a = (i / 12) * Math.PI * 2;
+            c.fillText(String(i), 256 + Math.sin(a) * 162, 256 - Math.cos(a) * 162);
+          }
+        });
+        const face = new T.Mesh(new T.CircleGeometry(0.158, 48), new T.MeshStandardMaterial({ map: ct, roughness: 0.4 }));
+        face.position.set(cx, cy, 0.0455);
+        B.add(face);
+        const hand = (len, wd, ang, zz, colr) => {
+          const hm = new T.Mesh(new T.PlaneGeometry(wd, len), new T.MeshBasicMaterial({ color: col(colr) }));
+          hm.geometry.translate(0, len / 2 - 0.015, 0);
+          hm.position.set(cx, cy, zz);
+          hm.rotation.z = -ang;
+          B.add(hm);
+        };
+        hand(0.09, 0.012, (10 + 10 / 60) * (Math.PI / 6), 0.047, "#1a1c1f");
+        hand(0.13, 0.008, (10 / 60) * Math.PI * 2, 0.048, "#1a1c1f");
+        hand(0.14, 0.003, (38 / 60) * Math.PI * 2, 0.049, "#c62828");
+        const gc = new T.Mesh(new T.CircleGeometry(0.168, 48), new T.MeshPhysicalMaterial({ color: 0xffffff, transparent: true, opacity: 0.08, roughness: 0.02, clearcoat: 1, depthWrite: false }));
+        gc.position.set(cx, cy, 0.0505);
+        B.add(gc);
+      }
+      // workbench: laminated top, steel frame, drawer unit, tool board
+      const wx0 = 1.0,
+        wx1 = 3.3,
+        wd = 0.72,
+        wy = Y0 + 0.9;
+      rbox(B, M.wood, wx0, wx1, wy - 0.04, wy, 0, wd, 0.006);
+      const mFrameB = grain("#3b4148", 0.45, { metalness: 0.5 });
+      for (const x of [wx0 + 0.04, wx1 - 0.04])
+        for (const z of [0.06, wd - 0.06]) {
+          box(B, mFrameB, x - 0.025, x + 0.025, Y0 + 0.02, wy - 0.04, z - 0.025, z + 0.025);
+          rod(B, M.rubber, [x, Y0, z], [x, Y0 + 0.02, z], 0.03, 16);
+        }
+      box(B, mFrameB, wx0 + 0.04, wx1 - 0.04, Y0 + 0.13, Y0 + 0.16, 0.035, wd - 0.035);
+      rbox(B, M.grey, wx0 + 0.06, wx1 - 0.06, Y0 + 0.16, Y0 + 0.175, 0.04, wd - 0.04, 0.004);
+      const dx0 = wx0 + 0.08,
+        dx1 = wx0 + 0.6;
+      rbox(B, grain("#5d6a76", 0.4, { metalness: 0.4 }), dx0, dx1, Y0 + 0.42, wy - 0.04, 0.05, wd - 0.03, 0.008);
+      for (let i = 0; i < 3; i++) {
+        const y1 = wy - 0.05 - i * 0.145,
+          ya = y1 - 0.135;
+        rbox(B, grain("#6f7d8a", 0.4, { metalness: 0.4 }), dx0 + 0.01, dx1 - 0.01, ya, y1, wd - 0.03, wd - 0.012, 0.004);
+        rod(B, M.chrome, [dx0 + 0.16, (ya + y1) / 2, wd - 0.004], [dx1 - 0.16, (ya + y1) / 2, wd - 0.004], 0.006, 12);
+        for (const xx of [dx0 + 0.16, dx1 - 0.16]) rod(B, M.chrome, [xx, (ya + y1) / 2, wd - 0.012], [xx, (ya + y1) / 2, wd - 0.004], 0.004, 8);
+      }
+      blob(B, (wx0 + wx1) / 2, wd / 2, wx1 - wx0 + 0.3, wd + 0.25, Y0, 0.3);
+      // tool board with tools on hooks
+      const pb = canvasTex(512, 256, (c, w, h) => {
+        c.fillStyle = "#e4e6e2";
+        c.fillRect(0, 0, w, h);
+        c.fillStyle = "rgba(40,45,50,0.55)";
+        for (let x = 8; x < w; x += 16) for (let y = 8; y < h; y += 16) c.fillRect(x - 2, y - 2, 4, 4);
+      });
+      pb.wrapS = pb.wrapT = T.RepeatWrapping;
+      pb.repeat.set(3, 1.2);
+      const py0 = wy + 0.18,
+        py1 = wy + 0.98;
+      rbox(B, new T.MeshStandardMaterial({ map: pb, roughness: 0.7 }), wx0 + 0.05, wx1 - 0.05, py0, py1, 0, 0.016, 0.004);
+      const tz = 0.016;
+      const hook = (x, y) => rod(B, M.chrome, [x, y, tz], [x, y + 0.012, tz + 0.05], 0.0025, 6);
+      [
+        ["#d23a2a", 1.22],
+        ["#2a78d6", 1.32],
+        ["#e0b020", 1.42],
+        ["#2e9b57", 1.52],
+      ].forEach(([hx, x], i) => {
+        const len = 0.1 + i * 0.015;
+        hook(x, py1 - 0.16);
+        rod(B, std(hx, 0.45), [x, py1 - 0.17, tz + 0.03], [x, py1 - 0.27, tz + 0.03], 0.014, 16);
+        rod(B, M.chrome, [x, py1 - 0.27, tz + 0.03], [x, py1 - 0.27 - len, tz + 0.03], 0.0035, 10);
+      });
+      // spanners
+      [0.17, 0.2, 0.23].forEach((len, i) => {
+        const x = 1.72 + i * 0.09,
+          y = py1 - 0.14;
+        hook(x, y + 0.02);
+        box(B, M.chrome, x - 0.009, x + 0.009, y - len, y, tz + 0.02, tz + 0.026);
+        const r1 = mesh(new T.TorusGeometry(0.018 + i * 0.002, 0.006, 8, 20), M.chrome);
+        r1.position.set(x, y - len - 0.012, tz + 0.023);
+        B.add(r1);
+      });
+      // caliper
+      {
+        const x = 2.25,
+          y = py1 - 0.12;
+        hook(x, y + 0.02);
+        box(B, M.chrome, x - 0.012, x + 0.012, y - 0.32, y, tz + 0.02, tz + 0.025);
+        box(B, M.chrome, x - 0.06, x + 0.012, y - 0.03, y - 0.012, tz + 0.02, tz + 0.025);
+        box(B, M.chrome, x - 0.06, x + 0.012, y - 0.1, y - 0.082, tz + 0.02, tz + 0.03);
+        rbox(B, std("#20242a", 0.4), x - 0.03, x + 0.03, y - 0.16, y - 0.11, tz + 0.025, tz + 0.037, 0.004);
+      }
+      // hammer and a coil of tubing
+      {
+        const x = 2.62,
+          y = py1 - 0.12;
+        hook(x, y + 0.02);
+        rod(B, std("#2b2f33", 0.6), [x, y - 0.04, tz + 0.04], [x, y - 0.3, tz + 0.04], 0.012, 14);
+        rbox(B, M.steel, x - 0.06, x + 0.06, y - 0.04, y, tz + 0.02, tz + 0.06, 0.005);
+        hook(2.95, y + 0.02);
+        const coil = mesh(new T.TorusGeometry(0.09, 0.008, 10, 40), std("#e8eef2", 0.3, { transparent: true, opacity: 0.85 }));
+        coil.position.set(2.95, y - 0.07, tz + 0.03);
+        B.add(coil);
+        const coil2 = coil.clone();
+        coil2.position.z += 0.017;
+        coil2.scale.setScalar(0.95);
+        B.add(coil2);
+      }
+      // on the bench: digital scale with washers, spare wings, a vane anemometer, a bench vice
+      {
+        const sx = 1.85,
+          sz = 0.34;
+        rbox(B, std("#3a4047", 0.4), sx - 0.13, sx + 0.13, wy, wy + 0.035, sz - 0.11, sz + 0.11, 0.008);
+        rbox(B, M.steel, sx - 0.11, sx + 0.11, wy + 0.035, wy + 0.042, sz - 0.1, sz + 0.06, 0.003);
+        const st = textSign(256, 96, "#0c1a12", [["20.0 g", 56, "#6dff9c", 700]]);
+        const sd = decal(B, st, 0.1, 0.035, [sx, wy + 0.0185, sz + 0.1105], 0.4, true);
+        sd.material.toneMapped = false;
+        for (let i = 0; i < 2; i++) rod(B, std("#c9a04a", 0.32, { metalness: 0.9 }), [sx, wy + 0.042 + i * 0.0026, sz - 0.02], [sx, wy + 0.0446 + i * 0.0026, sz - 0.02], 0.0095, 24);
+        rod(B, std("#c9a04a", 0.32, { metalness: 0.9 }), [sx + 0.06, wy, sz + 0.14], [sx + 0.06, wy + 0.0026, sz + 0.14], 0.0095, 24);
+        rod(B, std("#c9a04a", 0.32, { metalness: 0.9 }), [sx + 0.085, wy, sz + 0.155], [sx + 0.085, wy + 0.0026, sz + 0.155], 0.0095, 24);
+        ["symmetrical", "cambered", "flatplate"].forEach((tp, i) => {
+          const fm = mesh(foilShape(tp), M.foam);
+          fm.position.set(2.25 + i * 0.17, wy + (tp === "cambered" ? 0.002 : tp === "flatplate" ? 0.0018 : 0.0085), 0.32 + i * 0.03);
+          fm.rotation.y = 0.15 - i * 0.12;
+          B.add(fm);
+        });
+        // vane anemometer: handle and display, vane ring on its side
+        const ax = 2.86,
+          az = 0.36;
+        rbox(B, std("#e0b020", 0.45), ax - 0.03, ax + 0.03, wy, wy + 0.028, az - 0.08, az + 0.08, 0.01);
+        decal(B, textSign(128, 128, "#0d1410", [["0.0", 54, "#9df0b6", 700], ["m/s", 26, "#9df0b6", 600]]), 0.04, 0.04, [ax, wy + 0.0285, az - 0.02], 0.4, true).rotation.x = -Math.PI / 2;
+        const ring = mesh(new T.CylinderGeometry(0.05, 0.05, 0.03, 36, 1, true), std("#2a2e33", 0.4, { side: T.DoubleSide }));
+        ring.position.set(ax, wy + 0.015, az + 0.14);
+        B.add(ring);
+        rod(B, std("#2a2e33", 0.4), [ax, wy + 0.015, az + 0.14], [ax, wy + 0.017, az + 0.14], 0.012, 16);
+        for (let k = 0; k < 8; k++) {
+          const bg = new T.BoxGeometry(0.008, 0.001, 0.036);
+          bg.rotateZ(0.5);
+          bg.translate(0, 0, 0.03);
+          const bl = mesh(bg, std("#d6dade", 0.4));
+          bl.position.set(ax, wy + 0.016, az + 0.14);
+          bl.rotation.y = (k / 8) * Math.PI * 2;
+          B.add(bl);
+        }
+        box(B, std("#2a2e33", 0.4), ax - 0.012, ax + 0.012, wy, wy + 0.02, az + 0.075, az + 0.092);
+        // bench vice at the right end
+        const vx = wx1 - 0.18;
+        const mV = grain("#2e5d8a", 0.4, { metalness: 0.4 });
+        rbox(B, mV, vx - 0.08, vx + 0.08, wy, wy + 0.05, wd - 0.22, wd - 0.02, 0.008);
+        rbox(B, mV, vx - 0.075, vx + 0.075, wy + 0.05, wy + 0.13, wd - 0.16, wd - 0.1, 0.008);
+        rbox(B, mV, vx - 0.075, vx + 0.075, wy + 0.05, wy + 0.13, wd - 0.06, wd - 0.02, 0.008);
+        rod(B, M.chrome, [vx, wy + 0.08, wd - 0.02], [vx, wy + 0.08, wd + 0.06], 0.008, 12);
+        rod(B, M.chrome, [vx - 0.07, wy + 0.08, wd + 0.06], [vx + 0.07, wy + 0.08, wd + 0.06], 0.006, 10);
+      }
+    }
+
+    // ---- left wall, back corner: wire shelving with spares ----
+    {
+      const S = onWall(g, "left", -2.55, ROOM);
+      const sw = 0.5,
+        sdp = 0.48;
+      for (const x of [-sw, sw])
+        for (const z of [0.04, sdp]) {
+          rod(S, M.chrome, [x, Y0, z], [x, Y0 + 1.95, z], 0.013, 12);
+          rod(S, M.rubber, [x, Y0, z], [x, Y0 + 0.012, z], 0.02, 12);
+        }
+      const wire = canvasTex(256, 256, (c, w, h) => {
+        c.clearRect(0, 0, w, h);
+        c.strokeStyle = "#d6dadd";
+        c.lineWidth = 6;
+        for (let x = 6; x < w; x += 32) {
+          c.beginPath();
+          c.moveTo(x, 0);
+          c.lineTo(x, h);
+          c.stroke();
+        }
+        c.lineWidth = 4;
+        for (let y = 8; y < h; y += 64) {
+          c.beginPath();
+          c.moveTo(0, y);
+          c.lineTo(w, y);
+          c.stroke();
+        }
+      });
+      const mWire = new T.MeshStandardMaterial({ map: wire, alphaTest: 0.5, metalness: 0.9, roughness: 0.25, side: T.DoubleSide });
+      const shelves = [Y0 + 0.14, Y0 + 0.62, Y0 + 1.1, Y0 + 1.58];
+      for (const y of shelves) {
+        const sh = mesh(new T.PlaneGeometry(sw * 2, sdp - 0.02), mWire, true, true);
+        sh.rotation.x = -Math.PI / 2;
+        sh.position.set(0, y, (sdp + 0.04) / 2);
+        S.add(sh);
+        for (const z of [0.045, sdp - 0.005]) rod(S, M.chrome, [-sw, y + 0.01, z], [sw, y + 0.01, z], 0.006, 8);
+        for (const x of [-sw, sw]) rod(S, M.chrome, [x, y + 0.01, 0.045], [x, y + 0.01, sdp - 0.005], 0.006, 8);
+      }
+      blob(S, 0, sdp / 2, sw * 2 + 0.3, sdp + 0.25, Y0, 0.3);
+      // bottom: two crates with labels
+      [
+        ["HONEYCOMB", -0.24],
+        ["SPARE RODS", 0.24],
+      ].forEach(([t, x]) => {
+        rbox(S, std("#2a5f9e", 0.5), x - 0.22, x + 0.22, shelves[0] + 0.012, shelves[0] + 0.3, 0.08, 0.44, 0.012);
+        decal(S, textSign(256, 64, "#f2f2ee", [[t, 34, "#1b2733", 700]]), 0.2, 0.05, [x, shelves[0] + 0.23, 0.4415], 0.6);
+      });
+      // second: cardboard boxes
+      [
+        ["WASHERS 10 g", -0.3, 0.22],
+        ["FOAM BLANKS", 0.02, 0.26],
+      ].forEach(([t, x, wd]) => {
+        rbox(S, grain("#b48a5a", 0.8), x - wd / 2, x + wd / 2, shelves[1] + 0.012, shelves[1] + 0.2, 0.1, 0.4, 0.004);
+        decal(S, textSign(256, 64, "#efe7d6", [[t, 30, "#2b2b2b", 700]]), wd * 0.8, 0.045, [x, shelves[1] + 0.14, 0.4012], 0.7);
+      });
+      // third: a spare test section
+      {
+        const y = shelves[2] + 0.012,
+          x0 = -0.42,
+          x1 = -0.06;
+        const acr = new T.MeshPhysicalMaterial({ color: 0xffffff, transparent: true, opacity: 0.12, roughness: 0.03, clearcoat: 1, depthWrite: false, side: T.DoubleSide });
+        box(S, acr, x0, x1, y, y + 0.2, 0.12, 0.36, false).receiveShadow = false;
+        for (const x of [x0, x1]) {
+          box(S, M.black, x - 0.01, x + 0.01, y, y + 0.02, 0.1, 0.38);
+          box(S, M.black, x - 0.01, x + 0.01, y + 0.19, y + 0.21, 0.1, 0.38);
+          box(S, M.black, x - 0.01, x + 0.01, y, y + 0.21, 0.1, 0.12);
+          box(S, M.black, x - 0.01, x + 0.01, y, y + 0.21, 0.36, 0.38);
+        }
+      }
+      // top: a model glider on a stand
+      {
+        const y = shelves[3] + 0.012;
+        rod(S, M.black, [0, y, 0.26], [0, y + 0.006, 0.26], 0.06, 24);
+        rod(S, M.black, [0, y + 0.006, 0.26], [0, y + 0.12, 0.26], 0.005, 10);
+        const gl = new T.Group();
+        gl.position.set(0, y + 0.14, 0.26);
+        gl.rotation.y = 0.35;
+        S.add(gl);
+        const mPl = std("#f2f2ef", 0.4);
+        const fus = mesh(new T.CylinderGeometry(0.012, 0.022, 0.5, 20), mPl);
+        fus.rotation.z = Math.PI / 2;
+        gl.add(fus);
+        const nose = mesh(new T.SphereGeometry(0.022, 20, 12), mPl);
+        nose.position.x = -0.25;
+        gl.add(nose);
+        const ws = foilShape("cambered");
+        ws.scale(0.8, 0.8, 2.6);
+        const wing = mesh(ws, std("#d03b3b", 0.45));
+        wing.position.set(-0.08, 0.02, 0);
+        gl.add(wing);
+        const ts = foilShape("symmetrical");
+        ts.scale(0.4, 0.4, 1.4);
+        const tail = mesh(ts, std("#d03b3b", 0.45));
+        tail.position.set(0.22, 0.006, 0);
+        gl.add(tail);
+        const fin = mesh(new T.BoxGeometry(0.06, 0.07, 0.003), std("#d03b3b", 0.45));
+        fin.position.set(0.23, 0.04, 0);
+        gl.add(fin);
+      }
+    }
+
+    // ---- right wall: door with signs and a warning beacon, hearing protection, fire extinguisher, airfoil display ----
+    {
+      const Dr = onWall(g, "right", 0.9, ROOM);
+      const caution = textSign(512, 300, "#f2c21a", [["CAUTION", 70, "#111", 800], ["HIGH-SPEED AIRFLOW", 42, "#111", 700], ["KEEP CLEAR OF FAN", 38, "#111", 600]]);
+      const ears = canvasTex(400, 400, (c, w, h) => {
+        c.fillStyle = "#ffffff";
+        c.fillRect(0, 0, w, h);
+        c.fillStyle = "#1f5fbf";
+        c.beginPath();
+        c.arc(200, 150, 120, 0, 7);
+        c.fill();
+        c.strokeStyle = "#fff";
+        c.lineWidth = 16;
+        c.beginPath();
+        c.arc(200, 150, 62, Math.PI, 0);
+        c.stroke();
+        c.fillStyle = "#fff";
+        c.fillRect(118, 140, 40, 60);
+        c.fillRect(242, 140, 40, 60);
+        c.fillStyle = "#1b2733";
+        c.font = `800 40px ${FONT}`;
+        c.textAlign = "center";
+        c.fillText("WEAR EAR", 200, 320);
+        c.fillText("PROTECTION", 200, 365);
+      });
+      buildDoor(Dr, Y0, {
+        signs: [
+          { tex: caution, w: 0.3, h: 0.176, x: -0.25, y: 1.62 },
+          { tex: ears, w: 0.2, h: 0.2, x: -0.25, y: 1.34 },
+        ],
+      });
+      // exit sign
+      rbox(Dr, M.white, -0.2, 0.2, Y0 + 2.24, Y0 + 2.38, 0, 0.05, 0.008);
+      decal(Dr, textSign(400, 140, "#1f9d55", [["EXIT", 90, "#ffffff", 800]]), 0.36, 0.12, [0, Y0 + 2.31, 0.0505], 0.5, true);
+      // warning beacon on a bracket: lit while the wind is on
+      {
+        const bx = 0.78,
+          by = Y0 + 2.28;
+        rbox(Dr, M.grey, bx - 0.05, bx + 0.05, by - 0.06, by, 0, 0.14, 0.006);
+        rod(Dr, M.black, [bx, by, 0.085], [bx, by + 0.035, 0.085], 0.05, 28);
+        R.beaconMat = new T.MeshStandardMaterial({ color: col("#ff3b2b"), roughness: 0.2, transparent: true, opacity: 0.85, emissive: col("#ff2a1a"), emissiveIntensity: 0 });
+        const dome = mesh(new T.SphereGeometry(0.045, 28, 14, 0, Math.PI * 2, 0, Math.PI / 2), R.beaconMat, false, false);
+        dome.scale.y = 1.4;
+        dome.position.set(bx, by + 0.035, 0.085);
+        Dr.add(dome);
+        rod(Dr, M.grey, [bx, by - 0.03, 0.01], [bx, Y1, 0.01], 0.008, 8);
+      }
+      // hearing protection on hooks
+      {
+        const P = onWall(g, "right", -0.25, ROOM);
+        rbox(P, M.white, -0.3, 0.3, Y0 + 1.05, Y0 + 1.65, 0, 0.018, 0.006);
+        decal(P, ears, 0.16, 0.16, [0, Y0 + 1.53, 0.0185]);
+        for (const x of [-0.15, 0.15]) {
+          rod(P, M.chrome, [x, Y0 + 1.36, 0.018], [x, Y0 + 1.38, 0.07], 0.004, 8);
+          const band = mesh(new T.TorusGeometry(0.075, 0.008, 10, 28, Math.PI), std("#2a2e33", 0.5));
+          band.position.set(x, Y0 + 1.3, 0.06);
+          P.add(band);
+          for (const s of [-1, 1]) {
+            rod(P, std("#e0b020", 0.45), [x + s * 0.068, Y0 + 1.26, 0.06], [x + s * 0.098, Y0 + 1.26, 0.06], 0.038, 24);
+            rod(P, std("#1a1a1a", 0.8), [x + s * 0.058, Y0 + 1.26, 0.06], [x + s * 0.068, Y0 + 1.26, 0.06], 0.034, 24);
+          }
+        }
+      }
+      // fire extinguisher on its bracket
+      buildExtinguisher(onWall(g, "right", 2.2, ROOM), 0, Y0 + 0.32);
+      // airfoil sections on a display board
+      {
+        const A = onWall(g, "right", -1.75, ROOM);
+        const ax0 = -0.75,
+          ax1 = 0.75,
+          ay0 = Y0 + 1.0,
+          ay1 = Y0 + 1.95;
+        rbox(A, M.steel, ax0, ax1, ay0, ay1, 0, 0.025, 0.008);
+        const at = canvasTex(1200, 760, (c, w, h) => {
+          c.fillStyle = "#17293b";
+          c.fillRect(0, 0, w, h);
+          c.fillStyle = "#ffffff";
+          c.font = `700 56px ${FONT}`;
+          c.textAlign = "center";
+          c.fillText("AIRFOIL SECTIONS", w / 2, 78);
+          c.font = `600 34px ${FONT}`;
+          c.fillStyle = "#9fd0ff";
+          [
+            ["Symmetrical", 300, 380],
+            ["Cambered", 900, 380],
+            ["Flat plate", 300, 700],
+            ["Thick symmetrical", 900, 700],
+          ].forEach(([t, x, y]) => c.fillText(t, x, y));
+          c.strokeStyle = "rgba(159,208,255,0.25)";
+          c.lineWidth = 2;
+          c.beginPath();
+          c.moveTo(600, 120);
+          c.lineTo(600, 730);
+          c.moveTo(40, 425);
+          c.lineTo(1160, 425);
+          c.stroke();
+        });
+        decal(A, at, ax1 - ax0 - 0.04, ay1 - ay0 - 0.04, [0, (ay0 + ay1) / 2, 0.0255], 0.6);
+        const cw = ax1 - ax0 - 0.04,
+          chh = ay1 - ay0 - 0.04;
+        const at2 = (px, py) => [-cw / 2 + (px / 1200) * cw, ay1 - 0.02 - (py / 760) * chh];
+        [
+          ["symmetrical", 300, 270, 1],
+          ["cambered", 900, 270, 1],
+          ["flatplate", 300, 590, 1],
+          ["symmetrical", 900, 590, 1.5],
+        ].forEach(([tp, px, py, ty]) => {
+          const gm = foilShape(tp);
+          gm.scale(2.6, 2.6 * ty, 0.03 / SPAN);
+          const fm = mesh(gm, M.foam);
+          const [x, y] = at2(px, py);
+          fm.position.set(x, y, 0.0255 + 0.015);
+          A.add(fm);
+        });
+      }
+    }
+
+    // ---- front wall: red tool chest in the corner, first-aid box ----
+    {
+      const F = onWall(g, "front", 3.75, ROOM);
+      const mRedC = new T.MeshPhysicalMaterial({ color: col("#b81d1d"), roughness: 0.32, metalness: 0.3, clearcoat: 0.6 });
+      const cy0 = Y0 + 0.1;
+      rbox(F, mRedC, -0.34, 0.34, cy0, Y0 + 1.0, 0.03, 0.5, 0.012);
+      rbox(F, std("#1b1c1e", 0.8), -0.34, 0.34, Y0 + 1.0, Y0 + 1.012, 0.03, 0.5, 0.004);
+      let y = Y0 + 0.97;
+      [0.06, 0.06, 0.08, 0.1, 0.14, 0.24].forEach((hd) => {
+        rbox(F, mRedC, -0.32, 0.32, y - hd + 0.006, y, 0.5, 0.512, 0.004);
+        box(F, M.chrome, -0.22, 0.22, y - 0.03, y - 0.018, 0.512, 0.528);
+        y -= hd + 0.008;
+      });
+      for (const x of [-0.29, 0.29])
+        for (const z of [0.08, 0.45]) {
+          rod(F, M.steel, [x, Y0 + 0.07, z], [x, Y0 + 0.1, z], 0.025, 12);
+          const wh = mesh(new T.CylinderGeometry(0.035, 0.035, 0.026, 20), M.rubber);
+          wh.rotation.z = Math.PI / 2;
+          wh.position.set(x, Y0 + 0.035, z);
+          F.add(wh);
+        }
+      rod(F, M.chrome, [-0.38, Y0 + 0.88, 0.2], [-0.38, Y0 + 0.88, 0.4], 0.012, 12);
+      for (const z of [0.2, 0.4]) rod(F, M.chrome, [-0.34, Y0 + 0.88, z], [-0.38, Y0 + 0.88, z], 0.01, 10);
+      blob(F, 0, 0.27, 0.95, 0.7, Y0, 0.35);
+      const Fa = onWall(g, "front", 2.4, ROOM);
+      rbox(Fa, std("#1f9d55", 0.45), -0.17, 0.17, Y0 + 1.35, Y0 + 1.65, 0, 0.11, 0.012);
+      decal(Fa, textSign(256, 256, "#1f9d55", [["+", 160, "#ffffff", 800]]), 0.12, 0.12, [0, Y0 + 1.52, 0.1105], 0.5);
+      decal(Fa, textSign(320, 64, "#1f9d55", [["FIRST AID", 40, "#ffffff", 800]]), 0.2, 0.04, [0, Y0 + 1.4, 0.1105], 0.5);
+    }
+
+    // ---- control room (behind the window): desk at the window, data rack, wall screen with the live readings ----
+    {
+      const Z0 = 0;
+      const cz0 = Z0 - 2.4,
+        cx0 = -2.7,
+        cx1 = 2.7;
+      const cr = new T.Group();
+      side.add(cr);
+      const cw = cx1 - cx0,
+        cd = Z0 - cz0;
+      const carpet = canvasTex(512, 512, (c, w, h) => {
+        for (let i = 0; i < 4; i++)
+          for (let j = 0; j < 4; j++) {
+            const v = (i + j) % 2 ? 62 : 70;
+            c.fillStyle = `rgb(${v},${v + 4},${v + 10})`;
+            c.fillRect(i * 128, j * 128, 128, 128);
+          }
+        for (let k = 0; k < 30000; k++) {
+          c.fillStyle = `rgba(${Math.random() > 0.5 ? 255 : 0},${Math.random() > 0.5 ? 255 : 0},255,0.05)`;
+          c.fillRect(Math.random() * w, Math.random() * h, 2, 2);
+        }
+      });
+      carpet.wrapS = carpet.wrapT = T.RepeatWrapping;
+      carpet.repeat.set(cw / 2, cd / 2);
+      plane(cr, new T.MeshStandardMaterial({ map: carpet, roughness: 0.95 }), cw, cd, [0, Y0, (Z0 + cz0) / 2], -Math.PI / 2);
+      const crWall = std("#5b636b", 0.9);
+      plane(cr, crWall, cw, Hh, [0, (Y0 + Y1) / 2, cz0], 0, 0);
+      plane(cr, crWall, cd, Hh, [cx0, (Y0 + Y1) / 2, (Z0 + cz0) / 2], 0, Math.PI / 2);
+      plane(cr, crWall, cd, Hh, [cx1, (Y0 + Y1) / 2, (Z0 + cz0) / 2], 0, -Math.PI / 2);
+      plane(cr, std("#6b737b", 0.9), cw, cd, [0, WY1 + 0.45, (Z0 + cz0) / 2], Math.PI / 2);
+      plane(cr, crWall, cw, Hh, [0, (Y0 + Y1) / 2, Z0 - 0.13], 0, Math.PI).receiveShadow = false;
+      for (const [x0, x1, z0, z1] of [
+        [cx0, cx1, cz0, cz0 + 0.012],
+        [cx0, cx0 + 0.012, cz0, Z0 - 0.13],
+        [cx1 - 0.012, cx1, cz0, Z0 - 0.13],
+      ])
+        box(cr, std("#2c3238", 0.6), x0, x1, Y0, Y0 + 0.08, z0, z1, false);
+      for (const x of [-1.5, 0, 1.5]) {
+        box(cr, std("#c9ced3", 0.4, { metalness: 0.5 }), x - 0.33, x + 0.33, WY1 + 0.44, WY1 + 0.45, cz0 + 0.57, cz0 + 1.63, false);
+        box(cr, glowMat(1.7, 1.7, 1.65), x - 0.3, x + 0.3, WY1 + 0.437, WY1 + 0.44, cz0 + 0.6, cz0 + 1.6, false);
+      }
+      const live = new T.MeshBasicMaterial({ map: R.liveTex, toneMapped: false });
+      // wall screen facing the window
+      rbox(cr, std("#111316", 0.4), -1.06, 1.06, Y0 + 1.24, Y0 + 2.46, cz0, cz0 + 0.06, 0.01);
+      plane(cr, live, 2.0, 1.12, [0, Y0 + 1.85, cz0 + 0.0605]).receiveShadow = false;
+      // desk along the window with monitors, keyboards and mice
+      const dz1 = Z0 - 0.2,
+        dz0 = Z0 - 0.95,
+        dy = Y0 + 0.74;
+      rbox(cr, std("#d4d8dc", 0.45), -2.0, 2.0, dy - 0.035, dy, dz0, dz1, 0.008);
+      for (const x of [-1.92, 0, 1.92]) rbox(cr, std("#2a2f35", 0.5), x - 0.03, x + 0.03, Y0, dy - 0.035, dz0 + 0.06, dz1 - 0.04, 0.006);
+      rbox(cr, std("#2a2f35", 0.5), -1.9, 1.9, Y0 + 0.3, dy - 0.04, dz1 - 0.05, dz1 - 0.03, 0.006);
+      const mMon = std("#16181b", 0.35);
+      const keyT = canvasTex(512, 160, (c, w, h) => {
+        c.fillStyle = "#1c1e21";
+        c.fillRect(0, 0, w, h);
+        c.fillStyle = "#34383d";
+        for (let r = 0; r < 5; r++) for (let k = 0; k < 16; k++) c.fillRect(8 + k * 31, 8 + r * 30, 26, 24);
+      });
+      for (const x of [-1.1, 0, 1.1]) {
+        rbox(cr, mMon, x - 0.31, x + 0.31, dy + 0.1, dy + 0.46, dz1 - 0.31, dz1 - 0.27, 0.008);
+        const s = plane(cr, live, 0.58, 0.33, [x, dy + 0.282, dz1 - 0.3105], 0, Math.PI);
+        s.receiveShadow = false;
+        rbox(cr, std("#2b2e33", 0.4, { metalness: 0.6 }), x - 0.03, x + 0.03, dy, dy + 0.14, dz1 - 0.27, dz1 - 0.23, 0.008);
+        rbox(cr, std("#2b2e33", 0.4, { metalness: 0.6 }), x - 0.12, x + 0.12, dy, dy + 0.012, dz1 - 0.34, dz1 - 0.16, 0.005);
+        rbox(cr, std("#1c1e21", 0.5), x - 0.22, x + 0.22, dy, dy + 0.018, dz0 + 0.12, dz0 + 0.27, 0.005);
+        const kt = mesh(new T.PlaneGeometry(0.42, 0.13), new T.MeshStandardMaterial({ map: keyT, roughness: 0.6 }), false, true);
+        kt.rotation.x = -Math.PI / 2;
+        kt.rotation.z = Math.PI;
+        kt.position.set(x, dy + 0.0185, dz0 + 0.195);
+        cr.add(kt);
+        const mouse = mesh(new T.SphereGeometry(0.03, 16, 10), std("#1c1e21", 0.4));
+        mouse.scale.set(0.65, 0.4, 1);
+        mouse.position.set(x - 0.32, dy + 0.004, dz0 + 0.2);
+        cr.add(mouse);
+        // chair: five-star base on casters, gas lift, seat, back, arms
+        const ch = new T.Group();
+        ch.position.set(x, Y0, dz0 - 0.38);
+        const mCh = grain("#24282d", 0.6);
+        const mLeg = std("#8a9097", 0.3, { metalness: 0.9 });
+        for (let k = 0; k < 5; k++) {
+          const a = (k / 5) * Math.PI * 2;
+          rod(ch, mLeg, [0, 0.07, 0], [Math.sin(a) * 0.3, 0.06, Math.cos(a) * 0.3], 0.016, 10);
+          const cs = mesh(new T.SphereGeometry(0.025, 12, 8), std("#111", 0.5));
+          cs.position.set(Math.sin(a) * 0.3, 0.025, Math.cos(a) * 0.3);
+          ch.add(cs);
+        }
+        rod(ch, mLeg, [0, 0.07, 0], [0, 0.42, 0], 0.025, 14);
+        rbox(ch, mCh, -0.25, 0.25, 0.42, 0.5, -0.24, 0.24, 0.035);
+        rbox(ch, mCh, -0.23, 0.23, 0.58, 1.02, -0.29, -0.23, 0.04);
+        box(ch, mLeg, -0.03, 0.03, 0.46, 0.62, -0.26, -0.22);
+        for (const sx of [-1, 1]) {
+          box(ch, mLeg, sx * 0.25 - 0.012, sx * 0.25 + 0.012, 0.48, 0.66, -0.05, -0.02);
+          rbox(ch, mCh, sx * 0.25 - 0.03, sx * 0.25 + 0.03, 0.66, 0.69, -0.17, 0.08, 0.01);
+        }
+        ch.rotation.y = x * 0.08;
+        cr.add(ch);
+      }
+      // mug and an open run log on the desk
+      {
+        const mx = -0.58,
+          mz = dz0 + 0.2;
+        const prof = [
+          [0, 0],
+          [0.04, 0],
+          [0.042, 0.004],
+          [0.042, 0.1],
+          [0.038, 0.1],
+          [0.038, 0.008],
+          [0, 0.008],
+        ].map(([r, yy]) => new T.Vector2(r, yy));
+        const mug = mesh(new T.LatheGeometry(prof, 28), std("#e8ecef", 0.35));
+        mug.position.set(mx, dy, mz);
+        cr.add(mug);
+        const hd = mesh(new T.TorusGeometry(0.026, 0.007, 8, 16, Math.PI), std("#e8ecef", 0.35));
+        hd.rotation.z = -Math.PI / 2;
+        hd.position.set(mx + 0.042, dy + 0.05, mz);
+        cr.add(hd);
+        const log = canvasTex(512, 360, (c, w, h) => {
+          c.fillStyle = "#fbfaf5";
+          c.fillRect(0, 0, w, h);
+          c.strokeStyle = "rgba(60,90,160,0.35)";
+          c.lineWidth = 2;
+          for (let y = 50; y < h; y += 26) {
+            c.beginPath();
+            c.moveTo(0, y);
+            c.lineTo(w, y);
+            c.stroke();
+          }
+          c.fillStyle = "#2a3a6a";
+          c.font = `500 20px ${HAND}`;
+          ["RUN LOG", "cambered  5°  7 m/s  20 g  rises", "symm.  8°  7 m/s  20 g  rises", "flat  8°  4 m/s  20 g  no"].forEach((t, i) => c.fillText(t, 20, 42 + i * 52));
+        });
+        const lg = mesh(new T.PlaneGeometry(0.3, 0.21), new T.MeshStandardMaterial({ map: log, roughness: 0.8 }), false, true);
+        lg.rotation.x = -Math.PI / 2;
+        lg.rotation.z = Math.PI + 0.15;
+        lg.position.set(0.55, dy + 0.002, dz0 + 0.2);
+        cr.add(lg);
+        rod(cr, std("#1f4fb3", 0.4), [0.72, dy + 0.006, dz0 + 0.14], [0.76, dy + 0.006, dz0 + 0.27], 0.005, 10);
+      }
+      // data rack in the corner: frame, units with lights, glass door, handle
+      const rx0 = 1.7,
+        rx1 = 2.3,
+        rz0 = cz0,
+        rz1 = cz0 + 0.62;
+      rbox(cr, grain("#1e2226", 0.45, { metalness: 0.4 }), rx0, rx1, Y0 + 0.04, Y0 + 1.95, rz0, rz1 - 0.035, 0.012);
+      for (const x of [rx0, rx1 - 0.025]) rbox(cr, grain("#1e2226", 0.45, { metalness: 0.4 }), x, x + 0.025, Y0 + 0.04, Y0 + 1.95, rz1 - 0.04, rz1, 0.004);
+      for (const yy of [Y0 + 0.04, Y0 + 1.92]) rbox(cr, grain("#1e2226", 0.45, { metalness: 0.4 }), rx0, rx1, yy, yy + 0.03, rz1 - 0.04, rz1, 0.004);
+      for (const x of [rx0 + 0.04, rx1 - 0.04])
+        for (const z of [rz0 + 0.05, rz1 - 0.05]) rod(cr, M.steel, [x, Y0, z], [x, Y0 + 0.04, z], 0.018, 10);
+      let y = Y0 + 0.2;
+      [0.06, 0.12, 0.08, 0.18, 0.06, 0.12, 0.22, 0.09, 0.14].forEach((h, i) => {
+        box(cr, i % 3 === 1 ? std("#c8cdd2", 0.35, { metalness: 0.6 }) : grain("#2b3036", 0.4, { metalness: 0.4 }), rx0 + 0.03, rx1 - 0.03, y, y + h - 0.006, rz1 - 0.035, rz1 - 0.02, false);
+        for (let k = 0; k < 4; k++) {
+          const l = new T.Mesh(new T.PlaneGeometry(0.008, 0.008), (i + k) % 4 ? glowMat(0.3, 2.4, 0.6) : glowMat(2.6, 1.4, 0.2));
+          l.position.set(rx0 + 0.07 + k * 0.022, y + h / 2, rz1 - 0.0195);
+          cr.add(l);
+        }
+        y += h;
+      });
+      const rg = new T.MeshPhysicalMaterial({ color: col("#1a2128"), transparent: true, opacity: 0.35, roughness: 0.05, clearcoat: 1, depthWrite: false });
+      plane(cr, rg, rx1 - rx0 - 0.04, 1.8, [(rx0 + rx1) / 2, Y0 + 1.0, rz1 + 0.002]).receiveShadow = false;
+      rod(cr, M.chrome, [rx1 - 0.05, Y0 + 0.85, rz1 + 0.02], [rx1 - 0.05, Y0 + 1.15, rz1 + 0.02], 0.008, 10);
+      // side cabinet with a printer
+      rbox(cr, M.white, -2.6, -2.0, Y0, Y0 + 0.75, cz0 + 0.02, cz0 + 0.52, 0.01);
+      for (const yy of [Y0 + 0.37, Y0 + 0.72]) rod(cr, M.chrome, [-2.45, yy - 0.04, cz0 + 0.53], [-2.15, yy - 0.04, cz0 + 0.53], 0.006, 10);
+      rbox(cr, std("#3b4047", 0.4), -2.55, -2.05, Y0 + 0.75, Y0 + 0.97, cz0 + 0.06, cz0 + 0.46, 0.02);
+      box(cr, std("#f4f4f0", 0.8), -2.45, -2.15, Y0 + 0.9, Y0 + 0.905, cz0 + 0.3, cz0 + 0.5);
+      // notice board on the side wall
+      {
+        const N = new T.Group();
+        N.rotation.y = Math.PI / 2;
+        N.position.set(cx0, 0, cz0 + 1.2);
+        cr.add(N);
+        const nb = canvasTex(700, 450, (c, w, h) => {
+          c.fillStyle = "#b98a57";
+          c.fillRect(0, 0, w, h);
+          for (let i = 0; i < 4000; i++) {
+            c.fillStyle = `rgba(70,40,10,${Math.random() * 0.2})`;
+            c.fillRect(Math.random() * w, Math.random() * h, 2, 2);
+          }
+          [
+            [40, 40, 200, 260, "#ffffff", "TEST PLAN"],
+            [270, 60, 180, 150, "#fff4a8", "CHECKS"],
+            [480, 30, 180, 240, "#ffffff", "SAFETY"],
+            [270, 240, 200, 170, "#dff0ff", "RESULTS"],
+          ].forEach(([x, y, ww, hh, colr, t]) => {
+            c.fillStyle = colr;
+            c.fillRect(x, y, ww, hh);
+            c.fillStyle = "#333";
+            c.font = `700 24px ${FONT}`;
+            c.fillText(t, x + 14, y + 34);
+            c.fillStyle = "rgba(60,60,60,0.5)";
+            for (let k = 0; k < 6; k++) c.fillRect(x + 14, y + 56 + k * 22, ww - 40 - (k % 3) * 20, 4);
+            c.fillStyle = "#d03b3b";
+            c.beginPath();
+            c.arc(x + ww / 2, y + 8, 7, 0, 7);
+            c.fill();
+          });
+        });
+        rbox(N, std("#6d4b2a", 0.5), -0.6, 0.6, Y0 + 1.1, Y0 + 1.9, 0, 0.025, 0.006);
+        decal(N, nb, 1.15, 0.75, [0, Y0 + 1.5, 0.0255], 0.85);
+      }
+      // the control room's own door, on its other side wall
+      {
+        const Dd = new T.Group();
+        Dd.rotation.y = -Math.PI / 2;
+        Dd.position.set(cx1, 0, cz0 + 1.55);
+        cr.add(Dd);
+        buildDoor(Dd, Y0, { w: 0.92, vision: false, leaf: "#9aa3ab", signs: [{ tex: textSign(400, 120, "#17293b", [["CONTROL ROOM", 46, "#ffffff", 700]]), w: 0.3, h: 0.09, x: 0, y: 1.55 }] });
+      }
+      // clock
+      {
+        const cy = Y0 + 2.05,
+          cx = -1.75;
+        rod(cr, M.black, [cx, cy, cz0], [cx, cy, cz0 + 0.04], 0.14, 40);
+        const face = new T.Mesh(new T.CircleGeometry(0.125, 40), new T.MeshStandardMaterial({ color: col("#f5f5f2"), roughness: 0.4 }));
+        face.position.set(cx, cy, cz0 + 0.0405);
+        cr.add(face);
+        for (const [len, ang] of [
+          [0.07, 5.2],
+          [0.1, 1.05],
+        ]) {
+          const hm = new T.Mesh(new T.PlaneGeometry(0.008, len), new T.MeshBasicMaterial({ color: col("#1a1c1f") }));
+          hm.geometry.translate(0, len / 2 - 0.01, 0);
+          hm.position.set(cx, cy, cz0 + 0.042);
+          hm.rotation.z = -ang;
+          cr.add(hm);
+        }
+      }
+    }
+    return g;
+  }
+
+  // ---------- the parts of the setup that sit round the tunnel: speed potentiometer, floor power box,
+  // cable cover, wall port, and every cable between them (world metres, same scale as the rig) ----------
+  function buildSetup(scene, R) {
+    const g = new T.Group();
+    scene.add(g);
+    const F = FLOOR_LAB,
+      y0 = R.shelfY,
+      top = R.frameTop;
+    const mBlk = std("#16171a", 0.5);
+    const mGland = std("#0f1011", 0.7);
+    const mPlug = std("#202226", 0.45);
+    const mPin = std("#c9ced2", 0.25, { metalness: 0.95 });
+    const W0 = ROOM.x0 * RS; // test room's left wall (the control room side)
+
+    // ---- potentiometer: blue printed case with a chamfered front, knob on top, blue light; sets the blower speed ----
+    {
+      const L = 0.11,
+        Dp = 0.062,
+        H = 0.05,
+        c = 0.022,
+        x0 = -0.315,
+        zB = 0.138; // front left of the plate, beside the intake (outside the Side view)
+      const s = new T.Shape();
+      s.moveTo(0, 0);
+      s.lineTo(-Dp, 0);
+      s.lineTo(-Dp, H - c);
+      s.lineTo(-(Dp - c), H);
+      s.lineTo(0, H);
+      s.closePath();
+      const geo = new T.ExtrudeGeometry(s, { depth: L, bevelEnabled: true, bevelThickness: 0.0015, bevelSize: 0.0015, bevelSegments: 2, curveSegments: 1 });
+      geo.rotateY(Math.PI / 2);
+      const lines = canvasTex(8, 32, (cx, w, h) => {
+        for (let y = 0; y < h; y++) {
+          const v = Math.round(200 + 55 * Math.cos((y / 4) * Math.PI * 2));
+          cx.fillStyle = `rgb(${v},${v},${v})`;
+          cx.fillRect(0, y, w, 1);
+        }
+      });
+      lines.wrapS = lines.wrapT = T.RepeatWrapping;
+      lines.repeat.set(1, 1 / (8 * 0.0009));
+      const mPla = new T.MeshStandardMaterial({ color: col("#1e40d2"), roughness: 0.45, metalness: 0, bumpMap: lines, bumpScale: 0.00008 });
+      const body = mesh(geo, mPla);
+      body.position.set(x0, TABLE_Y + 0.0015, zB);
+      g.add(body);
+      const ty = TABLE_Y + H + 0.003,
+        kx = x0 + 0.072,
+        kz = zB + 0.019;
+      // printed dial under the knob: 2 to 12 m/s over 270 degrees
+      const dt = canvasTex(256, 224, (cx, w, h) => {
+        cx.clearRect(0, 0, w, h);
+        const ox = w / 2,
+          oy = 118;
+        cx.strokeStyle = "#ffffff";
+        cx.fillStyle = "#ffffff";
+        cx.lineWidth = 3;
+        cx.beginPath();
+        cx.arc(ox, oy, 78, Math.PI / 2 + Math.PI / 4, Math.PI / 2 + Math.PI * 1.75);
+        cx.stroke();
+        cx.font = `700 26px ${FONT}`;
+        cx.textAlign = "center";
+        cx.textBaseline = "middle";
+        for (let v = 2; v <= 12; v++) {
+          const th = -2.356 + (4.712 * (v - 2)) / 10;
+          const sx = Math.sin(th),
+            sy = -Math.cos(th);
+          cx.lineWidth = v % 2 ? 2 : 4;
+          cx.beginPath();
+          cx.moveTo(ox + sx * 78, oy + sy * 78);
+          cx.lineTo(ox + sx * (v % 2 ? 68 : 64), oy + sy * (v % 2 ? 68 : 64));
+          cx.stroke();
+          if (v % 2 === 0) cx.fillText(String(v), ox + sx * 98, oy + sy * 98);
+        }
+        cx.font = `700 20px ${FONT}`;
+        cx.fillText("m/s", ox, oy + 92);
+      });
+      const dial = new T.Mesh(new T.PlaneGeometry(0.044, 0.0385), new T.MeshStandardMaterial({ map: dt, transparent: true, roughness: 0.5, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
+      dial.rotation.x = -Math.PI / 2;
+      dial.position.set(kx, ty + 0.0003, kz + 0.0005);
+      g.add(dial);
+      // knob: brass nut and shaft, knurled black knob with a white pointer line
+      const knob = new T.Group();
+      knob.position.set(kx, ty, kz);
+      g.add(knob);
+      R.potKnob = knob;
+      const nut = mesh(new T.CylinderGeometry(0.0068, 0.0068, 0.003, 6), std("#c9a04a", 0.3, { metalness: 0.9 }));
+      nut.position.y = 0.0015;
+      knob.add(nut);
+      const kg = new T.CylinderGeometry(0.0086, 0.0092, 0.013, 48, 1);
+      const kp = kg.attributes.position;
+      for (let i = 0; i < kp.count; i++) {
+        const x = kp.getX(i),
+          z = kp.getZ(i),
+          r = Math.hypot(x, z);
+        if (r > 0.0075) {
+          const a = Math.atan2(z, x),
+            k = 1 - 0.06 * (0.5 + 0.5 * Math.cos(a * 24));
+          kp.setX(i, x * k);
+          kp.setZ(i, z * k);
+        }
+      }
+      kg.computeVertexNormals();
+      const kb = mesh(kg, std("#141516", 0.42));
+      kb.position.y = 0.011;
+      knob.add(kb);
+      const cap = mesh(new T.CylinderGeometry(0.0072, 0.008, 0.002, 36), std("#202225", 0.3, { metalness: 0.3 }));
+      cap.position.y = 0.0185;
+      knob.add(cap);
+      box(knob, std("#f4f4f0", 0.4), -0.0008, 0.0008, 0.0194, 0.0198, -0.0078, -0.001, false);
+      const skirt = mesh(new T.CylinderGeometry(0.0104, 0.0104, 0.0022, 36), std("#141516", 0.42));
+      skirt.position.y = 0.0055;
+      knob.add(skirt);
+      box(knob, std("#f4f4f0", 0.4), -0.0007, 0.0007, 0.0066, 0.0068, -0.0104, -0.0078, false);
+      // blue light beside the knob
+      R.potLed = new T.MeshBasicMaterial({ color: new T.Color(0.05, 0.1, 0.4), toneMapped: false });
+      const ledm = new T.Mesh(new T.SphereGeometry(0.0028, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), R.potLed);
+      ledm.position.set(x0 + 0.026, ty, kz + 0.006);
+      g.add(ledm);
+      rod(g, std("#1a1a1a", 0.6), [x0 + 0.026, ty - 0.0005, kz + 0.006], [x0 + 0.026, ty + 0.0004, kz + 0.006], 0.0036, 16);
+      // screw on the sloped face, label on the front
+      const n = new T.Vector3(0, 1, 1).normalize();
+      const sc = new T.Vector3(x0 + L / 2, TABLE_Y + 0.0015 + H - c / 2, zB + Dp - c / 2).addScaledVector(n, 0.0016);
+      rod(g, std("#c4c8cc", 0.25, { metalness: 1 }), sc.toArray(), sc.clone().addScaledVector(n, 0.0014).toArray(), 0.0034, 18);
+      decal(g, textSign(320, 64, "#1e40d2", [["AIRSPEED", 40, "#e8eeff", 700]]), 0.06, 0.012, [x0 + L / 2, TABLE_Y + 0.0155, zB + Dp + 0.0017], 0.5);
+      // cable gland on the left end; the three-wire lead goes over the plate edge, down the front of the left leg,
+      // along the lower shelf and up into the blower drive
+      rod(g, mGland, [x0 - 0.0012, TABLE_Y + 0.012, zB + 0.012], [x0 - 0.008, TABLE_Y + 0.012, zB + 0.012], 0.0042, 14);
+      const wBrown = std("#6b3a1e", 0.5),
+        wRed = std("#c0262d", 0.45),
+        wOrange = std("#e8892a", 0.45);
+      const ty0 = TABLE_Y + 0.0013;
+      cable(g, [
+        [x0 - 0.006, TABLE_Y + 0.012, zB + 0.012],
+        [x0 - 0.012, TABLE_Y + 0.004, zB + 0.02],
+        [-0.33, ty0, 0.175],
+        [-0.33, ty0, 0.205],
+        [-0.33, TABLE_Y + 0.0002, 0.2114],
+        [-0.33, TABLE_Y - 0.005, 0.2128],
+        [-0.33, TABLE_Y - 0.022, 0.2125],
+        [-0.33, TABLE_Y - 0.06, 0.2085],
+        [-0.33, y0 + 0.06, 0.2085],
+        [-0.315, y0 + 0.014, 0.205],
+        [-0.28, y0 + 0.0042, 0.17],
+        [-0.2, y0 + 0.0042, 0.14],
+        [0.22, y0 + 0.0042, 0.14],
+        [0.27, y0 + 0.006, 0.135],
+        [0.289, y0 + 0.05, 0.128],
+        [0.289, y0 + 0.24, 0.12],
+        [0.3, y0 + 0.272, 0.08],
+        [0.335, y0 + 0.268, 0.058],
+        [0.34, y0 + 0.268, 0.056],
+      ], 0.0012, [wBrown, wRed, wOrange]);
+      rod(g, mGland, [0.34, y0 + 0.257, 0.056], [0.34, y0 + 0.27, 0.056], 0.0055, 16);
+      // clips holding the lead to the frame leg
+      for (const yy of [-0.17, -0.4]) rbox(g, std("#1c1d1f", 0.5), -0.339, -0.321, yy - 0.006, yy + 0.006, 0.2, 0.2135, 0.002);
+    }
+
+    // ---- motor leads: from the motor through a grommet in the orange bar, along it, down to the blower drive ----
+    {
+      const mRedW = std("#c41d1d", 0.45),
+        mBlkW = std("#1c1c1c", 0.5);
+      const xb = DX1 + 0.036;
+      rod(g, mGland, [xb - 0.001, YC, 0.022], [xb + 0.004, YC, 0.022], 0.0045, 14);
+      cable(g, [
+        [xb + 0.003, YC, 0.026],
+        [xb + 0.0052, YC, 0.05],
+        [xb + 0.0052, YC, 0.12],
+        [xb + 0.0052, YC - 0.002, 0.172],
+        [xb + 0.002, YC - 0.012, 0.192],
+        [0.664, YC - 0.04, 0.198],
+        [0.668, TABLE_Y + 0.025, 0.2],
+        [0.67, TABLE_Y + 0.0018, 0.204],
+        [0.67, TABLE_Y + 0.0002, 0.2116],
+        [0.67, TABLE_Y - 0.005, 0.2132],
+        [0.67, TABLE_Y - 0.03, 0.2105],
+        [0.67, y0 + 0.38, 0.2085],
+        [0.6, y0 + 0.32, 0.19],
+        [0.53, y0 + 0.29, 0.14],
+        [0.49, y0 + 0.272, 0.07],
+        [0.48, y0 + 0.268, 0.056],
+      ], 0.0016, [mRedW, mBlkW], [1, 0, 0]);
+      rod(g, mGland, [0.48, y0 + 0.257, 0.056], [0.48, y0 + 0.27, 0.056], 0.0055, 16);
+      for (const yy of [-0.17, -0.255]) rbox(g, std("#1c1d1f", 0.5), 0.661, 0.679, yy - 0.006, yy + 0.006, 0.2, 0.2135, 0.002);
+    }
+
+    // ---- force balance to the data unit (signal cable with plugs) ----
+    {
+      const b = R.balance;
+      rod(g, mPlug, [b.x, b.y, b.z], [b.x, b.y, b.z + 0.022], 0.0085, 18);
+      cable(g, [
+        [b.x, b.y, b.z + 0.02],
+        [b.x, b.y - 0.012, b.z + 0.04],
+        [b.x + 0.01, b.y - 0.07, 0.11],
+        [0.07, -0.42, 0.1],
+        [0.085, y0 + 0.2, 0.065],
+        [0.09, y0 + 0.14, 0.045],
+      ], 0.0038, mBlk);
+      rod(g, mPlug, [0.09, y0 + 0.118, 0.045], [0.09, y0 + 0.142, 0.045], 0.0085, 18);
+    }
+
+    // ---- data unit to the control room: down off the shelf, along the floor, under a cable cover, into the wall port ----
+    {
+      rod(g, mPlug, [-0.05, y0 + 0.04, -0.12], [-0.05, y0 + 0.04, -0.142], 0.008, 18);
+      const r = 0.0036;
+      cable(g, [
+        [-0.05, y0 + 0.04, -0.14],
+        [-0.05, y0 + 0.03, -0.17],
+        [-0.05, y0 + 0.008, -0.2045],
+        [-0.05, y0 - 0.014, -0.2165],
+        [-0.051, y0 - 0.06, -0.219],
+        [-0.055, F + 0.06, -0.222],
+        [-0.07, F + r, -0.255],
+        [-0.25, F + r, -0.29],
+        [-0.5, F + r, -0.3],
+        [-0.6, F + r, -0.3],
+      ], r, std("#2a78d6", 0.45));
+      // cable protector from beside the frame to the wall port: black rubber ramps each side, a raised centre channel
+      // with yellow and black hazard tape along its top, closed end caps
+      const cx0 = W0 + 0.075,
+        cx1 = -0.56,
+        czc = -0.3,
+        Lc = cx1 - cx0;
+      const prof = [
+        [-0.07, 0],
+        [-0.07, 0.003],
+        [-0.03, 0.022],
+        [0.03, 0.022],
+        [0.07, 0.003],
+        [0.07, 0],
+      ]; // (z across, y up)
+      const mRub = std("#26282b", 0.78);
+      const P = (x, k) => [x, F + prof[k][1], czc + prof[k][0]];
+      for (const [k0, k1] of [
+        [0, 1],
+        [1, 2],
+        [3, 4],
+        [4, 5],
+      ]) {
+        const a = P(cx0, k0),
+          b = P(cx1, k0),
+          c2 = P(cx1, k1),
+          d = P(cx0, k1);
+        const q = mesh(quad(a, d, c2, b), new T.MeshStandardMaterial({ color: col("#26282b"), roughness: 0.78, side: T.DoubleSide }));
+        g.add(q);
+      }
+      // ridges along the ramps (grip)
+      for (const s of [-1, 1])
+        for (let k = 1; k <= 3; k++) {
+          const t = k / 4,
+            zz = czc + s * (0.07 - 0.04 * t),
+            yy = F + 0.003 + 0.019 * t;
+          rod(g, mRub, [cx0, yy + 0.0006, zz], [cx1, yy + 0.0006, zz], 0.0011, 6);
+        }
+      const tape = canvasTex(
+        640,
+        128,
+        (c, w, h) => {
+          c.fillStyle = "#d99a00";
+          c.fillRect(0, 0, w, h);
+          c.fillStyle = "#141414";
+          for (let x = -h; x < w + h; x += 80) {
+            c.beginPath();
+            c.moveTo(x, h - 10);
+            c.lineTo(x + 40, h - 10);
+            c.lineTo(x + 40 + (h - 20), 10);
+            c.lineTo(x + (h - 20), 10);
+            c.closePath();
+            c.fill();
+          }
+          c.fillRect(0, 0, w, 10);
+          c.fillRect(0, h - 10, w, 10);
+        },
+        2
+      );
+      tape.wrapS = T.RepeatWrapping;
+      tape.repeat.set(Lc / 0.3, 1);
+      const top = mesh(new T.PlaneGeometry(Lc, 0.06), new T.MeshStandardMaterial({ map: tape, roughness: 0.7 }), false, true);
+      top.rotation.x = -Math.PI / 2;
+      top.position.set((cx0 + cx1) / 2, F + 0.0222, czc);
+      g.add(top);
+      const capS = new T.Shape(prof.map(([z, y]) => new T.Vector2(z, y)));
+      for (const [x, ry] of [
+        [cx1, Math.PI / 2],
+        [cx0, -Math.PI / 2],
+      ]) {
+        const cap = mesh(new T.ShapeGeometry(capS), new T.MeshStandardMaterial({ color: col("#1d1f22"), roughness: 0.8, side: T.DoubleSide }), false, true);
+        cap.rotation.y = ry;
+        cap.position.set(x, F, czc);
+        g.add(cap);
+      }
+      // wall port: plate with a brush strip where the cover meets the wall
+      rbox(g, std("#2a2f35", 0.45, { metalness: 0.4 }), W0 + 0.001, W0 + 0.07, F, F + 0.24, -0.42, -0.18, 0.006);
+      box(g, std("#0d0e0f", 0.9), W0 + 0.069, W0 + 0.072, F + 0.004, F + 0.035, -0.36, -0.24, false);
+      decal(g, textSign(256, 96, "#2a2f35", [["DATA TO", 28, "#cfd6dd", 700], ["CONTROL ROOM", 28, "#cfd6dd", 700]]), 0.14, 0.052, [W0 + 0.0705, F + 0.16, -0.3], 0.6).rotation.y = Math.PI / 2;
+    }
+
+    // ---- floor power box beside the frame; the drive's cord plugs into it ----
+    const pb = { x0: -0.68, x1: -0.56, z0: -0.02, z1: 0.12 };
+    {
+      rbox(g, std("#8d969e", 0.3, { metalness: 0.7 }), pb.x0, pb.x1, F, F + 0.085, pb.z0, pb.z1, 0.008);
+      for (const [x, z] of [
+        [pb.x1, 0.03],
+        [pb.x0, 0.07],
+      ]) {
+        rbox(g, std("#f2f2ee", 0.5), x - 0.002, x + 0.002, F + 0.02, F + 0.07, z - 0.025, z + 0.025, 0.004);
+      }
+      decal(g, textSign(256, 64, "#8d969e", [["230 V", 34, "#1b2733", 800]]), 0.06, 0.015, [(pb.x0 + pb.x1) / 2, F + 0.0855, (pb.z0 + pb.z1) / 2], 0.4).rotation.x = -Math.PI / 2;
+    }
+    // drive power cord: from the back of the drive, off the shelf, along the floor under the frame to the box
+    {
+      const r = 0.0034;
+      rod(g, mPlug, [0.46, y0 + 0.05, -0.1], [0.46, y0 + 0.05, -0.125], 0.009, 16);
+      cable(g, [
+        [0.46, y0 + 0.05, -0.122],
+        [0.46, y0 + 0.04, -0.16],
+        [0.46, y0 + 0.008, -0.2045],
+        [0.46, y0 - 0.014, -0.2165],
+        [0.458, y0 - 0.06, -0.219],
+        [0.45, F + 0.06, -0.222],
+        [0.43, F + r, -0.26],
+        [0.33, F + r, -0.12],
+        [0.05, F + r, 0.0],
+        [-0.3, F + r, 0.03],
+        [-0.5, F + r, 0.03],
+        [-0.53, F + 0.03, 0.03],
+        [-0.545, F + 0.045, 0.03],
+      ], r, mBlk);
+      rbox(g, mPlug, pb.x1 + 0.002, pb.x1 + 0.03, F + 0.03, F + 0.06, 0.012, 0.048, 0.004);
+    }
+
+    // soft contact shadow under the test frame
+    blob(g, 0.17, 0, 1.5, 0.75, F, 0.4);
+    return g;
+  }
+
+  // ---------- air: streaks (thin ribbons that follow the flow, widest at the head) and steam (soft puffs) ----------
+  const stVS = `
+    attribute vec3 aNext;
+    attribute float aSide, aA, aW;
+    attribute vec3 aCol;
+    uniform vec2 uRes;
+    uniform float uWidth;
+    varying float vA;
+    varying vec3 vCol;
+    void main() {
+      vA = aA;
+      vCol = aCol;
+      vec4 c0 = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      vec4 c1 = projectionMatrix * modelViewMatrix * vec4(aNext, 1.0);
+      vec2 d = vec2(1.0, 0.0);
+      if (c0.w > 0.0 && c1.w > 0.0) {
+        vec2 e = (c1.xy / c1.w - c0.xy / c0.w) * uRes;
+        float l = length(e);
+        if (l > 1e-4) d = e / l;
+      }
+      vec2 n = vec2(-d.y, d.x);
+      c0.xy += n * aSide * aW * uWidth * 2.0 / uRes * c0.w;
+      gl_Position = c0;
+    }`;
+  const stFS = `
+    varying float vA;
+    varying vec3 vCol;
+    void main() {
+      if (vA < 0.004) discard;
+      gl_FragColor = vec4(vCol, vA);
+    }`;
+  // steam: soft bands along the lanes, each a camera-facing ribbon of fixed width in metres. A noise pattern moves
+  // down the band at the air's speed (aPh grows with the air that has passed), so the fog streams smoothly
+  const fgVS = `
+    attribute vec3 aNext;
+    attribute float aSide, aTau, aPh, aA, aW, aSeed, aTurb;
+    uniform vec2 uRes;
+    uniform float uWW;
+    varying float vA, vS, vX, vSeed, vTurb;
+    void main() {
+      vS = aSide;
+      vX = aTau - aPh;
+      vSeed = aSeed;
+      vTurb = aTurb;
+      vec4 c0 = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      vec4 c1 = projectionMatrix * modelViewMatrix * vec4(aNext, 1.0);
+      vec2 d = vec2(1.0, 0.0);
+      if (c0.w > 0.0 && c1.w > 0.0) {
+        vec2 e = (c1.xy / c1.w - c0.xy / c0.w) * uRes;
+        float l = length(e);
+        if (l > 1e-4) d = e / l;
+      }
+      vec2 n = vec2(-d.y, d.x);
+      float px = max(1.5, aW * uWW * projectionMatrix[1][1] * uRes.y * 0.5 / max(c0.w, 1e-3));
+      c0.xy += n * aSide * px * 2.0 / uRes * c0.w;
+      // fade bands that pass right by the camera (the Inside view sits in the flow)
+      vA = aA * smoothstep(0.018, 0.07, c0.w);
+      gl_Position = c0;
+    }`;
+  const fgFS = `
+    uniform vec3 uCol;
+    uniform float uTime, uK;
+    varying float vA, vS, vX, vSeed, vTurb;
+    float hs(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+    float vn(vec2 p) {
+      vec2 i = floor(p), f = fract(p);
+      f = f * f * (3.0 - 2.0 * f);
+      float x0 = mod(i.x, 64.0), x1 = mod(i.x + 1.0, 64.0);
+      return mix(mix(hs(vec2(x0, i.y)), hs(vec2(x1, i.y)), f.x), mix(hs(vec2(x0, i.y + 1.0)), hs(vec2(x1, i.y + 1.0)), f.x), f.y);
+    }
+    float fbm(vec2 p) {
+      float s = 0.0, a = 0.5;
+      for (int i = 0; i < 4; i++) {
+        s += a * vn(p);
+        p = p * 2.0 + vec2(17.0, 9.2);
+        a *= 0.5;
+      }
+      return s;
+    }
+    void main() {
+      if (vA < 0.003) discard;
+      float across = vS * mix(0.9, 2.6, vTurb) + vSeed * 13.0;
+      vec2 q = vec2(vX * uK, across);
+      float w = vn(vec2(q.x * 0.5 + 3.0, across * 0.7 + uTime * (0.25 + 1.2 * vTurb)));
+      float n = fbm(q + vec2(0.0, (w - 0.5) * (0.9 + 2.0 * vTurb)));
+      float edge = exp(-vS * vS * 2.4);
+      float a = vA * edge * smoothstep(0.22, 0.78, n);
+      if (a < 0.003) discard;
+      gl_FragColor = vec4(uCol * (0.82 + 0.3 * n), a);
+    }`;
+
+  // environment for reflections: a simple version of the lab or the hall around the camera
+  function makeEnv(renderer) {
+    const lab = true;
+    const pmrem = new T.PMREMGenerator(renderer);
+    const es = new T.Scene();
+    const sg = new T.SphereGeometry(10, 32, 16);
+    const cols = [];
+    const pos = sg.attributes.position;
+    const [ct, cm, cb] = lab ? ["#f3f5f7", "#d3d9de", "#7d858c"] : ["#4f565d", "#8b939a", "#6e7377"];
+    for (let i = 0; i < pos.count; i++) {
+      const y = pos.getY(i) / 10;
+      const c = y > 0 ? new T.Color().lerpColors(col(cm), col(ct), y) : new T.Color().lerpColors(col(cm), col(cb), -y);
+      cols.push(c.r, c.g, c.b);
+    }
+    sg.setAttribute("color", new T.Float32BufferAttribute(cols, 3));
+    es.add(new T.Mesh(sg, new T.MeshBasicMaterial({ vertexColors: true, side: T.BackSide })));
+    const panel = (x, y, z, w, h, k) => {
+      const p = new T.Mesh(new T.PlaneGeometry(w, h), new T.MeshBasicMaterial({ color: new T.Color(k, k, k * 0.97), side: T.DoubleSide }));
+      p.position.set(x, y, z);
+      p.lookAt(0, 0, 0);
+      es.add(p);
+    };
+    if (lab) {
+      for (const x of [-4, 0, 4]) for (const z of [-4, 0, 4]) panel(x, 6, z, 2, 2, 5);
+      panel(7, 1, 0, 1.5, 6, 2.2);
+      panel(-3, 2, -7, 5, 2, 1.4);
+    } else {
+      for (const x of [-6, -2, 2, 6]) for (const z of [-3, 3]) panel(x, 8, z, 0.9, 0.9, 9);
+      panel(-8, 1, 0, 4, 4, 1.6);
+    }
+    const tex = pmrem.fromScene(es, 0.02).texture;
+    pmrem.dispose();
+    return tex;
+  }
+
+  function create(host) {
+    const scene = new T.Scene();
+    const renderer = new T.WebGLRenderer({ antialias: true, alpha: false });
+    // render a little above the screen's own resolution on standard screens, so edges and text stay crisp
+    const DPR = Math.min(window.devicePixelRatio || 1, 2);
+    renderer.setPixelRatio(Math.max(DPR, 1.5));
+    renderer.outputEncoding = T.sRGBEncoding;
+    renderer.toneMapping = T.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.0;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = T.PCFSoftShadowMap;
+    renderer.shadowMap.autoUpdate = false;
+    renderer.setScissorTest(true);
+    const gl = renderer.domElement;
+    gl.className = "af3d-gl";
+    gl.setAttribute("role", "img");
+    host.appendChild(gl);
+    const ov = document.createElement("canvas");
+    ov.className = "af3d-ov";
+    host.appendChild(ov);
+    const og = ov.getContext("2d");
+
+    // lights: studio sky from an environment map, a little fill, and a key light for shape and shadows
+    const hemi = new T.HemisphereLight(col("#ffffff"), col("#9aa3ab"), 0.4);
+    scene.add(hemi);
+    const key = new T.DirectionalLight(col("#fffaf2"), 1.5);
+    key.position.set(-0.9, 2.2, 1.4);
+    key.target.position.set(0.15, 0, 0);
+    key.castShadow = true;
+    key.shadow.mapSize.set(2048, 2048);
+    Object.assign(key.shadow.camera, { left: -1.1, right: 1.1, top: 1.1, bottom: -1.1, near: 0.5, far: 6 });
+    key.shadow.bias = -0.0004;
+    key.shadow.normalBias = 0.004;
+    key.shadow.radius = 4;
+    scene.add(key, key.target);
+    const R = buildRig(scene);
+    // live readings for the screens in the lab and the control room
+    const liveC = document.createElement("canvas");
+    liveC.width = 1024;
+    liveC.height = 576;
+    R.liveTex = new T.CanvasTexture(liveC);
+    R.liveTex.encoding = T.sRGBEncoding;
+    buildLab(scene, R);
+    buildSetup(scene, R);
+    scene.environment = makeEnv(renderer);
+    scene.background = col("#dfe3e7");
+
+    // pressure glows above and below the wing
+    const glowTex = canvasTex(128, 128, (c, w, h) => {
+      const gr = c.createRadialGradient(w / 2, h / 2, 2, w / 2, h / 2, w / 2);
+      gr.addColorStop(0, "rgba(255,255,255,1)");
+      gr.addColorStop(1, "rgba(255,255,255,0)");
+      c.fillStyle = gr;
+      c.fillRect(0, 0, w, h);
+    });
+    const mkGlow = (hex) => {
+      const s = new T.Sprite(new T.SpriteMaterial({ map: glowTex, color: col(hex), transparent: true, opacity: 0, depthWrite: false }));
+      s.scale.set(250 * PXM, 88 * PXM, 1);
+      scene.add(s);
+      s.raycast = () => {};
+      return s;
+    };
+    const glowLo = mkGlow("#2a78d6"),
+      glowHi = mkGlow("#d03b3b");
+
+    // air lanes: the same 19 lanes as the 2D drawing
+    const LANES = [];
+    for (let U = 110; U <= 430 - 68; U += 14) LANES.push(U);
+    const XL0 = TX0 + 0.004,
+      XL1 = DX1 - 0.07;
+    // streaks: SPER per lane in each of four sheets across the span, NT points each
+    const SZ = [-0.06, -0.02, 0.02, 0.06];
+    const SPER = 9,
+      NT = 9;
+    const NS = LANES.length * SZ.length * SPER,
+      NV = NS * NT * 2;
+    const sF = new Float32Array(NS);
+    for (let i = 0; i < NS; i++) sF[i] = (((i % SPER) + 0.618 * Math.floor(i / SPER)) / SPER) % 1;
+    const sPos = new Float32Array(NV * 3),
+      sNext = new Float32Array(NV * 3),
+      sSide = new Float32Array(NV),
+      sA = new Float32Array(NV),
+      sW = new Float32Array(NV),
+      sCol = new Float32Array(NV * 3);
+    const sIdx = [];
+    for (let i = 0; i < NS; i++)
+      for (let j = 0; j < NT; j++) {
+        const v = (i * NT + j) * 2;
+        sSide[v] = -1;
+        sSide[v + 1] = 1;
+        sW[v] = sW[v + 1] = lerp(1, 0.3, j / (NT - 1));
+        if (j < NT - 1) sIdx.push(v, v + 1, v + 2, v + 1, v + 3, v + 2);
+      }
+    const sgeo = new T.BufferGeometry();
+    sgeo.setAttribute("position", new T.BufferAttribute(sPos, 3));
+    sgeo.setAttribute("aNext", new T.BufferAttribute(sNext, 3));
+    sgeo.setAttribute("aSide", new T.BufferAttribute(sSide, 1));
+    sgeo.setAttribute("aA", new T.BufferAttribute(sA, 1));
+    sgeo.setAttribute("aW", new T.BufferAttribute(sW, 1));
+    sgeo.setAttribute("aCol", new T.BufferAttribute(sCol, 3));
+    sgeo.setIndex(sIdx);
+    const smat = new T.ShaderMaterial({ vertexShader: stVS, fragmentShader: stFS, uniforms: { uRes: { value: new T.Vector2(800, 600) }, uWidth: { value: 1.4 } }, transparent: true, depthWrite: false });
+    const streaks = new T.Mesh(sgeo, smat);
+    streaks.frustumCulled = false;
+    streaks.raycast = () => {};
+    scene.add(streaks);
+    // steam: a fog band along every lane in five sheets across the span, NSEG segments each (closer together in the
+    // test section, where the air bends round the wing)
+    const FZ = [-0.068, -0.034, 0, 0.034, 0.068];
+    const NSEG = 64,
+      NSA = 42;
+    const XS = [];
+    for (let j = 0; j <= NSEG; j++) XS.push(j <= NSA ? lerp(XL0, TX1 + 0.04, j / NSA) : lerp(TX1 + 0.04, XL1, (j - NSA) / (NSEG - NSA)));
+    // distance along the band, counted in "air passed": slower air in the diffuser packs the pattern closer
+    const TAU = [0];
+    for (let j = 1; j <= NSEG; j++) {
+      const xm = (XS[j] + XS[j - 1]) / 2;
+      TAU.push(TAU[j - 1] + (XS[j] - XS[j - 1]) * widen(xm) * widenZ(xm));
+    }
+    const FK = 24, // noise cells per metre of band
+      FPER = 128 / FK; // the pattern repeats after this much air, so the phase can wrap
+    const NR = LANES.length * FZ.length,
+      NFV = NR * (NSEG + 1) * 2;
+    const fPos = new Float32Array(NFV * 3),
+      fNext = new Float32Array(NFV * 3),
+      fSide = new Float32Array(NFV),
+      fTau = new Float32Array(NFV),
+      fPh = new Float32Array(NFV),
+      fA = new Float32Array(NFV),
+      fW = new Float32Array(NFV),
+      fSeed = new Float32Array(NFV),
+      fTurb = new Float32Array(NFV);
+    const fIdx = [];
+    for (let r = 0; r < NR; r++)
+      for (let j = 0; j <= NSEG; j++) {
+        const v = (r * (NSEG + 1) + j) * 2;
+        fSide[v] = -1;
+        fSide[v + 1] = 1;
+        fSeed[v] = fSeed[v + 1] = (r * 0.6180339) % 1;
+        fTau[v] = fTau[v + 1] = TAU[j];
+        if (j < NSEG) fIdx.push(v, v + 1, v + 2, v + 1, v + 3, v + 2);
+      }
+    const fgeo = new T.BufferGeometry();
+    fgeo.setAttribute("position", new T.BufferAttribute(fPos, 3));
+    fgeo.setAttribute("aNext", new T.BufferAttribute(fNext, 3));
+    fgeo.setAttribute("aSide", new T.BufferAttribute(fSide, 1));
+    fgeo.setAttribute("aTau", new T.BufferAttribute(fTau, 1));
+    fgeo.setAttribute("aPh", new T.BufferAttribute(fPh, 1));
+    fgeo.setAttribute("aA", new T.BufferAttribute(fA, 1));
+    fgeo.setAttribute("aW", new T.BufferAttribute(fW, 1));
+    fgeo.setAttribute("aSeed", new T.BufferAttribute(fSeed, 1));
+    fgeo.setAttribute("aTurb", new T.BufferAttribute(fTurb, 1));
+    fgeo.setIndex(fIdx);
+    const fmat = new T.ShaderMaterial({
+      vertexShader: fgVS,
+      fragmentShader: fgFS,
+      uniforms: { uRes: { value: new T.Vector2(800, 600) }, uWW: { value: 0.0072 }, uTime: { value: 0 }, uK: { value: FK }, uCol: { value: new T.Color("#f2f6fa") } },
+      transparent: true,
+      depthWrite: false,
+      side: T.DoubleSide, // the bands face either way depending on the view
+    });
+    const steam = new T.Mesh(fgeo, fmat);
+    steam.frustumCulled = false;
+    steam.raycast = () => {};
+    const fPhL = new Float32Array(LANES.length); // air passed along each lane (wraps at FPER)
+    const fY = new Float32Array(NSEG + 1);
+    // a dark panel behind the far wall so the steam shows (as in smoke tunnels)
+    const backing = mesh(new T.PlaneGeometry(TX1 - TX0, IH), std("#0e1114", 0.9), false, true);
+    backing.position.set(0, YC, -IW / 2 - 0.0075);
+    backing.visible = false;
+    let airMode = "streaks";
+    const wv = { y: yOf(REST_PX), v: 0 }; // shown wing height and speed (a light spring on its rods)
+
+    const camV = new T.PerspectiveCamera(40, 2, 0.004, 40);
+
+    // ---------------- camera presets for the 3D view ----------------
+    // each: what it looks at, the direction it looks from (az from the front, el up) and how far, and its lens
+    // fit: [width, height] in metres to fill the view (the side elevation), instead of a fixed distance
+    const PRESETS = [
+      { id: "side", label: "Side", hint: "Side view of the test section through the clear wall", look: () => [0.03, 0.085, 0], az: 0, el: 0, fit: [0.42, 0.27], fov: 16 },
+      { id: "overview", label: "Overview", hint: "The whole tunnel, from the fan end", look: () => [0.16, 0.0, 0], az: 0.72, el: 0.36, dist: 1.6, fov: 38 },
+      { id: "wing", label: "Wing", hint: "Close to the wing through the clear wall", look: () => [0, camWingY, 0], az: 0.55, el: 0.28, dist: 0.5, fov: 36 },
+      { id: "inside", label: "Inside", hint: "Inside the test section, just behind the wing, in the moving air", look: () => [0, camWingY, 0], az: 0.75, el: 0.3, dist: 0.12, fov: 62, inside: true },
+      { id: "fan", label: "Fan", hint: "The fan at the outlet", look: () => [DX1 - 0.04, YC, 0], az: Math.PI / 2 + 0.6, el: 0.2, dist: 0.46, fov: 40 },
+      { id: "room", label: "Room", hint: "The whole wind tunnel test room, from the front corner", look: () => [-0.3, -0.2, -0.4], az: 0.62, el: 0.2, dist: 3.6, fov: 56 },
+      { id: "top", label: "Top", hint: "Looking down through the clear lid", look: () => [0.08, 0.04, 0], az: 0, el: 1.42, dist: 0.95, fov: 46 },
+    ];
+    let preset = PRESETS[0];
+    try {
+      const sv = window.localStorage && localStorage.getItem("af3d-cam");
+      preset = PRESETS.find((p) => p.id === sv) || preset;
+    } catch (e) {}
+    let wingY = yOf(REST_PX);
+    let camWingY = wingY; // what the cameras follow: the wing height without the shake, eased
+    function presetDist(p) {
+      if (!p.fit) return p.dist;
+      const t = Math.tan((p.fov * D2R) / 2);
+      return Math.max(p.fit[1] / 2 / t, p.fit[0] / 2 / (t * camV.aspect));
+    }
+
+    // ---------------- view state ----------------
+    const views = {
+      v3: { cam: camV, az: 0, el: 0, azT: 0, elT: 0, arm: null, zoom: 1, zoomT: 1, anchor: null, panGoal: null, pan: new T.Vector3(), look: new T.Vector3(), rect: { x: 0, y: 0, w: 1, h: 1 } },
+    };
+    // the 3D view's own camera eases between presets
+    const base = { look: new T.Vector3(...preset.look()), az: preset.az, el: preset.el, dist: presetDist(preset), fov: preset.fov };
+    const ZMIN = { v3: 0.015 },
+      ZMAX = { v3: 10 };
+
+    // ---------------- DOM tools ----------------
+    const style = document.createElement("style");
+    style.textContent =
+      ".af3d-gl,.af3d-ov{position:absolute;left:0;top:0;width:100%;height:100%;display:block;border-radius:8px}" +
+      ".af3d-gl{touch-action:none;cursor:grab}.af3d-gl.drag{cursor:grabbing}.af3d-ov{pointer-events:none}" +
+      ".af3d-tools{position:absolute;display:flex;gap:8px;z-index:2}" +
+      ".af3d-tools button{height:40px;min-width:40px;border-radius:8px;border:1px solid rgba(23,41,59,.18);background:rgba(252,253,254,.92);color:#17293b;font:700 20px/1 'Rajdhani','Segoe UI',sans-serif;cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 3px rgba(23,41,59,.12);padding:0}" +
+      ".af3d-tools button:hover{border-color:#2a78d6;color:#2a78d6}.af3d-tools button:focus-visible{outline:2px solid #2a78d6;outline-offset:1px}" +
+      ".af3d-tools button.wide{padding:0 14px;font-size:15px;letter-spacing:.04em;white-space:nowrap}" +
+      ".af3d-tools button:disabled{opacity:.45;cursor:default}" +
+      ".af3d-tools .af3d-label{height:40px;display:flex;align-items:center;padding:0 10px 0 12px;border-radius:8px;background:#17293b;color:#fff;font:700 15px/1 'Rajdhani','Segoe UI',sans-serif;letter-spacing:.08em;text-transform:uppercase;white-space:nowrap;box-shadow:0 1px 3px rgba(23,41,59,.12)}" +
+      ".af3d-tools .af3d-label .lof-i{margin-left:8px;width:17px;height:17px;font-size:11px;opacity:.9}" +
+      ".af3d-tools button[aria-pressed=true]{background:#17293b;color:#fff;border-color:#17293b}" +
+      ".af3d-cams{flex-wrap:wrap}" +
+      ".tunnel-wrap:fullscreen{background:#2e3c41;padding:8px;box-sizing:border-box}";
+    host.appendChild(style);
+    function tools(name) {
+      const d = document.createElement("div");
+      d.className = "af3d-tools";
+      const mk = (txt, title, fn, wide) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.textContent = txt;
+        b.title = title;
+        b.setAttribute("aria-label", title);
+        if (wide) b.className = "wide";
+        b.addEventListener("click", (e) => {
+          e.stopPropagation();
+          fn();
+        });
+        d.appendChild(b);
+        return b;
+      };
+      d.mk = mk;
+      mk("−", "Zoom out", () => zoomAt(name, 1.2));
+      mk("+", "Zoom in", () => zoomAt(name, 1 / 1.2));
+      mk("Reset view", "Reset view (or double-click the view)", () => resetView(name), true);
+      host.appendChild(d);
+      return d;
+    }
+    const toolV = tools("v3");
+    const fsOK = !!(host.requestFullscreen && document.fullscreenEnabled);
+    const fsBtn = toolV.mk("⛶ Full screen", "Full screen (F)", () => toggleFull(), true);
+    if (!fsOK) fsBtn.style.display = "none";
+    function toggleFull() {
+      if (!fsOK) return;
+      if (document.fullscreenElement) document.exitFullscreen();
+      else host.requestFullscreen().catch(() => {});
+    }
+    const onFs = () => {
+      const on = document.fullscreenElement === host;
+      fsBtn.textContent = on ? "Exit full screen" : "⛶ Full screen";
+      setTimeout(resize, 50);
+    };
+    document.addEventListener("fullscreenchange", onFs);
+
+    // camera buttons of the 3D view
+    const camBar = document.createElement("div");
+    camBar.className = "af3d-tools af3d-cams";
+    camBar.setAttribute("role", "group");
+    camBar.setAttribute("aria-label", "3D view camera");
+    {
+      const lb = document.createElement("span");
+      lb.className = "af3d-label";
+      lb.textContent = "Views";
+      camBar.appendChild(lb);
+    }
+    const camBtns = PRESETS.map((p) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "wide";
+      b.textContent = p.label;
+      b.title = p.hint + " (C changes camera)";
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        setPreset(p);
+      });
+      camBar.appendChild(b);
+      return b;
+    });
+    host.appendChild(camBar);
+    const airBar = document.createElement("div");
+    airBar.className = "af3d-tools";
+    airBar.setAttribute("role", "group");
+    airBar.setAttribute("aria-label", "How the air is shown");
+    const airBtns = [
+      ["streaks", "Streaks", "Show the air as moving streaks"],
+      ["steam", "Steam", "Show the air as steam (a dark panel goes behind the test section)"],
+    ].map(([id, txt, title]) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "wide";
+      b.textContent = txt;
+      b.title = title;
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        airMode = id;
+        markAir();
+        try {
+          localStorage.setItem("af3d-air", id);
+        } catch (er) {}
+      });
+      airBar.appendChild(b);
+      return [id, b];
+    });
+    function markAir() {
+      for (const [id, b] of airBtns) b.setAttribute("aria-pressed", id === airMode ? "true" : "false");
+    }
+    markAir();
+    function markCams() {
+      PRESETS.forEach((p, i) => camBtns[i].setAttribute("aria-pressed", p === preset ? "true" : "false"));
+    }
+    markCams();
+    // a new preset: the camera glides there from where it is now (drag offsets fold into the glide)
+    let trans = null; // camera move between views: { from, t }
+    function setPreset(p) {
+      const v = views.v3;
+      const off = camV.position.clone().sub(v.look);
+      const len = Math.max(1e-4, off.length());
+      let az = Math.atan2(off.x, off.z);
+      // take the short way round
+      az = p.az + Math.atan2(Math.sin(az - p.az), Math.cos(az - p.az));
+      trans = { t: 0, from: { look: v.look.clone(), az, el: Math.asin(clamp(off.y / len, -1, 1)), dist: len / wideFor(p), fov: camV.fov } };
+      // longer moves take longer (0.7 to 1.6 s), so the camera never whips round
+      {
+        const f = trans.from,
+          tl = p.look();
+        const turn = Math.abs(f.az - p.az) + Math.abs(f.el - p.el);
+        const zoomCh = Math.abs(Math.log(Math.max(1e-3, presetDist(p)) / Math.max(1e-3, f.dist)));
+        const shift = f.look.distanceTo(new T.Vector3(tl[0], tl[1], tl[2]));
+        trans.dur = clamp(0.6 + 0.22 * turn + 0.2 * zoomCh + 0.5 * shift, 0.7, 1.6);
+      }
+      trans.ins = !!p.inside;
+      base.look.copy(v.look);
+      base.az = az;
+      base.el = trans.from.el;
+      base.dist = trans.from.dist;
+      v.arm = len;
+      v.az = v.el = v.azT = v.elT = 0;
+      v.zoom = v.zoomT = 1;
+      v.pan.set(0, 0, 0);
+      v.anchor = v.panGoal = null;
+      preset = p;
+      markCams();
+      try {
+        localStorage.setItem("af3d-cam", p.id);
+      } catch (e) {}
+    }
+    function resetView(name) {
+      return setPreset(preset);
+    }
+    const onKey = (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const t = e.target;
+      if (t && (t.isContentEditable || t.tagName === "TEXTAREA" || (t.tagName === "INPUT" && !/range|button|checkbox|radio/.test(t.type)))) return;
+      if (!host.isConnected || !host.offsetParent) return;
+      if (e.key === "c" || e.key === "C") {
+        setPreset(PRESETS[(PRESETS.indexOf(preset) + 1) % PRESETS.length]);
+      } else if (e.key === "f" || e.key === "F") {
+        toggleFull();
+      } else return;
+      e.preventDefault();
+    };
+    document.addEventListener("keydown", onKey);
+    // the panel's Reset button sends "af3d-reset": back to the first camera preset and the Streaks air view
+    const onReset = () => {
+      setPreset(PRESETS[0]);
+    };
+    document.addEventListener("af3d-reset", onReset);
+
+    // ---------------- camera moves: orbit, pan, zoom at the pointer, click to glide ----------------
+    function viewAt() {
+      return "v3";
+    }
+    const rayc = new T.Raycaster();
+    function rayDir(name, px, py) {
+      const v = views[name],
+        rc = v.rect;
+      const nx = ((px - rc.x) / rc.w) * 2 - 1,
+        ny = 1 - ((py - rc.y) / rc.h) * 2;
+      return new T.Vector3(nx, ny, 0.5).unproject(v.cam).sub(v.cam.position).normalize();
+    }
+    // the solid thing under a point of a view (glass and smoke are looked through), or null
+    function pickAt(name, px, py) {
+      const cam = views[name].cam;
+      rayc.set(cam.position, rayDir(name, px, py));
+      rayc.far = 30;
+      for (const h of rayc.intersectObjects(scene.children, true)) {
+        let shown = true;
+        for (let ob = h.object; ob; ob = ob.parent) if (!ob.visible) shown = false;
+        const m = h.object.material;
+        if (!h.object.isMesh || !shown || (m && (m.isShaderMaterial || (m.transparent && m.opacity < 0.3)))) continue;
+        return h.point.clone();
+      }
+      return null;
+    }
+    // is a picked point on the rig (not the table around it)?
+    const onRig = (P) =>
+      P && P.x > -0.4 && P.x < DX1 + 0.1 && P.y > FLOOR_LAB + 0.004 && P.y < IH + 0.1 && Math.abs(P.z) < 0.24;
+    function pointAt(name, px, py, far) {
+      const v = views[name],
+        cam = v.cam;
+      const fwd = new T.Vector3();
+      cam.getWorldDirection(fwd);
+      const depth = Math.max(0.01, v.look.clone().sub(cam.position).dot(fwd));
+      let P = pickAt(name, px, py);
+      if (!P || P.clone().sub(cam.position).dot(fwd) > depth * far) {
+        const dir = rayDir(name, px, py);
+        P = cam.position.clone().addScaledVector(dir, depth / Math.max(0.05, dir.dot(fwd)));
+      }
+      P.x = clamp(P.x, BOUND.min[0], BOUND.max[0]);
+      P.y = clamp(P.y, BOUND.min[1] - 0.06, BOUND.max[1]);
+      P.z = clamp(P.z, BOUND.min[2], BOUND.max[2]);
+      return P;
+    }
+    // the zoom the view really shows: when a wall stops the camera arm, zooming in starts from there, not from
+    // the larger zoom asked for, so every step in moves the camera at once
+    function syncZoom(v) {
+      if (v.zoomVis != null && isFinite(v.zoomVis) && v.zoomVis < v.zoomT) v.zoomT = v.zoom = Math.max(v.zoomVis, 1e-3);
+    }
+    // solid things the camera may not pass through: opaque meshes, not the room shell (the room bounds handle that),
+    // not the wing or its load (handled separately), not thin rods and leads, not glass or acrylic
+    let colliders = null;
+    function buildColliders() {
+      colliders = [];
+      const skip = new Set();
+      for (const g0 of [R.foil, R.load]) if (g0) g0.traverse((o) => skip.add(o));
+      scene.updateMatrixWorld(true);
+      const bb = new T.Box3(),
+        sz = new T.Vector3();
+      scene.traverse((o) => {
+        if (!o.isMesh || skip.has(o) || o === streaks || o === steam) return;
+        const m = o.material;
+        if (!m || Array.isArray(m) || m.isShaderMaterial || (m.transparent && m.opacity < 0.6)) return;
+        bb.setFromObject(o).getSize(sz);
+        const d = [sz.x, sz.y, sz.z].sort((a, b) => a - b);
+        if (d[2] > 3.5 || d[1] < 0.012) return;
+        colliders.push(o);
+      });
+    }
+    // how far along dir from o the camera can go before it meets a solid (Infinity if nothing within far)
+    function camHit(o, d, far, from) {
+      if (!colliders) buildColliders();
+      rayc.set(o, d);
+      rayc.near = Math.max(0.03, from || 0);
+      rayc.far = far;
+      const h = rayc.intersectObjects(colliders, false).find((x) => x.object.visible);
+      rayc.near = 0;
+      rayc.far = 30;
+      return h ? Math.max(0.03, h.distance - 0.025) : Infinity;
+    }
+    // how far the camera may be from what it looks at (so it stays in the room)
+    const wideFor = (p) => (p.inside || p.fit ? 1 : Math.max(1, 1.3 / Math.max(0.2, camV.aspect)));
+    const wideNow = () => wideFor(preset);
+    const zoomCap = () => BOUND.maxD / Math.max(0.02, base.dist * wideNow());
+    // zoom by factor (<1 = in), eased over a fraction of a second; the point under (px, py) stays put. The inside
+    // camera always zooms on the middle of its view, so it stays inside the tunnel.
+    function zoomAt(name, factor, px, py) {
+      const v = views[name],
+        cam = v.cam;
+      const lim = name === "v3" && preset.inside ? [0.4, 12] : [ZMIN[name], Math.min(ZMAX[name], zoomCap())];
+      if (factor < 1) syncZoom(v);
+      const z1 = clamp(v.zoomT * factor, lim[0], lim[1]);
+      if (Math.abs(z1 / v.zoomT - 1) < 1e-6) return;
+      const z0 = v.zoomT;
+      v.zoomT = z1;
+      v.anchor = null;
+      if (z1 > z0) {
+        // zooming out: about the middle of the view, and any earlier pan shrinks in step, so by the preset distance the
+        // view is back on what the preset frames
+        if (!(name === "v3" && preset.inside)) v.panGoal = (v.panGoal || v.pan).clone().multiplyScalar(z0 / z1);
+        return;
+      }
+      // a click glide still running: zoom about the spot it is gliding to
+      if (v.panGoal) return;
+      if (px != null && !(name === "v3" && preset.inside)) v.anchor = pointAt(name, px, py, 1.6);
+    }
+    const _za = new T.Vector3();
+    function stepZoom(dt) {
+      for (const name of ["v3"]) {
+        const v = views[name];
+        if (v.panGoal) {
+          v.pan.lerp(v.panGoal, 1 - Math.exp(-dt * 11));
+          if (v.pan.distanceTo(v.panGoal) < 1e-4) {
+            v.pan.copy(v.panGoal);
+            v.panGoal = null;
+          }
+        }
+        if (Math.abs(v.zoom / v.zoomT - 1) < 1e-4) {
+          if (v.zoom !== v.zoomT && v.anchor) v.pan.addScaledVector(_za.copy(v.anchor).sub(v.look), 1 - v.zoomT / v.zoom);
+          v.zoom = v.zoomT;
+          v.anchor = null;
+          continue;
+        }
+        const z1 = Math.exp(lerp(Math.log(v.zoom), Math.log(v.zoomT), 1 - Math.exp(-dt * 9)));
+        if (v.anchor) v.pan.addScaledVector(_za.copy(v.anchor).sub(v.look), 1 - z1 / v.zoom);
+        v.zoom = z1;
+      }
+    }
+    // click (no drag): glide the view's centre to the spot and move a little closer
+    function goTo(name, px, py) {
+      const v = views[name];
+      if (name === "v3" && preset.inside) return false;
+      // any solid can be clicked; a click on empty air (or on a wall far behind the tunnel) glides sideways at the
+      // current depth
+      const P = pointAt(name, px, py, 2);
+      v.anchor = null;
+      v.panGoal = v.pan.clone().add(P.sub(v.look));
+      syncZoom(v);
+      v.zoomT = clamp(v.zoomT * 0.7, ZMIN[name], Math.min(ZMAX[name], zoomCap()));
+      return true;
+    }
+    function panBy(name, dx, dy) {
+      const v = views[name],
+        cam = v.cam;
+      const d = cam.position.distanceTo(v.look);
+      const wpp = (2 * d * Math.tan((cam.fov * D2R) / 2)) / Math.max(1, v.rect.h);
+      const right = new T.Vector3().setFromMatrixColumn(cam.matrixWorld, 0);
+      const upv = new T.Vector3().setFromMatrixColumn(cam.matrixWorld, 1);
+      const goal = v.panGoal || v.pan.clone();
+      goal.addScaledVector(right, -dx * wpp).addScaledVector(upv, dy * wpp);
+      goal.clampLength(0, name === "v3" && preset.inside ? 0.06 : 2.5);
+      v.panGoal = goal;
+    }
+
+    // pointer: drag to orbit, right-drag / shift-drag / two fingers to pan, wheel / pinch to zoom, click to glide
+    const ptrs = new Map();
+    let dragView = null,
+      click = null,
+      dragMode = "orbit",
+      pinch = null;
+    const local = (e) => {
+      const r = gl.getBoundingClientRect();
+      return { x: e.clientX - r.left, y: e.clientY - r.top };
+    };
+    gl.addEventListener("contextmenu", (e) => e.preventDefault());
+    gl.addEventListener("pointerdown", (e) => {
+      const q = local(e);
+      ptrs.set(e.pointerId, q);
+      if (ptrs.size === 1) {
+        click = { x: q.x, y: q.y, moved: 0, button: e.button };
+        dragView = viewAt(q.x, q.y);
+        dragMode = e.button === 2 || e.button === 1 || e.shiftKey || e.ctrlKey || e.metaKey ? "pan" : "orbit";
+      }
+      if (ptrs.size === 2) {
+        const [a, b] = [...ptrs.values()];
+        pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
+        click = null;
+      }
+      try {
+        gl.setPointerCapture(e.pointerId);
+      } catch (err) {}
+      gl.classList.add("drag");
+    });
+    gl.addEventListener("pointermove", (e) => {
+      const p = ptrs.get(e.pointerId);
+      if (!p || !dragView) return;
+      const q = local(e);
+      const dx = q.x - p.x,
+        dy = q.y - p.y;
+      p.x = q.x;
+      p.y = q.y;
+      if (click) click.moved += Math.hypot(dx, dy);
+      if (click && click.moved < 5 && ptrs.size < 2) return;
+      const v = views[dragView];
+      if (ptrs.size >= 2) {
+        const [a, b] = [...ptrs.values()];
+        const d = Math.hypot(a.x - b.x, a.y - b.y),
+          mx = (a.x + b.x) / 2,
+          my = (a.y + b.y) / 2;
+        if (pinch && pinch.d > 0 && d > 0) {
+          zoomAt(dragView, pinch.d / d, mx, my);
+          panBy(dragView, mx - pinch.mx, my - pinch.my);
+        }
+        pinch = { d, mx, my };
+        return;
+      }
+      if (dragMode === "pan") panBy(dragView, dx, dy);
+      else {
+        const ins = dragView === "v3" && preset.inside;
+        v.azT -= dx * (ins ? 0.005 : 0.0055);
+        const elBase = dragView === "v3" ? base.el : 0;
+        v.elT = clamp(v.elT + dy * 0.0045, (ins ? -1.45 : -0.7) - elBase, (ins ? 1.45 : 1.5) - elBase);
+      }
+    });
+    const up = (e) => {
+      if (e.type === "pointerup" && click && ptrs.size === 1 && click.moved < 5 && click.button === 0 && dragView) goTo(dragView, click.x, click.y);
+      if (ptrs.size > 1) click = null;
+      ptrs.delete(e.pointerId);
+      if (ptrs.size < 2) pinch = null;
+      if (!ptrs.size) {
+        dragView = null;
+        gl.classList.remove("drag");
+      }
+    };
+    gl.addEventListener("pointerup", up);
+    gl.addEventListener("pointercancel", up);
+    gl.addEventListener("dblclick", (e) => {
+      const q = local(e);
+      resetView(viewAt(q.x, q.y));
+    });
+    gl.addEventListener(
+      "wheel",
+      (e) => {
+        e.preventDefault();
+        const q = local(e);
+        const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+        zoomAt(viewAt(q.x, q.y), Math.exp(clamp(dy, -100, 100) * 0.0009), q.x, q.y);
+      },
+      { passive: false }
+    );
+
+    // ---------------- sizing ----------------
+    let W = 1,
+      H = 1;
+    function resize() {
+      W = Math.max(1, host.clientWidth);
+      H = Math.max(1, host.clientHeight);
+      if (document.fullscreenElement === host) {
+        W -= 16;
+        H -= 16;
+      }
+      renderer.setSize(W, H, false);
+      const dpr = renderer.getPixelRatio();
+      ov.width = Math.round(W * dpr);
+      ov.height = Math.round(H * dpr);
+      og.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const fs = document.fullscreenElement === host ? 8 : 0;
+      for (const c of [gl, ov]) {
+        c.style.left = c.style.top = fs + "px";
+        c.style.width = W + "px";
+        c.style.height = H + "px";
+      }
+      views.v3.rect = { x: 0, y: 0, w: W, h: H };
+      const rv = views.v3.rect;
+      camV.aspect = rv.w / Math.max(1, rv.h);
+      camV.updateProjectionMatrix();
+      toolV.style.right = W - (rv.x + rv.w) + 10 + fs + "px";
+      toolV.style.top = rv.y + rv.h - 50 + fs + "px";
+      airBar.style.left = rv.x + 10 + fs + "px";
+      airBar.style.top = rv.y + rv.h - 50 + fs + "px";
+      camBar.style.left = rv.x + 10 + fs + "px";
+      camBar.style.top = rv.y + 10 + fs + "px";
+      camBar.style.maxWidth = Math.max(140, rv.w - 140) + "px";
+    }
+    const ro = new ResizeObserver(resize);
+    ro.observe(host);
+    resize();
+
+    // ---------------- state from React ----------------
+    const st = { wf: 0, foilY: REST_PX, fanAngle: 0, t: 0, settings: { airfoil: "cambered", speed: "medium", angle: 5, load: "light" }, aero: null, label: "" };
+    const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    function frame(Hs, settings, aero, label) {
+      st.wf = Hs.wf;
+      st.foilY = Hs.foilY;
+      st.fanAngle = Hs.fanAngle;
+      st.paused = !!Hs.paused;
+      st.t = Hs.t;
+      st.settings = settings;
+      st.aero = aero;
+      if (label && label !== st.label) {
+        st.label = label;
+        gl.setAttribute("aria-label", label);
+      }
+    }
+
+    // ---------------- screens: blower drive display (lab) and live readings (lab desk, control room) ----------------
+    const liveHist = [];
+    let liveT = 0,
+      driveShown = "",
+      boardShown = "",
+      fogShown = "";
+    function screens(now, V, L, stalled) {
+      const a = st.aero;
+      const g = st.gate || 0;
+      const lift = a ? a.liftN * L * L * g : 0,
+        drag = a ? a.dragN * L * L * g : 0;
+      const airNow = L > 0.02 ? (V * L).toFixed(1) : "0.0";
+      const dtxt = `${V.toFixed(1)}|${airNow}|${L > 0.02 ? (st.paused ? "P" : "R") : "S"}`;
+      if (R.driveTex && dtxt !== driveShown) {
+        driveShown = dtxt;
+        const c = R.driveCanvas.getContext("2d");
+        c.setTransform(2, 0, 0, 2, 0, 0);
+        c.fillStyle = "#0c1a12";
+        c.fillRect(0, 0, 256, 128);
+        c.fillStyle = "#6dff9c";
+        c.textBaseline = "top";
+        c.textAlign = "left";
+        c.font = "600 18px 'IBM Plex Mono', 'Consolas', monospace";
+        c.fillText("SET SPEED", 12, 8);
+        c.font = "700 54px 'IBM Plex Mono', 'Consolas', monospace";
+        c.fillText(V.toFixed(1), 12, 30);
+        c.font = "600 20px 'IBM Plex Mono', 'Consolas', monospace";
+        c.fillText("m/s", 196, 62);
+        c.fillStyle = L > 0.02 ? "#6dff9c" : "#6f8a7a";
+        c.font = "600 18px 'IBM Plex Mono', 'Consolas', monospace";
+        c.fillText(L > 0.02 ? (st.paused ? `PAUSED  AIR ${airNow}` : `RUN  AIR ${airNow} m/s`) : "STOPPED", 12, 100);
+        R.driveTex.needsUpdate = true;
+      }
+      // whiteboard: the run worked through, redrawn when the settings change
+      const bk = `${st.settings.airfoil}|${V}|${st.settings.angle}|${st.settings.load}|${a ? a.cl.toFixed(4) + a.liftN.toFixed(4) : "-"}`;
+      if (bk !== boardShown && R.board) {
+        boardShown = bk;
+        R.board(st.settings, a, V);
+      }
+      if (now - liveT < 200) return;
+      liveT = now;
+      liveHist.push(lift);
+      if (liveHist.length > 90) liveHist.shift();
+      const c = liveC.getContext("2d");
+      c.setTransform(2, 0, 0, 2, 0, 0); // canvas is 1024 x 576, drawn in 512 x 288 units
+      const w = 512,
+        h = 288;
+      const mono = (px, wt) => `${wt || 600} ${px}px 'IBM Plex Mono', 'Consolas', monospace`;
+      c.fillStyle = "#0b1622";
+      c.fillRect(0, 0, w, h);
+      // title bar
+      c.fillStyle = "#132538";
+      c.fillRect(0, 0, w, 30);
+      c.fillStyle = "#cfe0f0";
+      c.font = mono(15);
+      c.textBaseline = "middle";
+      c.textAlign = "left";
+      c.fillText("WIND TUNNEL — LIVE READINGS", 14, 15);
+      c.textAlign = "right";
+      c.fillStyle = L > 0.02 ? (st.paused ? "#e0b020" : "#39d97a") : "#6f8aa3";
+      c.fillText(L > 0.02 ? (st.paused ? "PAUSED" : "WIND ON") : "WIND OFF", w - 14, 15);
+      // lift trace against the load
+      const gx0 = 46,
+        gx1 = 300,
+        gy0 = 52,
+        gy1 = 262;
+      const top = Math.max(0.05, (a ? a.weightN : 0.2) * 2.2, ...liveHist.map((x) => x * 1.15));
+      const Y = (v) => gy1 - (v / top) * (gy1 - gy0);
+      c.strokeStyle = "rgba(120,160,200,0.2)";
+      c.lineWidth = 1;
+      c.font = mono(10, 500);
+      c.fillStyle = "#6f8aa3";
+      c.textAlign = "right";
+      for (let i = 0; i <= 4; i++) {
+        const v = (top * i) / 4,
+          y = Y(v);
+        c.beginPath();
+        c.moveTo(gx0, y);
+        c.lineTo(gx1, y);
+        c.stroke();
+        c.fillText(v.toFixed(2), gx0 - 6, y);
+      }
+      c.textAlign = "left";
+      c.fillStyle = "#9fb8cf";
+      c.font = mono(12);
+      c.fillText("LIFT (N)", gx0, 42);
+      if (a) {
+        c.strokeStyle = "#e0b020";
+        c.setLineDash([6, 5]);
+        c.beginPath();
+        c.moveTo(gx0, Y(a.weightN));
+        c.lineTo(gx1, Y(a.weightN));
+        c.stroke();
+        c.setLineDash([]);
+        c.fillStyle = "#e0b020";
+        c.textAlign = "right";
+        c.fillText("LOAD", gx1, Y(a.weightN) - 9);
+      }
+      c.strokeStyle = "#39d97a";
+      c.lineWidth = 2.5;
+      c.beginPath();
+      liveHist.forEach((v, i) => {
+        const x = gx0 + ((gx1 - gx0) * i) / 89;
+        i ? c.lineTo(x, Y(v)) : c.moveTo(x, Y(v));
+      });
+      c.stroke();
+      // values, right-aligned in their column
+      const rows = [
+        ["LIFT", lift.toFixed(3), "N", "#39d97a"],
+        ["DRAG", drag.toFixed(3), "N", "#ff7b7b"],
+        ["LOAD", (a ? a.weightN : 0).toFixed(3), "N", "#e0b020"],
+        ["AIRSPEED", (L > 0.02 ? V * L : 0).toFixed(1), "m/s", "#9fd0ff"],
+        ["ANGLE", String(st.settings.angle), "deg", "#9fd0ff"],
+      ];
+      const vx0 = 322,
+        vx1 = w - 14;
+      rows.forEach(([k, v, unit, colr], i) => {
+        const y = 52 + i * 44;
+        c.fillStyle = "#132538";
+        c.fillRect(vx0, y - 4, vx1 - vx0, 38);
+        c.textAlign = "left";
+        c.fillStyle = "#6f8aa3";
+        c.font = mono(10, 500);
+        c.fillText(k, vx0 + 8, y + 6);
+        c.fillStyle = "#6f8aa3";
+        c.textAlign = "right";
+        c.fillText(unit, vx1 - 8, y + 6);
+        c.fillStyle = colr;
+        c.font = mono(19);
+        c.fillText(v, vx1 - 8, y + 22);
+      });
+      if (stalled) {
+        c.fillStyle = "#d03b3b";
+        c.fillRect(gx0 + 6, gy0 + 6, 70, 22);
+        c.fillStyle = "#fff";
+        c.font = mono(13, 700);
+        c.textAlign = "left";
+        c.fillText("STALL", gx0 + 18, gy0 + 17);
+      }
+      R.liveTex.needsUpdate = true;
+    }
+
+    // ---------------- per frame ----------------
+    const sph = (az, el) => new T.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el));
+    let lastT = performance.now();
+    let frameNo = 0;
+    // nothing outside the wing and the fans moves: fix those objects' matrices once
+    scene.updateMatrixWorld(true);
+    {
+      const moving = new Set();
+      for (const o of [R.foil, R.load, R.prop, R.potKnob, ...R.sleeves]) o.traverse((c) => moving.add(c));
+      scene.traverse((o) => {
+        if (o === scene || moving.has(o) || o.isLight || o.isSprite || o === steam || o === streaks) return;
+        o.matrixAutoUpdate = false;
+      });
+    }
+    let clock = 0;
+    const perf = { n: 0, sum: 0, done: false };
+    let lastType = "";
+    let lastLoad = "";
+    function animate(now) {
+      const rawDt = (now - lastT) / 1000;
+      if (!perf.done && rawDt > 0 && rawDt < 0.5) {
+        perf.n++;
+        if (perf.n > 30) perf.sum += rawDt;
+        if (perf.n >= 150) {
+          perf.done = true;
+          if (perf.sum / (perf.n - 30) > 0.026) {
+            renderer.setPixelRatio(Math.max(1, DPR * 0.75));
+            key.shadow.mapSize.set(1024, 1024);
+            if (key.shadow.map) {
+              key.shadow.map.dispose();
+              key.shadow.map = null;
+            }
+            resize();
+          }
+        }
+      }
+      const dt = clamp(rawDt, 0, 0.05);
+      lastT = now;
+      const sdt = st.paused ? 0 : dt; // paused: wind, wing and air hold still; the camera still moves
+      clock += sdt;
+      const s = st.settings,
+        a = st.aero;
+      const L = st.wf;
+      const V = typeof s.speed === "number" ? s.speed : SPEED[s.speed] || 7;
+
+      // wing: type, height on the rods, angle of attack, load
+      if (s.airfoil !== lastType) {
+        lastType = s.airfoil;
+        for (const k in R.foils) R.foils[k].visible = k === s.airfoil;
+        const top = (TOP_PX[s.airfoil] || 10) * PXM,
+          bot = (BOT_PX[s.airfoil] || 10) * PXM;
+        const restTop = yOf(REST_PX) - bot - 0.0004;
+        for (const sl of R.sleeves) {
+          sl.scale.y = restTop;
+          sl.position.set(0, restTop / 2, sl === R.sleeves[0] ? -ROD_Z : ROD_Z);
+        }
+        R.topY = top;
+        lastLoad = "";
+      }
+      if (s.load !== lastLoad) {
+        lastLoad = s.load;
+        const n = WASHERS[s.load] || 1;
+        for (const w of R.washers) {
+          w.m.visible = w.i < n;
+          w.m.position.y = 0.0013 + w.i * 0.0027;
+        }
+        for (const c of R.collars) c.position.y = n * 0.0027 + 0.004;
+      }
+      const stalled = !!(a && a.stalled && L > 0.35);
+      // the air front: when the blower starts, the moving air takes a moment to reach the wing, and the wing only
+      // answers once it does
+      const vAir = V * 0.035; // streaks: m/s on screen, slowed down so the eye can follow them
+      const vFog = V * 0.085; // steam moves faster: it reads as a fast stream, not single dots
+      const vFront = airMode === "steam" ? vFog : vAir;
+      if (L < 0.02) st.front = XL0;
+      else st.front = Math.min(XL1 + 0.3, (st.front == null ? XL0 : st.front) + vFront * Math.max(L, 0.35) * sdt * 1.3);
+      const gate = reduced ? (L > 0.02 ? 1 : 0) : clamp((st.front + 0.03) / 0.09, 0, 1);
+      st.gate = gate;
+      // the wing rides its rods on a light spring: it lags the lift a little, overshoots and settles
+      const restY = yOf(REST_PX);
+      const goal = restY + (yOf(st.foilY) - restY) * gate;
+      if (reduced) {
+        wv.y = goal;
+        wv.v = 0;
+      } else {
+        wv.v += (90 * (goal - wv.y) - 7 * wv.v) * sdt;
+        wv.y += wv.v * sdt;
+        if (wv.y < restY) {
+          wv.y = restY;
+          if (wv.v < 0) wv.v = 0;
+        }
+      }
+      // buffeting: the moving air shakes the wing, harder at high speed and much harder in a stall
+      const qk = (V / 10) ** 2 * L * gate;
+      const raised = wv.y > restY + 0.001;
+      const shake = reduced ? 0 : (raised ? 0.0007 : 0.0002) * qk * (stalled ? 3 : 1);
+      const n1 = Math.sin(clock * 23.1) + 0.6 * Math.sin(clock * 37.7 + 1.3) + 0.4 * Math.sin(clock * 51.3 + 2.1);
+      const n2 = Math.sin(clock * 17.3 + 0.7) + 0.5 * Math.sin(clock * 29.9 + 2.4);
+      wingY = Math.max(restY, wv.y + shake * n1);
+      camWingY += (wv.y - camWingY) * (1 - Math.exp(-dt * 3));
+      R.foil.position.set(0, wingY, 0);
+      R.foil.rotation.z = -s.angle * D2R + (reduced ? 0 : (stalled ? 0.9 : 0.25) * qk * D2R * n2);
+      // the load rests on the wing's top surface where the rods pass through it: with the wing tilted, the surface
+      // at the rod is higher by 1/cos, and the washer touches it at its high edge
+      {
+        const ph = R.foil.rotation.z;
+        R.load.position.set(0, wingY + R.topY / Math.cos(ph) + 0.0095 * Math.abs(Math.tan(ph)) + 0.0005, 0);
+      }
+
+      // fan
+      R.prop.rotation.x = -st.fanAngle * 2.4;
+      R.blur.opacity = 0.22 * L * (V / 10);
+      // the potentiometer knob turns to the speed setting; its light and the door beacon show when the wind is on
+      {
+        const th = -2.356 + (4.712 * (clamp(V, 2, 12) - 2)) / 10;
+        R.potKnob.rotation.y += (-th - R.potKnob.rotation.y) * (1 - Math.exp(-dt * 10));
+        const on = L > 0.02;
+        R.potLed.color.setRGB(on ? 0.35 : 0.05, on ? 0.8 : 0.1, on ? 3.2 : 0.4);
+        R.beaconMat.emissiveIntensity = on ? (st.paused ? 1.2 : 1.5 + 0.9 * Math.max(0, Math.sin(clock * 7))) : 0;
+      }
+      screens(now, V, L, stalled);
+
+      // pressure glows (as in the 2D drawing), once the air has reached the wing
+      const Hc = a ? clamp((a.cl * L) / 1.4, 0, 1) : 0;
+      const qLo = 0.34 * Hc * L * gate * (stalled ? 0.35 : 1),
+        qHi = 0.3 * Hc * L * gate;
+      glowLo.position.set(0, wingY + 36 * PXM, 0);
+      glowHi.position.set(0, wingY - 32 * PXM, 0);
+      glowLo.material.opacity = clamp(qLo * 1.5, 0, 0.6);
+      glowHi.material.opacity = clamp(qHi * 1.5, 0, 0.6);
+
+      // the air
+      const cl = a ? a.cl * L * gate : 0;
+      const rough = ROUGH[s.airfoil] || 0.1;
+      const ft = reduced ? 0 : st.t;
+      const Opx = FLOOR_PX - wingY / PXM;
+      const front = st.front == null ? XL0 : st.front;
+      const yAt = (x, U) => {
+        let ypx = U + field(x / PXM, 0, U, Opx, cl, stalled, rough, ft, s.airfoil, s.angle);
+        if (x < TX1 + 0.01) ypx = clamp(ypx, 100, 430 - 66);
+        return YC + (yOf(ypx) - YC) * widen(x);
+      };
+      const ends = (x) => clamp((x - XL0) / 0.03, 0, 1) * clamp((XL1 - x) / 0.08, 0, 1) * (x <= front ? 1 : 0);
+      // air over the top runs faster than air underneath; how much depends on the lift being made
+      const speedOf = (U) => {
+        const Le = Math.exp(-(((U - Opx) / 110) ** 2));
+        return U < Opx ? 1 + (stalled ? -0.15 : 0.4) * Le * Hc : 1 - 0.08 * Le * Hc;
+      };
+      const on = L > 0.02;
+      streaks.visible = on && airMode === "streaks";
+      steam.visible = on && airMode === "steam";
+      backing.visible = airMode === "steam";
+      const step = reduced ? 0 : sdt;
+      if (streaks.visible) {
+        const cSlow = [0.13, 0.33, 0.75],
+          cMid = [0.16, 0.47, 0.84],
+          cFast = [0.08, 0.72, 0.93];
+        let i = 0;
+        for (let li = 0; li < LANES.length; li++) {
+          const U = LANES[li];
+          const Le = Math.exp(-(((U - Opx) / 110) ** 2));
+          const fs = speedOf(U);
+          const tcol = U < Opx ? clamp(Le * Hc * 1.6 * (stalled ? 0.3 : 1), 0, 1) : -clamp(Le * Hc * 1.2, 0, 1);
+          const c = tcol >= 0 ? cMid.map((m, k) => lerp(m, cFast[k], tcol)) : cMid.map((m, k) => lerp(m, cSlow[k], -tcol));
+          const dxT = Math.max(0.003, vAir * fs * 0.05);
+          for (let zi = 0; zi < SZ.length; zi++)
+            for (let k = 0; k < SPER; k++, i++) {
+              const xh0 = XL0 + (XL1 - XL0) * sF[i];
+              sF[i] = (sF[i] + (vAir * fs * L * step) / (widen(xh0) * widenZ(xh0)) / (XL1 - XL0)) % 1;
+              const xh = XL0 + (XL1 - XL0) * sF[i];
+              const base = (0.5 + 0.5 * Le) * clamp(L * 1.3, 0, 1);
+              let px = 0,
+                py = 0,
+                pz = 0;
+              for (let j = 0; j < NT; j++) {
+                const x = xh - j * dxT / widen(xh);
+                const y = yAt(x, U),
+                  z = SZ[zi] * widenZ(x);
+                const v = (i * NT + j) * 2;
+                const al = x < XL0 ? 0 : base * ends(x) * Math.pow(1 - j / (NT - 1), 1.3) * 0.95;
+                for (const w of [v, v + 1]) {
+                  sPos[w * 3] = x;
+                  sPos[w * 3 + 1] = y;
+                  sPos[w * 3 + 2] = z;
+                  sA[w] = al;
+                  sCol[w * 3] = c[0];
+                  sCol[w * 3 + 1] = c[1];
+                  sCol[w * 3 + 2] = c[2];
+                }
+                if (j === 0) {
+                  // the head points along the flow: a point just ahead of it
+                  const xa = x + dxT * 0.5;
+                  px = xa;
+                  py = yAt(xa, U);
+                  pz = SZ[zi] * widenZ(xa);
+                }
+                for (const w of [v, v + 1]) {
+                  sNext[w * 3] = px;
+                  sNext[w * 3 + 1] = py;
+                  sNext[w * 3 + 2] = pz;
+                }
+                px = x;
+                py = y;
+                pz = z;
+              }
+            }
+        }
+        for (const k of ["position", "aNext", "aA", "aCol"]) sgeo.attributes[k].needsUpdate = true;
+      }
+      if (steam.visible) {
+        fmat.uniforms.uTime.value = clock % 600;
+        const head = 0.05; // soft head of the fog front
+        let r = 0;
+        for (let li = 0; li < LANES.length; li++) {
+          const U = LANES[li];
+          const fs = speedOf(U);
+          fPhL[li] = (fPhL[li] + vFog * fs * L * step) % FPER;
+          const ph = fPhL[li];
+          const Le = Math.exp(-(((U - Opx) / 90) ** 2));
+          const above = U < Opx + 12;
+          for (let j = 0; j <= NSEG; j++) fY[j] = yAt(XS[j], U);
+          const base = (0.32 + 0.12 * Le) * clamp(L * 1.3, 0, 1);
+          for (let zi = 0; zi < FZ.length; zi++, r++) {
+            for (let j = 0; j <= NSEG; j++) {
+              const x = XS[j];
+              const v = (r * (NSEG + 1) + j) * 2;
+              const pr = clamp((x - TX1) / (XL1 - TX1), 0, 1); // how far into the diffuser: the fog spreads and thins
+              // in a stall the air over the top breaks into eddies behind the wing
+              const tb = stalled && above ? clamp((x + 0.01) / 0.05, 0, 1) * clamp(Le * 1.4, 0, 1) : 0;
+              const wob = reduced ? 0 : tb * 0.0065 * Math.sin(clock * 9.3 + x * 120 + li * 1.7 + zi) * (0.6 + 0.4 * Math.sin(clock * 4.1 + li));
+              const y = fY[j] + wob;
+              const z = FZ[zi] * widenZ(x);
+              const jn = j < NSEG ? j + 1 : j - 1;
+              const xn = XS[jn],
+                yn = fY[jn] + wob,
+                zn = FZ[zi] * widenZ(xn);
+              const nx = j < NSEG ? xn : 2 * x - xn,
+                ny = j < NSEG ? yn : 2 * y - yn,
+                nz = j < NSEG ? zn : 2 * z - zn;
+              const al = base * clamp((x - XL0) / 0.02, 0, 1) * clamp((XL1 - x) / 0.1, 0, 1) * clamp((front - x) / head, 0, 1) * (1 - 0.45 * pr);
+              const wd = widen(x) * (1 + 0.6 * pr) * (1 + 0.5 * tb);
+              for (const w of [v, v + 1]) {
+                fPos[w * 3] = x;
+                fPos[w * 3 + 1] = y;
+                fPos[w * 3 + 2] = z;
+                fNext[w * 3] = nx;
+                fNext[w * 3 + 1] = ny;
+                fNext[w * 3 + 2] = nz;
+                fPh[w] = ph;
+                fA[w] = al;
+                fW[w] = wd;
+                fTurb[w] = tb;
+              }
+            }
+          }
+        }
+        for (const k of ["position", "aNext", "aPh", "aA", "aW", "aTurb"]) fgeo.attributes[k].needsUpdate = true;
+      }
+
+      stepZoom(dt);
+      // 3D view: preset camera, eased, plus the user's drag / zoom / pan
+      {
+        const v = views.v3,
+          cam = camV;
+        const tl = preset.look();
+        const to = new T.Vector3(tl[0], tl[1], tl[2]);
+        if (trans) {
+          trans.t += dt;
+          const u = clamp(trans.t / trans.dur, 0, 1),
+            e = u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2; // ease in and out
+          const f = trans.from;
+          base.look.copy(f.look).lerp(to, e);
+          base.az = lerp(f.az, preset.az, e);
+          base.el = lerp(f.el, preset.el, e);
+          base.dist = Math.exp(lerp(Math.log(f.dist), Math.log(presetDist(preset)), e));
+          base.fov = lerp(f.fov, preset.fov, e);
+          if (u >= 1) trans = null;
+        } else {
+          base.look.copy(to);
+          base.az = preset.az;
+          base.el = preset.el;
+          base.dist = presetDist(preset);
+          base.fov = preset.fov;
+        }
+        const fovWant = preset.inside && !trans && v.insFov ? v.insFov : base.fov;
+        if (Math.abs(cam.fov - fovWant) > 0.01) {
+          cam.fov = fovWant;
+          cam.updateProjectionMatrix();
+        }
+        const ko = 1 - Math.exp(-dt * 13);
+        v.az += (v.azT - v.az) * ko;
+        v.el += (v.elT - v.el) * ko;
+        v.look.copy(base.look).add(v.pan);
+        if (!preset.inside) {
+          // the point looked at stays in the room, so the camera arm never starts outside it
+          let moved = false;
+          ["x", "y", "z"].forEach((k, i) => {
+            const c = clamp(v.look[k], BOUND.min[i] + 0.05, BOUND.max[i] - 0.05);
+            if (c !== v.look[k]) {
+              v.look[k] = c;
+              moved = true;
+            }
+          });
+          if (moved) {
+            v.pan.copy(v.look).sub(base.look);
+            if (v.panGoal) v.panGoal.copy(v.pan);
+          }
+        }
+        const el = clamp(base.el + v.el, preset.inside ? -1.45 : -0.7, preset.inside ? 1.45 : 1.5);
+        const wide = wideNow();
+        if (!preset.inside) {
+          const cap = zoomCap();
+          if (v.zoomT > cap) v.zoomT = cap;
+          if (v.zoom > cap) v.zoom = cap;
+        }
+        // the camera sits on an arm from the point it looks at; the arm stops short of the room walls (or, inside, the
+        // test section walls and the wing), so the view slides along them instead of jumping
+        const dir = sph(base.az + v.az, el);
+        const ins = preset.inside && !trans;
+        const lo = ins ? [TX0 + 0.01, 0.007, -IW / 2 + 0.007] : BOUND.min,
+          hi = ins ? [TX1 + 0.05, IH - 0.007, IW / 2 - 0.007] : BOUND.max;
+        for (let a = 0; a < 3; a++) v.look.setComponent(a, clamp(v.look.getComponent(a), lo[a] + 0.01, hi[a] - 0.01));
+        let reach = Infinity;
+        for (let a = 0; a < 3; a++) {
+          const d = dir.getComponent(a),
+            o = v.look.getComponent(a);
+          if (d > 1e-6) reach = Math.min(reach, (hi[a] - o) / d);
+          else if (d < -1e-6) reach = Math.min(reach, (lo[a] - o) / d);
+        }
+        const wall = Math.min(base.dist * v.zoom * wide, reach);
+        if (!trans) v.zoomVis = reach / Math.max(1e-4, base.dist * wide);
+        let want = wall;
+        if (ins) {
+          rayc.set(v.look, dir);
+          rayc.far = want;
+          const hit = rayc.intersectObject(R.foil, true).find((h) => h.object.visible);
+          if (hit) want = Math.max(0.012, hit.distance - 0.008);
+        }
+        // the arm eases outward and never reaches past a wall or into a solid object
+        v.arm = v.arm == null || !isFinite(v.arm) || trans ? want : Math.min(wall, v.arm + (want - v.arm) * (1 - Math.exp(-dt * 16)));
+        if (!ins) {
+          const cap = camHit(v.look, dir, v.arm, trans && trans.ins ? 0 : Math.max(0.06, v.arm - Math.max(0.12, v.arm * 0.25)));
+          if (cap < v.arm) v.arm = cap;
+        }
+        const p = dir.clone().multiplyScalar(v.arm).add(v.look);
+        // near plane follows the distance: sharp depth up close and no flicker far out
+        // (inside the tunnel a fixed 6 mm near plane and a 14 m far plane keep the room walls free of depth flicker)
+        const nr = ins ? 0.006 : clamp(v.arm * 0.02, 0.004, 0.06);
+        if (Math.abs(cam.near / nr - 1) > 0.08 || cam.far !== 14) {
+          cam.near = nr;
+          cam.far = 14;
+          cam.updateProjectionMatrix();
+        }
+        cam.position.copy(p);
+        cam.lookAt(v.look);
+        if (ins) {
+          // Inside: the camera orbits the wing's centre (above it, below it, in front or behind) on an arm that passes the
+          // clear walls and lid but stops at solid parts; it is then pushed clear of the rods (with their washers and sleeves) and of the wing itself
+          const ctr = new T.Vector3(0, camWingY, 0).add(v.pan);
+          const lo3 = [TX0 + 0.01, 0.01, -IW / 2 + 0.01],
+            hi3 = [0.34, IH - 0.01, IW / 2 - 0.01];
+          for (let a = 0; a < 3; a++) ctr.setComponent(a, clamp(ctr.getComponent(a), lo3[a] + 0.01, hi3[a] - 0.01));
+          let reach3 = Infinity;
+          for (let a = 0; a < 3; a++) {
+            const d = dir.getComponent(a),
+              o = ctr.getComponent(a);
+            if (d > 1e-6) reach3 = Math.min(reach3, (BOUND.max[a] - o) / d);
+            else if (d < -1e-6) reach3 = Math.min(reach3, (BOUND.min[a] - o) / d);
+          }
+          reach3 = Math.min(reach3, camHit(ctr, dir, reach3));
+          const wantI = base.dist * v.zoom,
+            armI = Math.min(wantI, reach3);
+          v.insFov = clamp(base.fov * (wantI / Math.max(1e-4, armI)), base.fov, 96);
+          v.zoomVis = (Math.max(1e-4, armI) * (96 / base.fov)) / base.dist;
+          const P = ctr.clone().addScaledVector(dir, armI);
+          for (const zr of [-ROD_Z, ROD_Z]) {
+            const dx = P.x,
+              dz = P.z - zr,
+              d = Math.hypot(dx, dz),
+              m = 0.018;
+            if (d < m) {
+              if (d > 1e-6) {
+                P.x = (dx * m) / d;
+                P.z = zr + (dz * m) / d;
+              } else P.x = m;
+            }
+          }
+          let fm = null;
+          for (const k in R.foils) if (R.foils[k].visible) fm = R.foils[k];
+          if (fm) {
+            if (!fm.geometry.boundingBox) fm.geometry.computeBoundingBox();
+            const bb = fm.geometry.boundingBox,
+              rz = R.foil.rotation.z,
+              c = Math.cos(rz),
+              sn = Math.sin(rz),
+              fy = R.foil.position.y,
+              mg = 0.012;
+            const rx = P.x,
+              ry = P.y - fy;
+            let lx = c * rx + sn * ry,
+              ly = -sn * rx + c * ry;
+            if (lx > bb.min.x - mg && lx < bb.max.x + mg && ly > bb.min.y - mg && ly < bb.max.y + mg) {
+              ly = bb.max.y + mg - ly <= ly - (bb.min.y - mg) ? bb.max.y + mg : bb.min.y - mg;
+              P.x = c * lx - sn * ly;
+              P.y = fy + sn * lx + c * ly;
+            }
+          }
+          for (let a = 0; a < 3; a++) P.setComponent(a, clamp(P.getComponent(a), BOUND.min[a], BOUND.max[a]));
+          // under the test section floor only from outside the tunnel
+          if (Math.abs(P.z) < IW / 2 && P.x > TX0 && P.x < 0.34) P.y = Math.max(P.y, 0.01);
+          // coming in from a glide: start from where the camera is, so there is no jump
+          if (!v.insP || v.insFresh) v.insP = cam.position.clone();
+          else v.insP.lerp(P, 1 - Math.exp(-dt * 18));
+          v.insFresh = false;
+          {
+            const d2 = v.insP.clone().sub(ctr),
+              L2 = d2.length();
+            if (L2 > 0.035) {
+              d2.multiplyScalar(1 / L2);
+              const h2 = camHit(ctr, d2, L2);
+              if (h2 < L2) v.insP.copy(ctr).addScaledVector(d2, h2);
+            }
+          }
+          v.look.copy(ctr);
+          v.arm = v.insP.distanceTo(ctr);
+          cam.position.copy(v.insP);
+          cam.lookAt(ctr);
+        } else {
+          v.insFresh = true;
+          v.insFov = null;
+        }
+      }
+
+      for (const name of ["v3"]) {
+        const c = views[name].cam.position;
+        if (!isFinite(c.x + c.y + c.z)) resetView(name);
+      }
+      // render
+      frameNo++;
+      if (frameNo % 2 === 0) renderer.shadowMap.needsUpdate = true;
+      const dpr = renderer.getPixelRatio();
+      for (const name of ["v3"]) {
+        const v = views[name],
+          r = v.rect;
+        renderer.setViewport(r.x, H - r.y - r.h, r.w, r.h);
+        renderer.setScissor(r.x, H - r.y - r.h, r.w, r.h);
+        smat.uniforms.uRes.value.set(r.w * dpr, r.h * dpr);
+        smat.uniforms.uWidth.value = 1.5 * dpr;
+        fmat.uniforms.uRes.value.set(r.w * dpr, r.h * dpr);
+        renderer.render(scene, v.cam);
+        renderer.shadowMap.needsUpdate = false;
+      }
+      drawOverlay(L, stalled, V);
+    }
+
+    // ---------------- 2D overlay: labels, force arrows, direction key ----------------
+    const _p = new T.Vector3();
+    function proj(cam, rect, x, y, z) {
+      _p.set(x, y, z).project(cam);
+      return { x: rect.x + ((_p.x + 1) / 2) * rect.w, y: rect.y + ((1 - _p.y) / 2) * rect.h, ok: _p.z < 1 && _p.z > -1 };
+    }
+    function halo(o, txt, x, y, color, font) {
+      o.font = font;
+      o.lineWidth = 3.5;
+      o.strokeStyle = "rgba(255,255,255,0.92)";
+      o.strokeText(txt, x, y);
+      o.fillStyle = color;
+      o.fillText(txt, x, y);
+    }
+    // force arrow from a world point along a world direction, its length in metres
+    function forceArrow(o, view, P, dir, lenM, color, label) {
+      const q0 = proj(view.cam, view.rect, P[0], P[1], P[2]);
+      const q1 = proj(view.cam, view.rect, P[0] + dir[0] * lenM, P[1] + dir[1] * lenM, P[2] + dir[2] * lenM);
+      if (!q0.ok || !q1.ok) return;
+      let dx = q1.x - q0.x,
+        dy = q1.y - q0.y;
+      const l = Math.hypot(dx, dy);
+      if (l < 8) return;
+      dx /= l;
+      dy /= l;
+      o.strokeStyle = color;
+      o.fillStyle = color;
+      o.lineWidth = 3.5;
+      o.lineCap = "round";
+      o.beginPath();
+      o.moveTo(q0.x, q0.y);
+      o.lineTo(q1.x - dx * 9, q1.y - dy * 9);
+      o.stroke();
+      o.beginPath();
+      o.moveTo(q1.x, q1.y);
+      o.lineTo(q1.x - dx * 11 - dy * 5.5, q1.y - dy * 11 + dx * 5.5);
+      o.lineTo(q1.x - dx * 11 + dy * 5.5, q1.y - dy * 11 - dx * 5.5);
+      o.closePath();
+      o.fill();
+      o.textAlign = dx > 0.5 ? "left" : dx < -0.5 ? "right" : "center";
+      o.textBaseline = "middle";
+      halo(o, label, q1.x + dx * 12, q1.y + dy * 12, color, "700 11px 'Rajdhani', 'Segoe UI', sans-serif");
+    }
+    function chip(o, x, y, txt) {
+      o.font = "600 9px 'Orbitron', sans-serif";
+      const w = o.measureText(txt).width + 14;
+      o.fillStyle = "rgba(252,253,254,0.88)";
+      o.beginPath();
+      o.roundRect ? o.roundRect(x, y, w, 20, 6) : o.rect(x, y, w, 20);
+      o.fill();
+      o.fillStyle = "#4c5c6b";
+      o.textAlign = "left";
+      o.textBaseline = "middle";
+      o.fillText(txt, x + 7, y + 10.5);
+      return w;
+    }
+    // which way the air flows and which way is up, from the camera itself, so it turns with the view
+    function dirKey(o, view) {
+      const cam = view.cam,
+        rect = view.rect;
+      const k = clamp(rect.h / 300, 0.62, 1);
+      const cx = rect.x + rect.w - 92 * k,
+        cy = rect.y + 46 * k;
+      const c0v = [0, wingY, 0];
+      const c0 = proj(cam, rect, ...c0v);
+      const side = new T.Vector3(1, 0, 0).applyQuaternion(cam.quaternion).multiplyScalar(0.05);
+      const cs = proj(cam, rect, c0v[0] + side.x, c0v[1] + side.y, c0v[2] + side.z);
+      const flat = Math.max(1e-3, Math.hypot(cs.x - c0.x, cs.y - c0.y));
+      o.save();
+      o.translate(cx, cy);
+      o.scale(k, k);
+      o.fillStyle = "rgba(252,253,254,0.82)";
+      o.beginPath();
+      o.arc(0, 0, 25, 0, Math.PI * 2);
+      o.fill();
+      o.strokeStyle = "rgba(23,41,59,0.18)";
+      o.lineWidth = 1;
+      o.stroke();
+      o.fillStyle = "#17293b";
+      o.beginPath();
+      o.arc(0, 0, 2.2, 0, Math.PI * 2);
+      o.fill();
+      for (const a of [
+        { v: [0.05, 0, 0], t: "AIRFLOW", c: "#2a78d6" },
+        { v: [0, 0.05, 0], t: "UP", c: "#0a7d32" },
+      ]) {
+        const q = proj(cam, rect, c0v[0] + a.v[0], c0v[1] + a.v[1], c0v[2] + a.v[2]);
+        let dx = q.x - c0.x,
+          dy = q.y - c0.y;
+        const l = Math.hypot(dx, dy);
+        if (!c0.ok || !q.ok || l < 1e-3) continue;
+        dx /= l;
+        dy /= l;
+        o.globalAlpha = 0.25 + 0.75 * clamp(l / flat, 0, 1);
+        const ex = dx * 20,
+          ey = dy * 20;
+        o.strokeStyle = a.c;
+        o.fillStyle = a.c;
+        o.lineWidth = 2;
+        o.lineCap = "round";
+        o.beginPath();
+        o.moveTo(dx * 4, dy * 4);
+        o.lineTo(ex, ey);
+        o.stroke();
+        const an = Math.atan2(dy, dx);
+        o.beginPath();
+        o.moveTo(ex + dx * 2, ey + dy * 2);
+        o.lineTo(ex - 6 * Math.cos(an - 0.5), ey - 6 * Math.sin(an - 0.5));
+        o.lineTo(ex - 6 * Math.cos(an + 0.5), ey - 6 * Math.sin(an + 0.5));
+        o.closePath();
+        o.fill();
+        o.font = "600 8.5px 'Orbitron', sans-serif";
+        const tw = o.measureText(a.t).width;
+        o.textAlign = "center";
+        o.textBaseline = "middle";
+        halo(o, a.t, dx * (33 + (tw / 2) * Math.abs(dx)), dy * 33, a.c, "600 8.5px 'Orbitron', sans-serif");
+      }
+      o.globalAlpha = 1;
+      o.restore();
+    }
+    function drawOverlay(L, stalled, V) {
+      const o = og;
+      o.clearRect(0, 0, W, H);
+      const s = st.settings,
+        a = st.aero;
+      const g = st.gate || 0;
+      const D = a ? a.liftN * L * L * g : 0,
+        X = a ? a.dragN * L * L * g : 0;
+      const ang = s.angle * D2R;
+      for (const name of ["v3"]) {
+        const v = views[name],
+          r = v.rect;
+        o.save();
+        o.beginPath();
+        o.rect(r.x, r.y, r.w, r.h);
+        o.clip();
+        // lift (up) and drag (downstream), sized as in the 2D drawing
+        if (L > 0.05 && D > 0.003) forceArrow(o, v, [34 * PXM, wingY + 16 * PXM, 0], [0, 1, 0], Math.min(130, 14 + 118 * Math.sqrt(D)) * PXM, "#119a3f", "LIFT");
+        if (L > 0.05 && X > 0.0015) forceArrow(o, v, [93.5 * PXM * Math.cos(ang), wingY - 10 * PXM, 0], [1, 0, 0], Math.min(96, 10 + 118 * Math.sqrt(X)) * PXM, "#d63a3a", "DRAG");
+        {
+          o.textAlign = "left";
+          o.textBaseline = "middle";
+          if (r.w >= 480) halo(o, `${(LABEL[s.airfoil] || "").toUpperCase()}  ·  AIRFLOW ${(V * L).toFixed(1)} m/s  ·  AoA ${s.angle}°`, r.x + 12, r.y + camBar.offsetHeight + 24, "#17293b", "500 11px 'IBM Plex Mono', monospace");
+          // pressure labels above and below the wing
+          const Hc = a ? clamp(a.cl / 1.4, 0, 1) : 0;
+          const qLo = 0.34 * Hc * L * L * g * (stalled ? 0.35 : 1),
+            qHi = 0.3 * Hc * L * L * g;
+          o.textAlign = "center";
+          // the labels only show when the wing is big enough on screen for them not to pile up
+          const qa = proj(v.cam, r, 0, wingY + 62 * PXM, IW / 2),
+            qb = proj(v.cam, r, 0, wingY - 58 * PXM, IW / 2);
+          const roomy = Math.hypot(qa.x - qb.x, qa.y - qb.y) > 44;
+          if (roomy && qLo > 0.1 && qa.ok) halo(o, "LOW PRESSURE — faster air", qa.x, qa.y, "#1f5fae", "700 10.5px 'Rajdhani', 'Segoe UI', sans-serif");
+          if (roomy && qHi > 0.1 && qb.ok) halo(o, "HIGH PRESSURE — slower air", qb.x, qb.y, "#b8322f", "700 10.5px 'Rajdhani', 'Segoe UI', sans-serif");
+        }
+        if (stalled) {
+          const al = reduced ? 1 : 0.72 + 0.28 * Math.sin(clock * 6);
+          const txt = "STALL — FLOW SEPARATED";
+          o.font = "600 11px 'Orbitron', sans-serif";
+          const w = o.measureText(txt).width + 22;
+          const x = r.x + 10,
+            y = r.y + r.h - 74;
+          o.fillStyle = `rgba(208,59,59,${al})`;
+          o.beginPath();
+          o.roundRect ? o.roundRect(x, y, w, 24, 6) : o.rect(x, y, w, 24);
+          o.fill();
+          o.fillStyle = "#fff";
+          o.textAlign = "center";
+          o.textBaseline = "middle";
+          o.fillText(txt, x + w / 2, y + 12.5);
+        }
+        if (!(name === "v3" && r.w < 520)) dirKey(o, v);
+        o.restore();
+      }
+    }
+
+    let raf = 0;
+    const loop = (now) => {
+      raf = requestAnimationFrame(loop);
+      if (document.hidden) return;
+      animate(now);
+    };
+    raf = requestAnimationFrame(loop);
+
+    const api = {
+      frame,
+      dispose() {
+        cancelAnimationFrame(raf);
+        ro.disconnect();
+        document.removeEventListener("keydown", onKey);
+        document.removeEventListener("af3d-reset", onReset);
+        document.removeEventListener("fullscreenchange", onFs);
+        renderer.dispose();
+        for (const el of [gl, ov, style, toolV, camBar, airBar]) el.remove();
+      },
+      _debug: { st, views, R, camV, scene, renderer, steam, fmat, backing, setPreset: (id) => setPreset(PRESETS.find((p) => p.id === id) || preset), base },
+    };
+    return api;
+  }
+
+  window.AF3D = { create };
+})();
+    </script>
     <script type="module" crossorigin>
       (function () {
         const C = document.createElement("link").relList;
@@ -9527,7 +13378,8 @@ Error generating stack: ` +
           },
         },
         Nr = { low: 4, medium: 7, high: 10 },
-        qa = { light: 0.2, medium: 0.2, heavy: 0.2 };
+        Ns = (x) => (typeof x == "number" ? x : Nr[x]),
+        qa = { light: 0.1962, medium: 0.3924, heavy: 0.7848 };
       function ad(u, C) {
         const d = Cr[u];
         if (C <= d.stallDeg)
@@ -9537,7 +13389,7 @@ Error generating stack: ` +
         return { cl: O * (1 - 0.5 * S), stalled: !0 };
       }
       function cd(u) {
-        const C = Nr[u];
+        const C = Ns(u);
         return 0.5 * sd * C * C;
       }
       function fd(u) {
@@ -9571,7 +13423,7 @@ Error generating stack: ` +
       }
       const pd = ["symmetrical", "cambered", "flatplate"],
         hd = ["low", "medium", "high"],
-        md = ["light"];
+        md = ["light", "medium", "heavy"];
       function vd({ type: u }) {
         const C = {
           symmetrical:
@@ -9598,6 +13450,9 @@ Error generating stack: ` +
         onTest: d,
         onReset: O,
         running: S,
+        onStop: Ps,
+        onPause: Pp,
+        paused: Pq,
       }) {
         const L = (N) => C({ ...u, ...N });
         return E.jsxs("div", {
@@ -9647,7 +13502,7 @@ Error generating stack: ` +
                       "button",
                       {
                         type: "button",
-                        "aria-pressed": u.speed === N,
+                        "aria-pressed": u.speed === N || u.speed === Nr[N],
                         onClick: () => L({ speed: N }),
                         children: [
                           N === "low"
@@ -9664,6 +13519,31 @@ Error generating stack: ` +
                       N,
                     ),
                   ),
+                }),
+                E.jsxs("label", {
+                  htmlFor: "speed",
+                  className: "speed-label",
+                  children: ["Speed adjuster", E.jsx("span", { className: "group-hint", children: "any speed, 2 to 12 m/s" })],
+                }),
+                E.jsxs("div", {
+                  className: "aoa-row speed-row",
+                  children: [
+                    E.jsx("input", {
+                      id: "speed",
+                      className: "aoa-slider",
+                      type: "range",
+                      min: 2,
+                      max: 12,
+                      step: 0.5,
+                      value: Ns(u.speed),
+                      "aria-label": "Blower speed in metres per second",
+                      onChange: (N) => L({ speed: Number(N.target.value) }),
+                    }),
+                    E.jsxs("span", {
+                      className: "aoa-readout",
+                      children: [Ns(u.speed).toFixed(1), " m/s"],
+                    }),
+                  ],
                 }),
               ],
             }),
@@ -9754,10 +13634,17 @@ Error generating stack: ` +
               children: [
                 E.jsx("button", {
                   type: "button",
-                  className: "btn-test",
-                  onClick: d,
-                  disabled: S,
-                  children: S ? "Wind on" : "Run test",
+                  className: S ? "btn-test on" : "btn-test",
+                  onClick: S ? Ps : d,
+                  children: S ? "Stop wind" : "Start wind",
+                }),
+                E.jsx("button", {
+                  type: "button",
+                  className: "btn-pause",
+                  onClick: Pp,
+                  disabled: !S,
+                  "aria-pressed": !!Pq,
+                  children: Pq ? "Resume" : "Pause",
                 }),
                 E.jsx("button", {
                   type: "button",
@@ -10024,7 +13911,7 @@ Error generating stack: ` +
       function Xa(u, C, d, O, S) {
         const { wf: L, foilY: N, t: F } = C,
           _ = wd(S),
-          V = Nr[d.speed],
+          V = Ns(d.speed),
           Y = Cr[d.airfoil],
           D = O.liftN * L * L,
           X = O.dragN * L * L,
@@ -10141,7 +14028,7 @@ Error generating stack: ` +
           u.beginPath(),
           u.roundRect(_ - 8, N - 14, 16, 28, 4),
           u.fill());
-        const le = 1;
+        const le = { light: 1, medium: 2, heavy: 4 }[d.load] || 1;
         ((u.strokeStyle = "#6d7a86"),
           (u.lineWidth = 1.5),
           u.beginPath(),
@@ -10256,16 +14143,36 @@ Error generating stack: ` +
         const F = (O / Lt) * S;
         return (C.setTransform(F, 0, 0, F, 0, 0), (d * S) / F);
       }
-      function Ed({ settings: u, aero: C, running: d, onFrame: O }) {
+      function Ed({ settings: u, aero: C, running: d, onFrame: O, paused: Pz0 }) {
         const S = Je.useRef(null),
           L = Je.useRef({ wf: 0, foilY: cn, fanAngle: 0, t: 0, lastTs: 0 }),
-          N = Je.useRef({ settings: u, aero: C, running: d, onFrame: O });
-        N.current = { settings: u, aero: C, running: d, onFrame: O };
+          N = Je.useRef({ settings: u, aero: C, running: d, onFrame: O, paused: Pz0 });
+        N.current = { settings: u, aero: C, running: d, onFrame: O, paused: Pz0 };
+        const A3 = Je.useRef(null);
         const F =
           typeof window < "u" &&
           typeof window.matchMedia == "function" &&
           window.matchMedia("(prefers-reduced-motion: reduce)").matches;
         return (
+          Je.useEffect(() => {
+            const cv = S.current;
+            if (!cv || !window.AF3D) return;
+            let api = null;
+            try {
+              api = window.AF3D.create(cv.parentNode);
+            } catch (e) {
+              console.error(e);
+              api = null;
+            }
+            if (!api) return;
+            A3.current = api;
+            cv.style.display = "none";
+            return () => {
+              A3.current = null;
+              api.dispose();
+              cv.style.display = "";
+            };
+          }, []),
           Je.useEffect(() => {
             if (F) return;
             const _ = S.current,
@@ -10275,14 +14182,14 @@ Error generating stack: ` +
             const D = (X) => {
               Y = requestAnimationFrame(D);
               const H = L.current,
-                { settings: te, aero: Q, running: $, onFrame: le } = N.current,
-                ue = H.lastTs ? Math.min(0.05, (X - H.lastTs) / 1e3) : 0.016;
+                { settings: te, aero: Q, running: $, onFrame: le, paused: Pz } = N.current,
+                ue = Pz ? 0 : H.lastTs ? Math.min(0.05, (X - H.lastTs) / 1e3) : 0.016;
               ((H.lastTs = X), (H.t += ue));
               const Ne = $ ? 1 : 0,
                 U = $ ? 0.9 : 1.6;
               ((H.wf += (Ne - H.wf) * Math.min(1, ue * U * 2.2)),
                 Math.abs(H.wf - Ne) < 0.002 && (H.wf = Ne),
-                (H.fanAngle += H.wf * Nr[te.speed] * ue * 2.2));
+                (H.fanAngle += H.wf * Ns(te.speed) * ue * 2.2));
               const Le = Q.liftN * H.wf * H.wf,
                 we = $ && Le >= Q.weightN,
                 ke = we
@@ -10293,9 +14200,11 @@ Error generating stack: ` +
                   we && Math.abs(H.foilY - ke) < 6
                     ? Math.sin(H.t * 2.4) * 2
                     : 0,
-                Ie = Za(_, V);
+                Ie = A3.current ? 1 : Za(_, V);
               Ie <= 0 ||
-                (Xa(V, { ...H, foilY: H.foilY + ve }, te, Q, Ie),
+                (A3.current
+                  ? A3.current.frame({ ...H, foilY: H.foilY + ve, paused: Pz }, te, Q, _.getAttribute("aria-label"))
+                  : Xa(V, { ...H, foilY: H.foilY + ve }, te, Q, Ie),
                 le({
                   liftN: Le,
                   dragN: Q.dragN * H.wf * H.wf,
@@ -10319,9 +14228,11 @@ Error generating stack: ` +
                 d && D >= C.weightN
                   ? cn - Math.min(1, (D - C.weightN) / C.weightN + 0.15) * Il
                   : cn,
-              te = Za(_, V);
+              te = A3.current ? 1 : Za(_, V);
             te <= 0 ||
-              (Xa(V, { wf: Y, foilY: H, fanAngle: 0.5, t: 0 }, u, C, te),
+              (A3.current
+                ? A3.current.frame({ wf: Y, foilY: H, fanAngle: 0.5, t: 0 }, u, C, _.getAttribute("aria-label"))
+                : Xa(V, { wf: Y, foilY: H, fanAngle: 0.5, t: 0 }, u, C, te),
               O({
                 liftN: D,
                 dragN: C.dragN * Y,
@@ -10335,7 +14246,7 @@ Error generating stack: ` +
               ref: S,
               className: "tunnel-canvas",
               role: "img",
-              "aria-label": `Wind tunnel test section: ${Cr[u.airfoil].label} airfoil at ${u.angle} degrees, blower ${u.speed}${d ? ", wind on" : ", wind off"}`,
+              "aria-label": `Wind tunnel test section: ${Cr[u.airfoil].label} airfoil at ${u.angle} degrees, blower ${Ns(u.speed)} m/s${d ? ", wind on" : ", wind off"}`,
             }),
           })
         );
@@ -10349,6 +14260,7 @@ Error generating stack: ` +
       function Nd() {
         const [u, C] = Je.useState(Cd),
           [d, O] = Je.useState(!1),
+          [Pz, sPz] = Je.useState(!1),
           [S, L] = Je.useState(null),
           N = Je.useRef(null),
           F = Je.useMemo(() => dd(u), [u]),
@@ -10362,11 +14274,11 @@ Error generating stack: ` +
           }, []),
           V = Je.useCallback(() => O(!0), []),
           Y = Je.useCallback(() => {
-            (O(!1), L(null), (N.current = null));
+            (C(Cd), O(!1), sPz(!1), L(null), (N.current = null), document.dispatchEvent(new Event("af3d-reset")));
           }, []),
           D = (S == null ? void 0 : S.liftN) ?? 0,
           X = (S == null ? void 0 : S.dragN) ?? 0,
-          H = Nr[u.speed] * ((S == null ? void 0 : S.windFactor) ?? 0),
+          H = Ns(u.speed) * ((S == null ? void 0 : S.windFactor) ?? 0),
           te = d && ((S == null ? void 0 : S.windFactor) ?? 0) > 0.5,
           Q = te && D >= F.weightN,
           $ = (S == null ? void 0 : S.stalled) ?? !1;
@@ -10398,7 +14310,7 @@ Error generating stack: ` +
                         "Bench",
                         E.jsx("span", {
                           className: `phase-chip${d ? " on" : ""}`,
-                          children: d ? "WIND ON" : "WIND OFF",
+                          children: d ? (Pz ? "PAUSED" : "WIND ON") : "WIND OFF",
                         }),
                       ],
                     }),
@@ -10408,6 +14320,9 @@ Error generating stack: ` +
                       onTest: V,
                       onReset: Y,
                       running: d,
+                      onStop: () => (O(!1), sPz(!1)),
+                      onPause: () => sPz((p) => !p),
+                      paused: Pz,
                     }),
                     E.jsxs("div", {
                       className: "bench-readings",
@@ -10515,7 +14430,7 @@ Error generating stack: ` +
                             ? Q
                               ? "✓ Lift beats the load — the airfoil rises"
                               : "✗ Not enough lift — the load holds it down"
-                            : "Wind off — run a test to measure lift",
+                            : "Wind off — press Start wind to measure lift",
                         }),
                       ],
                     }),
@@ -10529,7 +14444,7 @@ Error generating stack: ` +
                       className: "eyebrow",
                       children: "Test section",
                     }),
-                    E.jsx(Ed, { settings: u, aero: F, running: d, onFrame: _ }),
+                    E.jsx(Ed, { settings: u, aero: F, running: d, onFrame: _, paused: Pz }),
                   ],
                 }),
               ],
@@ -11708,7 +15623,7 @@ Error generating stack: ` +
     <script id="lof-help-js">
       /* Settings help: an (i) next to every setting's label explains what it does and why. Hover, focus or tap it. */
       (() => {
-        const HELP = {"Angle of attack": "The tilt of the wing into the airflow. More tilt makes more lift, until about 15° when the air can no longer follow the top surface and the wing stalls: lift drops suddenly and drag jumps.", "Airfoil type": "The wing's cross-section. Symmetrical makes no lift at 0°, cambered (curved) makes lift even at 0°, and a flat plate stalls early because air separates from its sharp edges.", "Blower speed": "How fast the air blows over the wing. Lift and drag grow with the square of speed, so doubling the speed gives four times the force."};
+        const HELP = {"Angle of attack": "The tilt of the wing into the airflow. More tilt makes more lift, until about 15° when the air can no longer follow the top surface and the wing stalls: lift drops suddenly and drag jumps.", "Airfoil type": "The wing's cross-section. Symmetrical makes no lift at 0°, cambered (curved) makes lift even at 0°, and a flat plate stalls early because air separates from its sharp edges.", "Blower speed": "How fast the air blows over the wing. Lift and drag grow with the square of speed, so doubling the speed gives four times the force.", "Views": "Camera views of the test. Side: straight through the clear wall. Overview: the whole tunnel from the fan end. Wing: close to the wing. Inside: in the test section; drag to go round the wing, above or below it. Fan: the fan at the outlet. Room: the whole test room. Top: down through the clear lid. Drag to turn the view, scroll or pinch to zoom, click a spot to glide to it, double-click or Reset view to go back. Press C to change view."};
         const norm = (s) => s.replace(/\s+/g, " ").trim().replace(/[:：]$/, "").trim().toLowerCase();
         const byText = new Map(), bySel = [];
         let SKIP = "script,style,svg,canvas,button,#lof-tip,.lof-i,p,li,td,th,h1,h2,.lof-nohelp";
@@ -11794,6 +15709,43 @@ Error generating stack: ` +
         if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", scan); else scan();
       })();
     </script>
+    <style id="af3d-fit">
+      /* the 3D test section needs room for its camera buttons on single-column screens */
+      @media (max-width: 960px) and (min-height: 521px) {
+        .tunnel-wrap { height: clamp(280px, 75vw, 520px); }
+      }
+      .actions { grid-template-columns: 1.5fr 1fr 1fr; gap: 6px; }
+      .actions button { white-space: nowrap; padding-left: 6px; padding-right: 6px; letter-spacing: 0.04em; }
+      .aoa-row { gap: 10px; }
+      .aoa-slider, .speed-row .aoa-slider { height: 24px; }
+      .aoa-readout, .speed-row .aoa-readout { font-size: 16px; min-width: 72px; }
+      .aoa-ticks { padding: 0 84px 0 2px; }
+      .btn-test.on { background: #b8322f; }
+      .btn-test.on:hover { background: #9c2926; }
+      .btn-pause { background: var(--surface); border-color: var(--line); color: var(--ink-2); }
+      .btn-pause:hover { border-color: var(--ink-2); }
+      .btn-pause[disabled] { opacity: 0.45; cursor: default; }
+      .btn-pause[aria-pressed="true"] { background: #17293b; border-color: #17293b; color: #fff; }
+      .speed-row { margin-top: 4px; }
+      /* bench: groups packed from the top, readings at the bottom; spacing and the readings grow with the screen height
+         (button heights stay as they are) */
+      .bench-card .controls { flex: 0 0 auto; justify-content: flex-start; gap: clamp(10px, 2.4vh, 26px); }
+      .control-group > .group-label, .control-group > label { margin-bottom: clamp(4px, 0.8vh, 9px); }
+      .bench-readings { margin-top: auto; padding-top: clamp(8px, 1.6vh, 16px); }
+      .bench-card .actions { margin-bottom: clamp(10px, 2vh, 22px); }
+      .readouts .readout { min-height: clamp(25px, 3.8vh, 40px); }
+      .readouts .readout .value { font-size: clamp(16px, 2vh, 19px); }
+      .lift-meter svg { height: clamp(138px, 24vh, 240px); }
+      .speed-label { display: block; font-size: 12.5px; font-weight: 700; color: var(--ink-2); margin: 8px 0 0; }
+      .speed-label .group-hint { font-size: 11.5px; }
+      .speed-label + .speed-row { margin-top: 0; }
+      @media (max-height: 700px) and (min-width: 961px) {
+        .bench-card .controls { gap: 6px; }
+        .readouts .readout { min-height: 20px; }
+        .lift-meter svg { height: 112px; }
+        .speed-label { margin-top: 4px; }
+      }
+    </style>
 </head>
   <body>
     <!-- How To Use & Guide Buttons -->
@@ -11814,7 +15766,8 @@ Error generating stack: ` +
             <li>
               Choose the <b>Blower speed</b> — how fast the air blows over the
               wing: <b>Low</b> (4 m/s), <b>Medium</b> (7 m/s) or <b>High</b>
-              (10 m/s).
+              (10 m/s), or drag the <b>Speed adjuster</b> under them for any speed from 2 to
+              12 m/s.
             </li>
             <li>
               Drag the <b>Angle of attack</b> slider (0°–20°) to tilt the wing
@@ -11822,19 +15775,39 @@ Error generating stack: ` +
               move it.
             </li>
             <li>
-              Check the <b>Load on the rig</b>. The wing has to make more than
-              <b>20 gr</b> of lift to rise off the stand.
+              Choose the <b>Load on the rig</b>: <b>Light</b> (20 gr),
+              <b>Medium</b> (40 gr) or <b>Heavy</b> (80 gr). The load is the
+              brass washers on the wing. The wing has to make more lift than
+              the load to rise up its rods.
             </li>
             <li>
-              Press <b>Run Test</b> to switch the blower on. The badge at the
+              Press <b>Start wind</b> to switch the blower on. The badge at the
               top of the bench changes from <b>Wind off</b> to <b>Wind on</b>.
+              Press <b>Stop wind</b> to switch it off. <b>Pause</b> freezes the
+              wind, the wing and the air so you can look round them;
+              <b>Resume</b> carries on.
             </li>
             <li>
-              Watch the <b>Test section</b>. The moving dashes show the air
-              flowing around the wing. The green arrow is <b>lift</b> (up) and
+              Watch the <b>Test section</b>. The moving streaks show the air
+              flowing around the wing: over the top they run faster and turn
+              light blue, underneath they are slower and darker. The green arrow is <b>lift</b> (up) and
               the red arrow is <b>drag</b> (backwards). The labels show
               <b>low pressure, faster air</b> above the wing and
               <b>high pressure, slower air</b> below it.
+            </li>
+            <li>
+              Pick a camera above the test section: <b>Side</b> (through the
+              clear wall), <b>Overview</b>, <b>Wing</b>, <b>Inside</b>
+              (in the test section: drag to go round the wing, above or
+              below it, and zoom to move closer), <b>Fan</b>,
+              <b>Room</b> (the whole test room, with the control room window)
+              or <b>Top</b>. Press <b>C</b> to change camera.
+            </li>
+            <li>
+              Drag to look around, right-drag or Shift-drag to move, scroll or
+              pinch to zoom, click a spot to glide to it, and double-click or
+              <b>Reset view</b> to go back. <b>Full screen</b> (<b>F</b>)
+              fills the screen.
             </li>
             <li>
               Read the <b>Readings</b>: <b>Airflow speed</b>,
@@ -11853,7 +15826,8 @@ Error generating stack: ` +
               airfoil stalls.
             </li>
             <li>
-              Press <b>Reset</b>, change <b>one</b> setting only, and run the
+              Press <b>Reset</b> to go back to the starting settings, wind off
+              and the Side view. Change <b>one</b> setting only and run the
               test again to compare.
             </li>
           </ol>
