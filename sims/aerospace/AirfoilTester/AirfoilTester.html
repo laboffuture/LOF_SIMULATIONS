@@ -32,7 +32,7 @@
   const PXM = 0.11 / 170;
   const FLOOR_PX = 368; // floor line of the 2D test section
   const REST_PX = 296; // wing centre resting on its stand
-  const IH = 0.176, // inside height of the test section
+  const IH = 0.25, // inside height of the test section (tall enough for the wing's full travel)
     IW = 0.18; // inside width
   const YC = IH / 2;
   const TX0 = -0.11, // honeycomb (upstream end of the test section)
@@ -55,6 +55,8 @@
   const TOP_PX = { symmetrical: 12.3, cambered: 15.4, flatplate: 2.5 }; // wing surface above / below its centre, at the rods
   const BOT_PX = { symmetrical: 12.3, cambered: 1.45, flatplate: 2.5 };
   const yOf = (px) => (FLOOR_PX - px) * PXM;
+  // the bench's rise (0 to 150 px) maps onto the taller section: clear of the lid with the wing at 20 deg
+  const RISE_K = (IH - yOf(REST_PX) - 0.042) / (150 * PXM);
 
   // air path around the wing, in the 2D drawing's pixels (the same field the 2D drawing uses)
   function field(u, C, d, O, S, L, N, F, tp, ang) {
@@ -576,7 +578,7 @@
     const up = L >= Wt;
     c.fillStyle = up ? grn : red;
     c.font = `700 38px ${HAND}`;
-    c.fillText(`${g(L)} g ${up ? ">" : "<"} load ${g(Wt)} g  →  ${up ? "the wing rises" : "the wing stays down"}`, 60, 558);
+    c.fillText(`${g(L)} g ${up ? ">" : "<"} weight ${g(Wt)} g  →  ${up ? "the wing rises" : "the wing stays down"}`, 60, 558);
     // the chosen section, tilted to the angle, with streamlines
     const ox = 230,
       oy = 760;
@@ -749,7 +751,7 @@
 
     // intake: charcoal box with a dark red front frame holding one deep honeycomb that straightens the air
     {
-      const x0 = -0.17,
+      const x0 = -0.21,
         x1 = TX0 - 0.018;
       const mBox = grain("#34383c", 0.6),
         mRedF = std("#5a1016", 0.5);
@@ -816,7 +818,7 @@
     {
       const x0 = TX1 + 0.018,
         x1 = DX1;
-      const a0 = 0.1,
+      const a0 = IH / 2 + 0.012,
         b0 = IW / 2 + 0.022, // outer half height / width at the start
         a1 = OHH + 0.008,
         b1 = OHW + 0.008;
@@ -1589,22 +1591,6 @@
         dome.position.set(bx, by + 0.035, 0.085);
         Dr.add(dome);
         rod(Dr, M.grey, [bx, by - 0.03, 0.01], [bx, Y1, 0.01], 0.008, 8);
-      }
-      // hearing protection on hooks
-      {
-        const P = onWall(g, "right", -0.25, ROOM);
-        rbox(P, M.white, -0.3, 0.3, Y0 + 1.05, Y0 + 1.65, 0, 0.018, 0.006);
-        decal(P, ears, 0.16, 0.16, [0, Y0 + 1.53, 0.0185]);
-        for (const x of [-0.15, 0.15]) {
-          rod(P, M.chrome, [x, Y0 + 1.36, 0.018], [x, Y0 + 1.38, 0.07], 0.004, 8);
-          const band = mesh(new T.TorusGeometry(0.075, 0.008, 10, 28, Math.PI), std("#2a2e33", 0.5));
-          band.position.set(x, Y0 + 1.3, 0.06);
-          P.add(band);
-          for (const s of [-1, 1]) {
-            rod(P, std("#e0b020", 0.45), [x + s * 0.068, Y0 + 1.26, 0.06], [x + s * 0.098, Y0 + 1.26, 0.06], 0.038, 24);
-            rod(P, std("#1a1a1a", 0.8), [x + s * 0.058, Y0 + 1.26, 0.06], [x + s * 0.068, Y0 + 1.26, 0.06], 0.034, 24);
-          }
-        }
       }
       // fire extinguisher on its bracket
       buildExtinguisher(onWall(g, "right", 2.2, ROOM), 0, Y0 + 0.32);
@@ -2451,7 +2437,7 @@
 
     // air lanes: the same 19 lanes as the 2D drawing
     const LANES = [];
-    for (let U = 110; U <= 430 - 68; U += 14) LANES.push(U);
+    for (let U = 362 - 14 * Math.floor((IH / PXM - 18) / 14); U <= 362; U += 14) LANES.push(U);
     const XL0 = TX0 + 0.004,
       XL1 = DX1 - 0.07;
     // streaks: SPER per lane in each of four sheets across the span, NT points each
@@ -2563,7 +2549,7 @@
     // each: what it looks at, the direction it looks from (az from the front, el up) and how far, and its lens
     // fit: [width, height] in metres to fill the view (the side elevation), instead of a fixed distance
     const PRESETS = [
-      { id: "side", label: "Side", hint: "Side view of the test section through the clear wall", look: () => [0.03, 0.085, 0], az: 0, el: 0, fit: [0.42, 0.27], fov: 16 },
+      { id: "side", label: "Side", hint: "Side view of the test section through the clear wall", look: () => [0.08, 0.118, 0], az: 0, el: 0, fit: [0.7, 0.4], fov: 16 },
       { id: "overview", label: "Overview", hint: "The whole tunnel, from the fan end", look: () => [0.16, 0.0, 0], az: 0.72, el: 0.36, dist: 1.6, fov: 38 },
       { id: "wing", label: "Wing", hint: "Close to the wing through the clear wall", look: () => [0, camWingY, 0], az: 0.55, el: 0.28, dist: 0.5, fov: 36 },
       { id: "inside", label: "Inside", hint: "Inside the test section, just behind the wing, in the moving air", look: () => [0, camWingY, 0], az: 0.75, el: 0.3, dist: 0.12, fov: 62, inside: true },
@@ -2571,11 +2557,7 @@
       { id: "room", label: "Room", hint: "The whole wind tunnel test room, from the front corner", look: () => [-0.3, -0.2, -0.4], az: 0.62, el: 0.2, dist: 3.6, fov: 56 },
       { id: "top", label: "Top", hint: "Looking down through the clear lid", look: () => [0.08, 0.04, 0], az: 0, el: 1.42, dist: 0.95, fov: 46 },
     ];
-    let preset = PRESETS[0];
-    try {
-      const sv = window.localStorage && localStorage.getItem("af3d-cam");
-      preset = PRESETS.find((p) => p.id === sv) || preset;
-    } catch (e) {}
+    let preset = PRESETS[1]; // every start: Overview first, then the camera glides in to Side
     let wingY = yOf(REST_PX);
     let camWingY = wingY; // what the cameras follow: the wing height without the shake, eased
     function presetDist(p) {
@@ -2607,6 +2589,13 @@
       ".af3d-tools .af3d-label .lof-i{margin-left:8px;width:17px;height:17px;font-size:11px;opacity:.9}" +
       ".af3d-tools button[aria-pressed=true]{background:#17293b;color:#fff;border-color:#17293b}" +
       ".af3d-cams{flex-wrap:wrap}" +
+      ".af3d-tip{position:absolute;z-index:3;width:300px;padding:9px 12px 10px;border-radius:8px;background:rgba(23,41,59,.94);color:#fff;font:500 13px/1.35 'Rajdhani','Segoe UI',sans-serif;box-shadow:0 4px 14px rgba(0,0,0,.25)}" +
+      ".af3d-tip:before{content:'';position:absolute;left:28px;top:-6px;border:6px solid transparent;border-top:0;border-bottom-color:rgba(23,41,59,.94)}" +
+      ".af3d-tip b{font-size:14px;letter-spacing:.08em;text-transform:uppercase}" +
+      ".af3d-tip button{position:absolute;right:6px;top:5px;width:24px;height:24px;border:0;border-radius:6px;background:transparent;color:#fff;font:700 18px/1 sans-serif;cursor:pointer}" +
+      ".af3d-tip button:hover{background:rgba(255,255,255,.15)}" +
+      ".af3d-tip ul{margin:6px 0 0;padding:0;list-style:none}.af3d-tip li{display:flex;gap:8px;padding:1px 0}" +
+      ".af3d-tip i{font-style:normal;font-weight:700;color:#9fd0ff;min-width:146px;white-space:nowrap}" +
       ".tunnel-wrap:fullscreen{background:#2e3c41;padding:8px;box-sizing:border-box}";
     host.appendChild(style);
     function tools(name) {
@@ -2708,7 +2697,9 @@
     markCams();
     // a new preset: the camera glides there from where it is now (drag offsets fold into the glide)
     let trans = null; // camera move between views: { from, t }
+    let introLeft = 0.9; // seconds of rendered frames before the start glide from Overview to Side
     function setPreset(p) {
+      introLeft = 0;
       const v = views.v3;
       const off = camV.position.clone().sub(v.look);
       const len = Math.max(1e-4, off.length());
@@ -2744,6 +2735,26 @@
     function resetView(name) {
       return setPreset(preset);
     }
+    // camera tip under the Views bar, shown at every start until closed
+    const tip = document.createElement("div");
+    tip.className = "af3d-tip";
+    tip.setAttribute("role", "note");
+    tip.innerHTML =
+      "<b>Camera</b>" +
+      "<ul><li><i>Views</i> pick a camera</li><li><i>Drag</i> turn the view</li><li><i>Right-drag / Shift-drag</i> move</li>" +
+      "<li><i>Scroll / pinch</i> zoom in and out</li><li><i>Click</i> glide to that spot</li><li><i>Double-click</i> back to the view</li></ul>";
+    {
+      const x = document.createElement("button");
+      x.type = "button";
+      x.setAttribute("aria-label", "Close camera tip");
+      x.textContent = "\u00d7";
+      x.addEventListener("click", (e) => {
+        e.stopPropagation();
+        tip.remove();
+      });
+      tip.appendChild(x);
+    }
+    host.appendChild(tip);
     const onKey = (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const t = e.target;
@@ -3037,6 +3048,10 @@
       camBar.style.left = rv.x + 10 + fs + "px";
       camBar.style.top = rv.y + 10 + fs + "px";
       camBar.style.maxWidth = Math.max(140, rv.w - 140) + "px";
+      if (tip.isConnected) {
+        tip.style.left = rv.x + 10 + fs + "px";
+        tip.style.top = rv.y + 10 + fs + camBar.offsetHeight + 34 + "px";
+      }
     }
     const ro = new ResizeObserver(resize);
     ro.observe(host);
@@ -3047,7 +3062,7 @@
     const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     function frame(Hs, settings, aero, label) {
       st.wf = Hs.wf;
-      st.foilY = Hs.foilY;
+      st.foilY = REST_PX + (Hs.foilY - REST_PX) * RISE_K;
       st.fanAngle = Hs.fanAngle;
       st.paused = !!Hs.paused;
       st.t = Hs.t;
@@ -3155,7 +3170,7 @@
         c.setLineDash([]);
         c.fillStyle = "#e0b020";
         c.textAlign = "right";
-        c.fillText("LOAD", gx1, Y(a.weightN) - 9);
+        c.fillText("WEIGHT", gx1, Y(a.weightN) - 9);
       }
       c.strokeStyle = "#39d97a";
       c.lineWidth = 2.5;
@@ -3169,7 +3184,7 @@
       const rows = [
         ["LIFT", lift.toFixed(3), "N", "#39d97a"],
         ["DRAG", drag.toFixed(3), "N", "#ff7b7b"],
-        ["LOAD", (a ? a.weightN : 0).toFixed(3), "N", "#e0b020"],
+        ["WEIGHT", (a ? a.weightN : 0).toFixed(3), "N", "#e0b020"],
         ["AIRSPEED", (L > 0.02 ? V * L : 0).toFixed(1), "m/s", "#9fd0ff"],
         ["ANGLE", String(st.settings.angle), "deg", "#9fd0ff"],
       ];
@@ -3262,12 +3277,12 @@
       }
       if (s.load !== lastLoad) {
         lastLoad = s.load;
-        const n = WASHERS[s.load] || 1;
+        const n = 0; // no washers: the wing's own weight is the load
         for (const w of R.washers) {
           w.m.visible = w.i < n;
           w.m.position.y = 0.0013 + w.i * 0.0027;
         }
-        for (const c of R.collars) c.position.y = n * 0.0027 + 0.004;
+        for (const c of R.collars) c.position.y = 0.004;
       }
       const stalled = !!(a && a.stalled && L > 0.35);
       // the air front: when the blower starts, the moving air takes a moment to reach the wing, and the wing only
@@ -3307,7 +3322,7 @@
       // at the rod is higher by 1/cos, and the washer touches it at its high edge
       {
         const ph = R.foil.rotation.z;
-        R.load.position.set(0, wingY + R.topY / Math.cos(ph) + 0.0095 * Math.abs(Math.tan(ph)) + 0.0005, 0);
+        R.load.position.set(0, wingY + R.topY / Math.cos(ph) + 0.0045 * Math.abs(Math.tan(ph)) + 0.0005, 0);
       }
 
       // fan
@@ -3340,7 +3355,7 @@
       const front = st.front == null ? XL0 : st.front;
       const yAt = (x, U) => {
         let ypx = U + field(x / PXM, 0, U, Opx, cl, stalled, rough, ft, s.airfoil, s.angle);
-        if (x < TX1 + 0.01) ypx = clamp(ypx, 100, 430 - 66);
+        if (x < TX1 + 0.01) ypx = clamp(ypx, FLOOR_PX - (IH - 0.006) / PXM, 430 - 66);
         return YC + (yOf(ypx) - YC) * widen(x);
       };
       const ends = (x) => clamp((x - XL0) / 0.03, 0, 1) * clamp((XL1 - x) / 0.08, 0, 1) * (x <= front ? 1 : 0);
@@ -3467,6 +3482,13 @@
           cam = camV;
         const tl = preset.look();
         const to = new T.Vector3(tl[0], tl[1], tl[2]);
+        if (introLeft > 0) {
+          introLeft -= dt;
+          if (introLeft <= 0) {
+            setPreset(PRESETS[0]);
+            trans.dur = 2.6;
+          }
+        }
         if (trans) {
           trans.t += dt;
           const u = clamp(trans.t / trans.dur, 0, 1),
@@ -3849,7 +3871,7 @@
         document.removeEventListener("af3d-reset", onReset);
         document.removeEventListener("fullscreenchange", onFs);
         renderer.dispose();
-        for (const el of [gl, ov, style, toolV, camBar, airBar]) el.remove();
+        for (const el of [gl, ov, style, toolV, camBar, airBar, tip]) el.remove();
       },
       _debug: { st, views, R, camV, scene, renderer, steam, fmat, backing, setPreset: (id) => setPreset(PRESETS.find((p) => p.id === id) || preset), base },
     };
@@ -13379,6 +13401,7 @@ Error generating stack: ` +
         },
         Nr = { low: 4, medium: 7, high: 10 },
         Ns = (x) => (typeof x == "number" ? x : Nr[x]),
+        Rf = (L, W) => Math.min(1, 0.08 + 0.92 * Math.sqrt(Math.max(0, L - W) / 2)),
         qa = { light: 0.1962, medium: 0.3924, heavy: 0.7848 };
       function ad(u, C) {
         const d = Cr[u];
@@ -13404,7 +13427,7 @@ Error generating stack: ` +
           F = S * Ba * L,
           _ = qa[u.load],
           V = N >= _,
-          Y = V ? Math.min(1, (N - _) / _ + 0.15) : 0;
+          Y = V ? Rf(N, _) : 0;
         return {
           cl: d,
           cd: L,
@@ -13493,33 +13516,58 @@ Error generating stack: ` +
                   id: "speed-label",
                   children: "Blower speed",
                 }),
-                E.jsx("div", {
-                  className: "segmented",
-                  role: "group",
-                  "aria-labelledby": "speed-label",
-                  children: hd.map((N) =>
-                    E.jsxs(
-                      "button",
-                      {
-                        type: "button",
-                        "aria-pressed": u.speed === N || u.speed === Nr[N],
-                        onClick: () => L({ speed: N }),
+                (() => {
+                  const v = Ns(u.speed),
+                    a = -135 + (270 * (Math.min(12, Math.max(2, v)) - 2)) / 10,
+                    P = (d, r) => [60 + r * Math.sin((d * Math.PI) / 180), 46 - r * Math.cos((d * Math.PI) / 180)],
+                    arc = (d0, d1, r) => {
+                      const [x0, y0] = P(d0, r),
+                        [x1, y1] = P(d1, r);
+                      return `M${x0.toFixed(2)} ${y0.toFixed(2)}A${r} ${r} 0 ${d1 - d0 > 180 ? 1 : 0} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
+                    };
+                  return E.jsxs("div", {
+                    className: "speed-knob",
+                    children: [
+                      E.jsxs("svg", {
+                        viewBox: "0 0 120 84",
+                        role: "img",
+                        "aria-label": `Blower speed knob at ${v.toFixed(1)} m/s`,
                         children: [
-                          N === "low"
-                            ? "Low"
-                            : N === "medium"
-                              ? "Medium"
-                              : "High",
-                          E.jsxs("span", {
-                            className: "sub",
-                            children: [Nr[N].toFixed(0), " m/s"],
+                          E.jsx("path", { d: arc(-135, 135, 33), className: "kn-track" }),
+                          a > -134.5 && E.jsx("path", { d: arc(-135, a, 33), className: "kn-fill" }),
+                          ...[2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((k) => {
+                            const d = -135 + 27 * (k - 2),
+                              [x0, y0] = P(d, 37),
+                              [x1, y1] = P(d, k % 2 ? 39 : 41),
+                              [tx, ty] = P(d, 48);
+                            return E.jsxs("g", {
+                              children: [
+                                E.jsx("line", { x1: x0, y1: y0, x2: x1, y2: y1, className: "kn-tick" }),
+                                k % 2 ? null : E.jsx("text", { x: tx, y: ty + 3, textAnchor: "middle", className: "kn-num", children: k }),
+                              ],
+                            }, k);
+                          }),
+                          E.jsx("circle", { cx: 60, cy: 46, r: 25, className: "kn-body" }),
+                          E.jsx("circle", { cx: 60, cy: 46, r: 23.5, className: "kn-grip" }),
+                          E.jsx("circle", { cx: 60, cy: 46, r: 18, className: "kn-cap" }),
+                          E.jsx("g", {
+                            className: "kn-turn",
+                            style: { transform: `rotate(${a}deg)` },
+                            children: E.jsx("line", { x1: 60, y1: 43, x2: 60, y2: 25, className: "kn-ptr" }),
                           }),
                         ],
-                      },
-                      N,
-                    ),
-                  ),
-                }),
+                      }),
+                      E.jsxs("div", {
+                        className: "kn-read",
+                        children: [
+                          E.jsx("span", { className: "kn-cap-lbl", children: "Blower" }),
+                          E.jsxs("b", { children: [v.toFixed(1), E.jsx("small", { children: " m/s" })] }),
+                          E.jsx("span", { className: "kn-cap-lbl", children: "2 to 12 m/s" }),
+                        ],
+                      }),
+                    ],
+                  });
+                })(),
                 E.jsxs("label", {
                   htmlFor: "speed",
                   className: "speed-label",
@@ -13593,43 +13641,6 @@ Error generating stack: ` +
               ],
             }),
             E.jsxs("div", {
-              className: "control-group",
-              children: [
-                E.jsx("span", {
-                  className: "group-label",
-                  id: "load-label",
-                  children: "Load on the rig",
-                }),
-                E.jsx("div", {
-                  className: "segmented",
-                  role: "group",
-                  "aria-labelledby": "load-label",
-                  children: md.map((N) =>
-                    E.jsxs(
-                      "button",
-                      {
-                        type: "button",
-                        "aria-pressed": u.load === N,
-                        onClick: () => L({ load: N }),
-                        children: [
-                          N === "light"
-                            ? "Light"
-                            : N === "medium"
-                              ? "Medium"
-                              : "Heavy",
-                          E.jsxs("span", {
-                            className: "sub",
-                            children: [Math.round(Er(qa[N])), " gr"],
-                          }),
-                        ],
-                      },
-                      N,
-                    ),
-                  ),
-                }),
-              ],
-            }),
-            E.jsxs("div", {
               className: "actions",
               children: [
                 E.jsx("button", {
@@ -13658,7 +13669,7 @@ Error generating stack: ` +
         });
       }
       const Va = 1.4,
-        Ha = 74,
+        Ha = 100,
         Fl = 158,
         Qa = 12,
         Io = Fl - 16;
@@ -13731,22 +13742,29 @@ Error generating stack: ` +
                 ),
                 E.jsx("line", {
                   x1: 28,
-                  x2: 58,
+                  x2: 56,
                   y1: N,
                   y2: N,
                   stroke: "#17293b",
                   strokeWidth: 1.6,
                   strokeDasharray: "4 3",
                 }),
+                E.jsx("path", { d: `M58 ${N}l5 -4v8z`, className: "wt-arrow" }),
                 E.jsx("text", {
-                  x: 56,
-                  y: N - 4,
-                  fontSize: 8.5,
-                  fill: "#17293b",
-                  textAnchor: "end",
+                  x: 65,
+                  y: N - 2,
+                  fontSize: 8,
+                  className: "wt-lbl",
                   fontFamily: "Rajdhani, sans-serif",
-                  fontWeight: 700,
-                  children: "LOAD",
+                  children: "WEIGHT",
+                }),
+                E.jsxs("text", {
+                  x: 65,
+                  y: N + 8.5,
+                  fontSize: 9.5,
+                  className: "wt-val",
+                  fontFamily: "IBM Plex Mono, monospace",
+                  children: [Er(C).toFixed(0), " gr"],
                 }),
                 E.jsx("text", {
                   x: 41,
@@ -14193,7 +14211,7 @@ Error generating stack: ` +
               const Le = Q.liftN * H.wf * H.wf,
                 we = $ && Le >= Q.weightN,
                 ke = we
-                  ? cn - Math.min(1, (Le - Q.weightN) / Q.weightN + 0.15) * Il
+                  ? cn - Rf(Le, Q.weightN) * Il
                   : cn;
               H.foilY += (ke - H.foilY) * Math.min(1, ue * 2.4);
               const ve =
@@ -14226,7 +14244,7 @@ Error generating stack: ` +
               D = C.liftN * Y,
               H =
                 d && D >= C.weightN
-                  ? cn - Math.min(1, (D - C.weightN) / C.weightN + 0.15) * Il
+                  ? cn - Rf(D, C.weightN) * Il
                   : cn,
               te = A3.current ? 1 : Za(_, V);
             te <= 0 ||
@@ -14428,8 +14446,8 @@ Error generating stack: ` +
                           className: `verdict ${Q ? "rises" : te ? "stuck" : ""}`,
                           children: te
                             ? Q
-                              ? "✓ Lift beats the load — the airfoil rises"
-                              : "✗ Not enough lift — the load holds it down"
+                              ? "✓ Lift beats the weight — the airfoil rises"
+                              : "✗ Not enough lift — its weight holds it down"
                             : "Wind off — press Start wind to measure lift",
                         }),
                       ],
@@ -15735,10 +15753,41 @@ Error generating stack: ` +
       .bench-card .actions { margin-bottom: clamp(10px, 2vh, 22px); }
       .readouts .readout { min-height: clamp(25px, 3.8vh, 40px); }
       .readouts .readout .value { font-size: clamp(16px, 2vh, 19px); }
-      .lift-meter svg { height: clamp(138px, 24vh, 240px); }
+      .lift-meter svg { height: clamp(128px, 21vh, 220px); }
       .speed-label { display: block; font-size: 12.5px; font-weight: 700; color: var(--ink-2); margin: 8px 0 0; }
       .speed-label .group-hint { font-size: 11.5px; }
       .speed-label + .speed-row { margin-top: 0; }
+      /* blower knob: turns with the Speed adjuster */
+      .speed-knob { display: flex; align-items: center; gap: 14px; }
+      .speed-knob svg { height: clamp(62px, 8vh, 80px); width: auto; flex: none; overflow: visible; }
+      .speed-knob .kn-track { fill: none; stroke: rgba(201, 211, 219, 0.22); stroke-width: 4; stroke-linecap: round; }
+      .speed-knob .kn-fill { fill: none; stroke: #4da3ff; stroke-width: 4; stroke-linecap: round; }
+      .speed-knob .kn-tick { stroke: #8a9aa8; stroke-width: 1.2; }
+      .speed-knob .kn-num { fill: #c9d3db; font: 500 8.5px "IBM Plex Mono", monospace; }
+      .speed-knob .kn-body { fill: #10181f; stroke: #44566a; stroke-width: 1; }
+      .speed-knob .kn-grip { fill: none; stroke: #2c3a48; stroke-width: 3; stroke-dasharray: 2 2.4; }
+      .speed-knob .kn-cap { fill: #24323f; stroke: #3b4c5d; stroke-width: 1; }
+      .speed-knob .kn-turn { transform-origin: 60px 46px; transition: transform 0.15s ease-out; }
+      .speed-knob .kn-ptr { stroke: #fff; stroke-width: 3; stroke-linecap: round; }
+      .speed-knob .kn-read { display: flex; flex-direction: column; gap: 1px; }
+      .speed-knob .kn-read b { font: 600 22px/1.1 "IBM Plex Mono", monospace; }
+      .speed-knob .kn-read small { font-size: 12px; font-weight: 500; }
+      .speed-knob .kn-cap-lbl { font-size: 11.5px; opacity: 0.7; }
+      /* lift meter: weight tag beside the bar */
+      .lift-meter svg text.wt-lbl { fill: #c9d3db; letter-spacing: 0.06em; }
+      .lift-meter svg text.wt-val { fill: #ff9a52; font-weight: 700; }
+      .lift-meter svg .wt-arrow { fill: #e8590c; }
+      /* lift force: label and value on one line, what it needs on the line below */
+      .meter-side { flex-direction: column; align-items: stretch; gap: 2px; }
+      .meter-side .readout { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+      .meter-side .readout .label { white-space: nowrap; }
+      .meter-side .need { text-align: left; white-space: nowrap; }
+      @media (min-height: 701px) and (max-height: 780px) and (min-width: 961px) {
+        .bench-card .controls { gap: 9px; }
+        .speed-knob svg { height: 58px; }
+        .lift-meter svg { height: 122px; }
+        .readouts .readout { min-height: 24px; }
+      }
       @media (max-height: 700px) and (min-width: 961px) {
         .bench-card .controls { gap: 6px; }
         .readouts .readout { min-height: 20px; }
@@ -15765,9 +15814,8 @@ Error generating stack: ` +
             </li>
             <li>
               Choose the <b>Blower speed</b> — how fast the air blows over the
-              wing: <b>Low</b> (4 m/s), <b>Medium</b> (7 m/s) or <b>High</b>
-              (10 m/s), or drag the <b>Speed adjuster</b> under them for any speed from 2 to
-              12 m/s.
+              wing. Drag the <b>Speed adjuster</b> for any speed from 2 to
+              12 m/s; the knob above it turns with it.
             </li>
             <li>
               Drag the <b>Angle of attack</b> slider (0°–20°) to tilt the wing
@@ -15775,10 +15823,9 @@ Error generating stack: ` +
               move it.
             </li>
             <li>
-              Choose the <b>Load on the rig</b>: <b>Light</b> (20 gr),
-              <b>Medium</b> (40 gr) or <b>Heavy</b> (80 gr). The load is the
-              brass washers on the wing. The wing has to make more lift than
-              the load to rise up its rods.
+              The wing weighs <b>20 gr</b>. It has to make more lift than
+              its weight to rise up its rods; the more lift, the higher it
+              rides.
             </li>
             <li>
               Press <b>Start wind</b> to switch the blower on. The badge at the
@@ -15813,11 +15860,12 @@ Error generating stack: ` +
               Read the <b>Readings</b>: <b>Airflow speed</b>,
               <b>Angle of attack</b>, <b>Drag force</b> and <b>Lift level</b>
               (low, medium or high). The <b>Lift meter</b> bar shows the
-              <b>Lift force</b> in grams against the dashed <b>LOAD</b> line.
+              <b>Lift force</b> in grams against the dashed <b>WEIGHT</b> line.
             </li>
             <li>
-              Check the result line. <b>Lift beats the load</b> means the wing
-              rises. <b>Not enough lift</b> means the load holds it down.
+              Check the result line. <b>Lift beats the weight</b> means the wing
+              rises: the more spare lift, the higher it rides. <b>Not enough
+              lift</b> means its weight holds it down.
             </li>
             <li>
               Keep raising the angle of attack and look for
@@ -15863,8 +15911,8 @@ Error generating stack: ` +
               the symmetrical and cambered wings at about 15°.
             </li>
             <li>
-              <b>Lift against load:</b> a wing only rises when its lift is
-              bigger than the weight it has to carry.
+              <b>Lift against weight:</b> a wing only rises when its lift is
+              bigger than its weight.
             </li>
             <li>
               <b>Fair testing:</b> change one variable at a time and keep the
