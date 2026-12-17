@@ -1,57 +1,79 @@
 {
- "summary": "An energy-budget model of a small solar station: panel power in, device power out, a battery in between. It runs as a simple charge balance every frame, with power falling off as the panel tilts away from the sun and dropping to zero at night.",
+ "summary": "A 3D solar home at 28° N: the sun moves along its real path for the chosen season, six panels on a pole that only turns (fixed 30° tilt) collect sunlight, and a 5 kWh battery runs the home when the panels make too little. Two sites share the same kit: a coastal house on a grassy rise above a beach (home appliances) and the roof of a 10-floor city office tower (office equipment with the same ratings).",
  "model": [
   {
-   "plain": "Panel output depends on how bright the sun is and how squarely the panel faces it.",
-   "tech": "P_solar = P_sun × clamp(1 − |θ|/180, 0.15, 1), P_sun ∈ {30, 65, 100} for Low / Medium / High; 0 at night."
+   "plain": "The sun's height and direction come from the latitude, the date and the hour.",
+   "tech": "Declination δ = 23.44·sin(360/365·(284 + n)) with n = 135 / 196 / 288 / 350 / 80 (May, Jul, Oct, Dec, Mar). sin(alt) = sinφ·sinδ + cosφ·cosδ·cosH, H = 15°·(h − 12), φ = 28.6°. Solar time: noon is 12:00."
   },
   {
-   "plain": "The battery fills from the panel and empties into the device at the same time.",
-   "tech": "dB/dt = 5.5·(P_solar/100) − drain, battery clamped 0–100 %; drains: LED 0.6, Phone 1.0, Pump 1.6 %/s."
+   "plain": "Sunrise and sunset times and directions follow from the same formula.",
+   "tech": "cos H0 = (sin(−0.833°) − sinφ·sinδ)/(cosφ·cosδ). Summer 05:13 at 68° (ENE) to 18:47; winter 06:50 at 116° (ESE) to 17:10."
   },
   {
-   "plain": "The device switches off when the battery is nearly flat.",
-   "tech": "Device runs while battery > 1 %."
+   "plain": "Direct sunlight is weaker when the sun is low, and cloud, haze and fog cut it further. Some scattered light gets through even under cloud.",
+   "tech": "Air mass by Kasten–Young; DNI = 1353·0.7^(AM^0.678)·(1 − 0.4·haze)·(1 − cloud)^1.4. Diffuse = 1000·sin(alt)·(0.1 + 0.1·haze + 0.35·c − 0.25·c²)."
   },
   {
-   "plain": "The pump needs a minimum charge and gets stronger as the battery fills.",
-   "tech": "Pump flow = clamp((B − 15)/(100 − 15), 0, 1); the flower blooms over 3 s while water flows."
+   "plain": "The panels catch the direct light in proportion to how squarely they face the sun.",
+   "tech": "Light on panels = DNI·cosθ·(1 − shade) + diffuse·(1 + cos 30°)/2 + 0.2·GHI·(1 − cos 30°)/2. cosθ is the dot product of the sun direction and the panel normal, which turns with the facing bearing at a fixed 30° tilt."
+  },
+  {
+   "plain": "Hot panels make less power.",
+   "tech": "P = 2400 W·(G/1000)·(1 − 0.004·(Tcell − 25))·0.9, with Tcell = Tair + 0.03·G. Air temperature runs from the season's low at 03:00 to its high at 15:00, minus 3 °C × cloud."
+  },
+  {
+   "plain": "Shade is found by testing whether trees or buildings block the line to the sun.",
+   "tech": "Seven points on the panel face each cast a ray toward the sun against the scene's trees, house and towers; shade = blocked fraction, applied to direct light only. At the coast the western hills are a skyline table (height in degrees per compass degree): a sun below it counts as fully shaded by the hills."
+  },
+  {
+   "plain": "The battery takes what the home doesn't use and covers the rest.",
+   "tech": "5 kWh, charge efficiency 0.95, no taper. Below 10 % with not enough sun the inverter switches the home off and turns it back on above 15 %. A full battery leaves the extra power unused. Time runs at 1 h per 3 s while playing."
   }
  ],
  "controls": [
   [
-   "Panel angle (−90° to +90°)",
-   "Output falls linearly with tilt: 45° keeps 75 %, 90° keeps 50 %. The code's best angle is 0° (sun assumed overhead)."
+   "Location",
+   "Coastal house: the yard pole; sea to the east, so the sun rises over open water; a mango tree to the west-south-west shades the panels about 15:25–17:20 in autumn, winter and spring, then the western hills take the last 20–30 min of sun. City office: the same kit on a 10-floor roof; adds 12 % haze (smog); a tower to the east shades it until about 09:00, and one to the west late in the day, in autumn, winter and spring."
   ],
   [
-   "Sunlight Low / Medium / High",
-   "Sets the available power: 30 / 65 / 100."
+   "Season",
+   "Summer (May), Monsoon (July), Autumn (October), Winter (December), Spring (March): sets the sun path and the weather (cloud 5 / 72 / 10 / 12 / 10 %, temperatures, winter morning fog that clears by 11:00, monsoon rain when cloud passes 70 %)."
   ],
   [
-   "Day / Night",
-   "Night sets solar power to zero; only the battery runs the device."
+   "Time of day",
+   "Play runs 1 hour every 3 s; the slider sets any hour. The day's energy totals reset at midnight."
   ],
   [
-   "Device: LED / Pump / Phone",
-   "Changes the drain: LED 0.6, Phone 1.0, Pump 1.6 %/s. In Low sun the pump almost cancels the best possible charge rate (1.65 %/s)."
+   "Panel facing",
+   "Bearing 0–360°. The yellow dot marks the sun's bearing now; facing it gives the highest cosθ."
+  ],
+  [
+   "Appliances",
+   "Lights 60 W, Fan 75 W, Fridge 120 W, TV 90 W, Water pump 750 W."
   ]
  ],
  "leavesOut": [
-  "Real panel physics: actual output follows the cosine of the angle to the sun, so it reaches 0 at 90°. This model falls in a straight line and never drops below 15 %.",
-  "The sun moving through the day: the sun sprite moves, but the best angle stays at 0°.",
-  "Temperature, clouds and battery chemistry (charging is linear; no tapering when nearly full).",
-  "Units: power is in percent of panel output, not watts."
+  "The tilt never changes, so in summer, when the noon sun is 80° up, turning the panels makes little difference around noon.",
+  "Clock time is solar time (no time zone or equation-of-time offset).",
+  "Weather is a repeatable pattern per season, not a forecast; every July day is the same day.",
+  "No battery ageing, charge taper or inverter standby use; panel output has no wiring or mismatch losses beyond a flat 10 %.",
+  "Shade from the scene is all-or-nothing per test point; partial shade does not knock out whole panel strings as it can in real systems."
  ],
  "teaching": [
-  "Balance question with exact numbers from the code: in Low sun with the panel flat, the battery gains 5.5 × 0.30 = 1.65 %/s. The pump drains 1.6 %/s, so it barely gains. Tilt the panel 10° and it loses charge.",
-  "Ask students to compare the code's straight-line angle rule with the real cosine rule (cos 60° = 50 %, but the model gives 67 %). This makes a good critical-thinking exercise about simplified models.",
-  "Night planning: how long will a full battery run the phone? 100 % ÷ 1.0 %/s = 100 s of simulated time. Then ask what that means for sizing a battery."
+  "Daily energy facing south vs east (from the model, countryside, clear sky): winter 8.7 vs 5.5 kWh; summer 11.9 vs 12.1 kWh. Ask why direction matters so much more in winter (low sun; in summer the sun is nearly overhead at noon).",
+  "Ask students to keep the yellow dot under the slider's thumb all day (following the sun): about 14 kWh in spring versus 11.7 kWh facing south.",
+  "Monsoon gives about 6.5 kWh a day against 11.9 kWh in summer, even though the days are as long: cloud, not day length, sets the output.",
+  "Night planning: lights, fan and fridge (255 W) from a 60 % battery last until about 04:00. Add the pump and see how fast the battery empties.",
+  "Compare countryside and city on a winter morning: the city panels stay dark until the sun clears the tower to the east."
  ],
  "tech": [
-  "Canvas 2D scene scaled from a 640×520 design size; a 50 s day/sun cycle for the sun sprite.",
-  "Battery, charging and device status chips update every frame from the same state object."
+  "three.js r128 scene: Preetham daylight sky (as three.js Sky) with added gain, saturation, overcast grey and night tint; the same sky (without the sun disc) is turned into an environment map every 1.2 s when it changes, for reflections and sky light; fog takes the sky's horizon colour in the view direction (a JS copy of the sky model with ACES and sRGB, since r128 applies fog after tone mapping). The sun's path is drawn on the sky dome (1200 m, moving with the camera) so it sits at true directions. Cloud sprites, PCF soft shadows from a directional light that follows the sun. Hex colours are converted to linear once so they display as picked.",
+  "Camera: orbit with eased zoom toward the point under the pointer, right/Shift-drag pan, click to glide to a spot, double-click to return to the view, arrow keys; the camera follows its orbit and only slides along the line of sight when its own spot would be inside a solid box (house, our building, parapets), on the side it came in from, so it never jumps; trees and yard props stop it only right at the camera (eased). Buildings between the camera and the look point fade to 18 % opacity. Clicks and zoom go to the nearest solid point within 1.5 × the zoom limit (clamped to the site area; inside, to the room), so far scenery and the sky are ignored. Elevation runs to 88° for a top-down view. Inside view: a cut into the room (no glide through walls), wider lens (72°), camera kept inside the room box and eased to a stop in front of inner walls; no fading while inside.",
+  "Scene: coast with a terrain mesh (flat yard, 2.3 m slope to a sandy beach, sea level −3 m, animated normal-mapped sea with shallow and foam bands, hills to the west up to about 19 m); house with plastered walls, clay-tile roof, veranda and furnished rooms (TV with a live picture, fridge, ceiling fan, lamps); a 1000 L ribbed tank on a braced steel stand with ladder, open manhole, inlet over the hole, outlet valve, overflow and a pump; a village road cut through the hills with an auto-rickshaw, a tempo and a car driving to a turning place, poles and wires, neighbours' houses, thatched huts, a tea stall, net racks, beached boats, a timber jetty with moored fishing boats and boats working offshore; palms, broadleaf trees, woods on the hills, shrubs, grass tufts and rocks. City block with a 10-floor (32 m) office tower whose glass top floor is a furnished open-plan office (desks, live computer screen, water cooler, split AC with its condensers on the roof), neighbours that keep their height above its roof, skyline; buses, auto-rickshaws, a tempo and cars on all four roads, shop fronts with signs and awnings, bus stops, kiosks, traffic lights, rooftop billboards, benches, bins and street lamps. The inverter cabinet has a live screen (solar in, load, battery).",
+  "The model (sun, weather, power, battery) is a separate script with no DOM, so it can be tested in Node.",
+  "If frames stay slower than 45 ms for 3 s, it renders at a lower resolution, then with coarser shadows."
  ],
  "sim": "aerospace/SolarChargingStation",
- "simSha256": "cdae8c081e1194825d3eb8a38b8d59c8b329e5d210eb78dba9595308cf07019d",
- "written": "2026-12-12"
+ "simSha256": "da4d0652e1d16938b77f8863c5f02eef003cec08dac4e04d6a3bc7e567a4988b",
+ "written": "2026-12-17"
 }
