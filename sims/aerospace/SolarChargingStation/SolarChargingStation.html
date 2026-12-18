@@ -120,12 +120,16 @@
       .views { position: absolute; left: 10px; top: 10px; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; z-index: 3; max-width: calc(100% - 150px); }
       .views .lbl { display: inline-flex; align-items: center; height: 34px; padding: 0 10px; border-radius: 8px; background: #17293b; font-family: var(--head); font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: #fff; margin-right: 2px; }
       .views button { appearance: none; cursor: pointer; font-family: var(--body); font-weight: 700; font-size: 14px; color: #17293b; background: rgba(252, 253, 254, 0.92); border: 1px solid rgba(23, 41, 59, 0.15); border-radius: 8px; padding: 7px 12px; min-height: 34px; }
+      .views.compact { gap: 4px; }
+      .views.compact .lbl { padding: 0 8px; }
+      .views.compact button { font-size: 13px; padding: 6px 8px; }
       .views button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
-      .viewtip { position: absolute; left: 10px; top: 52px; z-index: 4; width: 290px; padding: 9px 30px 9px 12px; border-radius: 8px; background: rgba(23, 33, 41, 0.92); color: #f1e8d2; border: 1px solid rgba(232, 220, 192, 0.3); font-size: 13px; line-height: 1.35; box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35); }
+      .viewtip { position: absolute; left: 10px; top: 52px; z-index: 4; width: 300px; max-width: calc(100% - 20px); box-sizing: border-box; padding: 9px 30px 9px 12px; border-radius: 8px; background: rgba(23, 33, 41, 0.92); color: #f1e8d2; border: 1px solid rgba(232, 220, 192, 0.3); font-size: 13px; line-height: 1.35; box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35); }
       .viewtip[hidden] { display: none; }
       .viewtip b { display: block; margin-bottom: 4px; font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; color: #fff; }
-      .viewtip div { display: flex; gap: 8px; white-space: nowrap; }
-      .viewtip div span:first-child { flex: 0 0 104px; font-weight: 700; color: #ffcf7a; }
+      .viewtip div { display: flex; gap: 8px; margin-top: 2px; }
+      .viewtip div span:last-child { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+      .viewtip div span:first-child { flex: 0 0 104px; font-weight: 700; color: #ffcf7a; white-space: nowrap; }
       .viewtip .x { position: absolute; right: 6px; top: 6px; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 4px; background: rgba(255, 255, 255, 0.1); color: #f1e8d2; cursor: pointer; font-size: 12px; line-height: 20px; }
       .hud { position: absolute; right: 10px; top: 10px; z-index: 3; text-align: right; color: #fff; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.75); pointer-events: none; }
       .hud .clock { font-family: var(--mono); font-size: 22px; font-weight: 600; line-height: 1; }
@@ -6707,10 +6711,22 @@
     view.setView(b.dataset.v, true);
     syncControls();
   });
-  const tip = $("viewTip");
+  const tip = $("viewTip"),
+    viewsBar = $("views");
   function showTip(on) {
     tip.hidden = !on;
+    fitViews();
   }
+  // keep the Views bar on one row where it can (smaller buttons when the view is narrow), and the camera tip
+  // just below the bar, so a wrapped bar never runs under the tip
+  function fitViews() {
+    viewsBar.classList.remove("compact");
+    if (viewsBar.offsetHeight > 40) viewsBar.classList.add("compact");
+    tip.style.top = viewsBar.offsetTop + viewsBar.offsetHeight + 8 + "px";
+  }
+  if (window.ResizeObserver) new ResizeObserver(fitViews).observe(viewsBar.parentElement);
+  window.addEventListener("resize", fitViews);
+  fitViews();
   $("viewTipX").addEventListener("click", () => showTip(false));
 
   // ---------- simulation step ----------
