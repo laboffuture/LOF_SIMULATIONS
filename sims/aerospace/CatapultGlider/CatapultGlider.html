@@ -2474,8 +2474,33 @@
     };
     raf = requestAnimationFrame(loop);
 
+    // Reset button: clear the landing flags and put both views back to their start framing and arrangement
+    function reset() {
+      st.marks = [];
+      st.marked = true;
+      updFlagUI();
+      for (const name of ["side", "chase"]) {
+        const v = views[name];
+        v.az = 0;
+        v.el = name === "side" ? 0.12 : 0;
+        v.zoom = v.zoomT = 1;
+        v.anchor = null;
+        v.panGoal = null;
+        v.pan.set(0, 0, 0);
+        v.used = false;
+      }
+      // views back to the default arrangement (stacked)
+      if (layout !== "stack") {
+        layout = "stack";
+        try {
+          localStorage.removeItem("cg3d-layout");
+        } catch (e) {}
+        resize();
+      }
+    }
     const api = {
       update,
+      reset,
       dispose() {
         cancelAnimationFrame(raf);
         ro.disconnect();
@@ -12612,7 +12637,6 @@ Error generating stack: ` +
                 w.jsx("button", {
                   className: "btn btn-reset",
                   onClick: $,
-                  disabled: E === "idle",
                   children: "Reset",
                 }),
               ],
@@ -13174,7 +13198,7 @@ Error generating stack: ` +
         );
       }
       // 3D park range (side view + chase view); falls back to the 2D range (pd) without three.js/WebGL
-      function cgRange3D({ settings: o, result: _, phase: p, onFrame: $, onDone: E }) {
+      function cgRange3D({ settings: o, result: _, phase: p, onFrame: $, onDone: E, resetKey: rk }) {
         const N = Ge.useRef(null),
           C = Ge.useRef(null),
           D = Ge.useRef({ onFrame: $, onDone: E });
@@ -13189,6 +13213,9 @@ Error generating stack: ` +
         Ge.useEffect(() => {
           C.current && C.current.update(o, _, p);
         }, [o, _, p]);
+        Ge.useEffect(() => {
+          rk && C.current && C.current.reset();
+        }, [rk]);
         return w.jsx("div", {
           ref: N,
           className: "range-3d",
@@ -13431,8 +13458,10 @@ Error generating stack: ` +
             const ne = P + 1;
             (T(ne), $(id(o, ne * 7919 + 13)), H(null), N("flying"));
           }, [P, o]),
+          [cgRK, cgSetRK] = Ge.useState(0),
+          // Reset: default settings, no flight, no landing flags, both views back to their start framing
           Y = Ge.useCallback(() => {
-            ($(null), H(null), N("idle"));
+            (_(gd), $(null), H(null), N("idle"), cgSetRK((k) => k + 1));
           }, []),
           B = Ge.useCallback((ne) => {
             H(ne);
@@ -13481,6 +13510,7 @@ Error generating stack: ` +
                     phase: E,
                     onFrame: B,
                     onDone: U,
+                    resetKey: cgRK,
                   }),
                 }),
                 w.jsxs("section", {
