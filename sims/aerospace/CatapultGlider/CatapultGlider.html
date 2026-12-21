@@ -1031,8 +1031,10 @@
     seed = 7;
     const scene = new T.Scene();
     scene.fog = new T.Fog(col(FOG_HEX), 120, 560);
-    const renderer = new T.WebGLRenderer({ antialias: true, alpha: false });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    const renderer = new T.WebGLRenderer({ antialias: true, alpha: false, powerPreference: "high-performance" });
+    // resize() also caps the drawn pixels at 2.6 million (both views together), so a large or high-DPI screen does not overload the GPU
+    let pxBase = Math.min(window.devicePixelRatio || 1, 2);
+    renderer.setPixelRatio(pxBase);
     renderer.outputEncoding = T.sRGBEncoding;
     renderer.toneMapping = T.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
@@ -1067,7 +1069,7 @@
     scene.add(sun, sun.target);
 
     const park = buildPark(scene);
-    {
+    const makeEnv = () => {
       const pmrem = new T.PMREMGenerator(renderer);
       const envScene = new T.Scene();
       envScene.add(new T.Mesh(new T.SphereGeometry(100, 32, 16), park.skyMat));
@@ -1076,11 +1078,12 @@
       eg.position.y = -3;
       envScene.add(eg);
       scene.environment = pmrem.fromScene(envScene, 0.04).texture;
-      scene.traverse((o) => {
-        if (o.material && o.material.isMeshStandardMaterial) o.material.envMapIntensity = 0.85;
-      });
       pmrem.dispose();
-    }
+    };
+    makeEnv();
+    scene.traverse((o) => {
+      if (o.material && o.material.isMeshStandardMaterial) o.material.envMapIntensity = 0.85;
+    });
     renderer.shadowMap.autoUpdate = false;
     const sock = buildWindsock(scene);
     const seeds = buildSeeds(scene);
@@ -1459,8 +1462,9 @@
     function resize() {
       W = Math.max(1, host.clientWidth);
       H = Math.max(1, host.clientHeight);
+      renderer.setPixelRatio(Math.max(0.5, Math.min(pxBase, Math.sqrt(2.6e6 / (W * H)))));
       renderer.setSize(W, H, false);
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = Math.max(1, renderer.getPixelRatio()); // labels canvas: same pixel budget as the 3D view
       ov.width = Math.round(W * dpr);
       ov.height = Math.round(H * dpr);
       og.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1615,25 +1619,8 @@
     let lastT = performance.now();
     let clock = 0;
 
-    const perf = { n: 0, sum: 0, done: false };
     function animate(now) {
       const rawDt = (now - lastT) / 1000;
-      if (!perf.done && rawDt > 0 && rawDt < 0.5) {
-        perf.n++;
-        if (perf.n > 30) perf.sum += rawDt;
-        if (perf.n >= 150) {
-          perf.done = true;
-          if (perf.sum / (perf.n - 30) > 0.04 && !window.__forceHQ) {
-            renderer.setPixelRatio(1);
-            sun.shadow.mapSize.set(1024, 1024);
-            if (sun.shadow.map) {
-              sun.shadow.map.dispose();
-              sun.shadow.map = null;
-            }
-            resize();
-          }
-        }
-      }
       const dt = clamp((now - lastT) / 1000, 0, 0.05); // never negative, never a big jump after a pause
       lastT = now;
       clock += dt;
@@ -2444,10 +2431,46 @@
       o.restore();
     }
 
+    // the graphics driver can take the 3D view away (low GPU memory, driver reset, many 3D pages open):
+    // say so, carry on when the browser gives it back, and offer a reload if it does not
+    {
+      if (getComputedStyle(host).position === "static") host.style.position = "relative";
+      const box = document.createElement("div");
+      box.setAttribute("role", "status");
+      box.style.cssText = "position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:60;max-width:300px;padding:12px 16px;border-radius:10px;background:rgba(18,22,28,.92);color:#fff;font:14px/1.4 system-ui,sans-serif;text-align:center;display:none";
+      host.appendChild(box);
+      let glTimer = 0;
+      renderer.domElement.addEventListener("webglcontextlost", (e) => {
+        e.preventDefault();
+        box.textContent = "The 3D view was reset by the graphics driver. Waiting for it to return…";
+        box.style.display = "block";
+        clearTimeout(glTimer);
+        glTimer = setTimeout(() => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.textContent = "Reload";
+          b.style.cssText = "display:block;margin:10px auto 0;padding:6px 18px;border:0;border-radius:6px;font:inherit;cursor:pointer";
+          b.onclick = () => location.reload();
+          box.appendChild(b);
+        }, 4000);
+      });
+      renderer.domElement.addEventListener("webglcontextrestored", () => {
+        clearTimeout(glTimer);
+        makeEnv();
+        resize();
+        box.textContent = "3D view restored.";
+        glTimer = setTimeout(() => (box.style.display = "none"), 1500);
+      });
+    }
+
+    // at most 60 frames a second: a faster screen would only spend more GPU on frames that look the same
+    let nextDraw = 0;
     let raf = 0;
     const loop = (now) => {
-      animate(now);
       raf = requestAnimationFrame(loop);
+      if (now < nextDraw - 3) return;
+      nextDraw = Math.max(nextDraw + 1000 / 60, now);
+      animate(now);
     };
     raf = requestAnimationFrame(loop);
 

@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Solar Charging Station · Sun, Seasons and Stored Power</title>
+    <title>Solar Charging Station</title>
     <link rel="icon" type="image/png" href="../../../assets/logo.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -3693,8 +3693,11 @@
 
   // ---------- round 6: the far surroundings of both sites (scenery only: not clickable, no shadows) ----------
   const linC = (hex) => new T.Color(hex).convertSRGBToLinear();
-  // one draw call for many copies of a part; items: [{ m: Matrix4, c: Color (linear, optional) }]
-  function instMesh(geo, mat, items, o) {
+  // many copies of a part; items: [{ m: Matrix4, c: Color (linear, optional) }]
+  // The copies are split into 80 m tiles, one draw call each, with bounds that cover the tile's copies, so the
+  // renderer skips tiles outside the view (an InstancedMesh's own bounds only cover one copy). Tiles share the
+  // part's vertex buffers. o.single keeps one mesh with culling off (for copies that move).
+  function instOne(geo, mat, items, o, sphere) {
     const im = new T.InstancedMesh(geo, mat, Math.max(1, items.length));
     im.count = items.length;
     items.forEach((it, i) => {
@@ -3705,10 +3708,54 @@
     if (im.instanceColor) im.instanceColor.needsUpdate = true;
     im.castShadow = !!(o && o.cast);
     im.receiveShadow = !!(o && o.receive);
-    im.frustumCulled = false;
+    im.frustumCulled = !!sphere;
     im.userData.noPick = true;
     return im;
   }
+  function instMesh(geo, mat, items, o) {
+    if ((o && o.single) || items.length < 2) return instOne(geo, mat, items, o, null);
+    if (!geo.boundingSphere) geo.computeBoundingSphere();
+    // light sets stay one draw call (culled as a whole); only sets of 30 000 triangles or more are split
+    const partTris = (geo.index ? geo.index.count : geo.attributes.position.count) / 3;
+    const tileSize = partTris * items.length >= 30000 ? 80 : 1e9;
+    const partR = geo.boundingSphere.center.length() + geo.boundingSphere.radius;
+    const tiles = new Map(),
+      p = new T.Vector3(),
+      q = new T.Quaternion(),
+      sc = new T.Vector3();
+    for (const it of items) {
+      it.m.decompose(p, q, sc);
+      const k = Math.floor(p.x / tileSize) + "," + Math.floor(p.z / tileSize);
+      if (!tiles.has(k)) tiles.set(k, { list: [], pts: [] });
+      const t = tiles.get(k);
+      t.list.push(it);
+      t.pts.push([p.x, p.y, p.z, partR * Math.max(Math.abs(sc.x), Math.abs(sc.y), Math.abs(sc.z))]);
+    }
+    if (tiles.size === 1) {
+      const t = [...tiles.values()][0];
+      return instOne(tileGeo(geo, t.pts), mat, items, o, true);
+    }
+    const g = new T.Group();
+    g.userData.noPick = true;
+    for (const t of tiles.values()) g.add(instOne(tileGeo(geo, t.pts), mat, t.list, o, true));
+    return g;
+  }
+  // a geometry that shares the part's buffers, with a bounding sphere around all copies in a tile
+  function tileGeo(geo, pts) {
+    const g = new T.BufferGeometry();
+    for (const k in geo.attributes) g.setAttribute(k, geo.attributes[k]);
+    if (geo.index) g.setIndex(geo.index);
+    for (const gr of geo.groups) g.addGroup(gr.start, gr.count, gr.materialIndex);
+    const b = new T.Box3();
+    for (const [x, y, z, r] of pts) {
+      b.expandByPoint(p3.set(x - r, y - r, z - r));
+      b.expandByPoint(p3.set(x + r, y + r, z + r));
+    }
+    g.boundingSphere = b.getBoundingSphere(new T.Sphere());
+    g.boundingBox = b;
+    return g;
+  }
+  const p3 = new T.Vector3();
   // merge parts that each carry one colour (linear) into a vertex-coloured geometry
   function mergeC(list) {
     const g = merge(list.map(([a, b]) => [a, b]));
@@ -4030,8 +4077,28 @@
     }
     const inPlot = (x, z, pad) => x > -52 - pad && x < 46 + pad && z > -48 - pad && z < 44 + pad;
     const onRoad = (x, z, pad) => x < 14 && Math.abs(z - ROAD_Z) < 5 + pad;
-    const taken = [];
-    const free = (x, z, rad) => taken.every(([a, b, c]) => Math.hypot(a - x, b - z) > c + rad);
+    // spacing test for placed objects: a 10 m grid, so each test looks only at nearby entries (same answer as testing all)
+    const takenGrid = new Map();
+    let takenMax = 0;
+    const take = (e) => {
+      const k = Math.floor(e[0] / 10) + "," + Math.floor(e[1] / 10);
+      if (!takenGrid.has(k)) takenGrid.set(k, []);
+      takenGrid.get(k).push(e);
+      takenMax = Math.max(takenMax, e[2]);
+    };
+    const free = (x, z, rad) => {
+      const r = rad + takenMax,
+        i0 = Math.floor((x - r) / 10),
+        i1 = Math.floor((x + r) / 10),
+        j0 = Math.floor((z - r) / 10),
+        j1 = Math.floor((z + r) / 10);
+      for (let i = i0; i <= i1; i++)
+        for (let j = j0; j <= j1; j++) {
+          const c = takenGrid.get(i + "," + j);
+          if (c) for (const [a, b, q] of c) if (!(Math.hypot(a - x, b - z) > q + rad)) return false;
+        }
+      return true;
+    };
     const capOK = (x, z, top) => {
       const e = elevFrom(L, x, z, top);
       return e.el <= elevCap(e.az);
@@ -4077,7 +4144,7 @@
           }
           if (k) ix.push(v - 2, v, v - 1, v - 1, v, v + 1);
           v += 2;
-          taken.push([x, z, 2.2]);
+          take([x, z, 2.2]);
         });
       }
       const g = new T.BufferGeometry();
@@ -4131,7 +4198,7 @@
         g.setIndex(ix);
         g.computeVertexNormals();
         parts.push([g, new T.Matrix4(), linC(fieldCols[Math.floor(R() * fieldCols.length)])]);
-        taken.push([x, z, Math.hypot(w, d) / 2]);
+        take([x, z, Math.hypot(w, d) / 2]);
       }
       const tex = TEX.field.clone();
       tex.needsUpdate = true;
@@ -4175,7 +4242,7 @@
             rh = flat ? 0.3 : 1.6 + R() * 0.6;
           const top = y + h + 0.3 + (flat ? 1.3 : rh);
           if (!capOK(x, z, top)) continue;
-          taken.push([x, z, hr]);
+          take([x, z, hr]);
           tall.push([x, z, top, hr]);
           if (Math.hypot(x, z) < 130) (L.bgBoxes = L.bgBoxes || []).push(new T.Box3(new T.Vector3(x - hr - 0.5, y, z - hr - 0.5), new T.Vector3(x + hr + 0.5, top + 0.5, z + hr + 0.5)));
           walls.push({ m: trs(x, y, z, 0, ry, 0, w, h + 0.3, dp), c: linC(wallCols[Math.floor(R() * wallCols.length)]) });
@@ -4217,7 +4284,7 @@
         }
         B.cyl(std(0xd9d4c8), 3.6, 3.0, 4, x, y + 14, z, 0, 0, 0, 16);
         B.cyl(std(0xc9c3b6), 3.7, 3.7, 0.4, x, y + 16.2, z, 0, 0, 0, 16);
-        taken.push([x, z, 5]);
+        take([x, z, 5]);
         tall.push([x, z, y + 16.5, 3.8]);
       }
       const mastXZ = [-92, -150];
@@ -4267,7 +4334,7 @@
         sp.position.set(x, y + H + 0.4, z);
         site.add(noPick(sp));
         (L.beacons = L.beacons || []).push({ mat: bm, blink: 2.4 });
-        taken.push([x, z, 4]);
+        take([x, z, 4]);
         tall.push([x, z, y + H, 1.5]);
       }
       B.build(site, { noCast: true }).forEach(noPick);
@@ -4323,7 +4390,7 @@
         const topP = new T.Vector3(0, 1, 0).applyMatrix4(tm);
         const cs = 1.25 + R() * 0.25;
         pcr.push({ m: trs(topP.x, topP.y, topP.z, 0, R() * 6, 0, cs, cs, cs), c: new T.Color().setScalar(0.8 + R() * 0.3) });
-        taken.push([x, z, 1]);
+        take([x, z, 1]);
         if (Math.hypot(x, z) < 360) tall.push([x, z, y + h + 0.5, 2.5]);
         m++;
       }
@@ -4891,7 +4958,7 @@
         L.traffic.push({ ax: R() < 0.5 ? "x" : "z", lane: null, road: c, dir: R() < 0.5 ? -1 : 1, s: -600 + R() * 1200, v: 9 + R() * 5, len: 4.4, idx: i });
         moving.push({ m: new T.Matrix4(), c: linC(cols[Math.floor(R() * cols.length)]) });
       }
-      const mv = instMesh(carGeo, std(0xffffff, { roughness: 0.4, metalness: 0.3 }), moving);
+      const mv = instMesh(carGeo, std(0xffffff, { roughness: 0.4, metalness: 0.3 }), moving, { single: true });
       site.add(mv);
       // left-hand traffic: going +x keeps to the north side (-z), going -z keeps to the west side (-x)
       for (const o of L.traffic) if (o.lane == null) o.lane = o.ax === "x" ? o.road - o.dir * 1.5 : o.road + o.dir * (o.road === 150 ? 1.9 : 1.5); // wider apart under the metro piers
@@ -5492,6 +5559,9 @@
       const m = new T.Matrix4();
       spots.forEach(([x, z, k, a], i) => im.setMatrixAt(i, m.compose(new T.Vector3(x, terrainH(x, z) - 0.02, z), new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), a), new T.Vector3(k, k * (0.8 + 0.4 * ((i * 7) % 5) / 5), k))));
       im.receiveShadow = true;
+      // bounds around all the tufts (by default they would only cover one tuft at the plot centre, and the whole
+      // lawn would be culled whenever that point is off screen)
+      base.boundingSphere = new T.Sphere(new T.Vector3(-9, 0, 0), 62);
       site.add(noPick(im));
       L.grassMat = gm;
     }
@@ -7608,26 +7678,33 @@
   };
 
   // ---------- 3D ----------
+  // The 3D view is built after the page has drawn once, behind a loading note, so the controls and readings show at
+  // once and the page never sits blank while the scene and its shaders are prepared.
   let view = null;
-  try {
-    if (window.THREE && window.SolarScene) view = makeView();
-  } catch (err) {
-    console.error(err);
-    view = null;
+  const loadNote = document.createElement("div");
+  loadNote.className = "nogl";
+  loadNote.textContent = "Loading the 3D view…";
+  $("stage3d").appendChild(loadNote);
+  function startView() {
+    try {
+      if (window.THREE && window.SolarScene) view = makeView();
+    } catch (err) {
+      console.error(err);
+      view = null;
+    }
+    if (view) loadNote.remove();
+    else loadNote.textContent = "The 3D view could not start on this device (it needs WebGL). The controls and readings still work.";
   }
-  if (!view) {
-    const n = document.createElement("div");
-    n.className = "nogl";
-    n.textContent = "The 3D view could not start on this device (it needs WebGL). The controls and readings still work.";
-    $("stage3d").appendChild(n);
-  }
+  requestAnimationFrame(() => setTimeout(startView, 30));
 
   function makeView() {
     const T = window.THREE,
       SC = window.SolarScene;
     const host = $("stage3d");
     const renderer = new T.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+    // resize() also caps the drawn pixels at 2.2 million, so a large or high-DPI screen does not overload the GPU
+    const pxBase = Math.min(window.devicePixelRatio || 1, 1.75);
+    renderer.setPixelRatio(pxBase);
     renderer.outputEncoding = T.sRGBEncoding;
     renderer.toneMapping = T.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.0;
@@ -8055,6 +8132,24 @@
     }
 
     let site = null;
+    // every site holds the same number of point lights (unlit spares where it has fewer), so switching site does
+    // not change the light count, which would rebuild every shader
+    {
+      const nPL = (L) => {
+        let n = 0;
+        L.group.traverse((o) => {
+          if (o.isPointLight) n++;
+        });
+        return n;
+      };
+      const most = Math.max(...Object.values(sites).map(nPL));
+      for (const L of Object.values(sites))
+        for (let i = nPL(L); i < most; i++) {
+          const pl = new T.PointLight(0xffffff, 0, 1, 2);
+          pl.position.set(0, -400, 0);
+          L.group.add(pl);
+        }
+    }
     function setSite(k, glide) {
       if (site) site.group.visible = false;
       site = sites[k];
@@ -8072,12 +8167,19 @@
       applySeason();
       setView(st.view, false);
       updateEnv(true);
-      const sb = site.shadowBox;
+      fitShadow();
+    }
+    // The sun casts shadows only when it is up. Shadows are turned off by shrinking the shadow camera to nothing
+    // (everything outside it counts as lit, and nothing is drawn into it), not through castShadow: changing the
+    // number of shadow-casting lights rebuilds every shader, which stalls the page for seconds on weak GPUs.
+    let sunShadowOn = true;
+    function fitShadow() {
+      const sb = sunShadowOn ? site.shadowBox : 0.001;
       const sc = sunL.shadow.camera;
       sc.left = sc.bottom = -sb;
       sc.right = sc.top = sb;
-      sc.near = 1;
-      sc.far = sb * 6;
+      sc.near = sunShadowOn ? 1 : 0.001;
+      sc.far = sunShadowOn ? sb * 6 : 0.002;
       sc.updateProjectionMatrix();
     }
     // what each season looks like: dry olive grass in summer, wet green in the monsoon, turning leaves in
@@ -8627,7 +8729,10 @@
       const sdir = alt > 0 ? _sd : _sd.clone().setY(0.05).normalize();
       sunL.position.copy(C).addScaledVector(sdir, site.shadowBox * 2.5);
       sunL.target.position.copy(C);
-      sunL.castShadow = alt > 0.5;
+      if (alt > 0.5 !== sunShadowOn) {
+        sunShadowOn = alt > 0.5;
+        fitShadow();
+      }
       hemi.intensity = 0.13 * (1 - dayK) * (1 - 0.4 * w.cloud) + 0.16 * dayK * (1 - 0.25 * w.cloud) + 0.05 * twK + 0.9 * flash;
       moonL.intensity = 0.42 * (1 - dayK) * (1 - 0.65 * w.cloud);
       moon.visible = !inside && dayK < 0.6;
@@ -8875,6 +8980,7 @@
     function resize() {
       const w = Math.max(1, host.clientWidth),
         h = Math.max(1, host.clientHeight);
+      renderer.setPixelRatio(Math.max(0.5, Math.min(pxBase, Math.sqrt(2.2e6 / (w * h)))));
       renderer.setSize(w, h, false);
       cam.aspect = w / h;
       baseFov = cam.aspect < 0.8 ? 62 : 50;
@@ -8883,27 +8989,75 @@
     }
     new ResizeObserver(resize).observe(host);
     resize();
+    // the graphics driver can take the 3D view away (low GPU memory, driver reset, many 3D pages open):
+    // say so, carry on when the browser gives it back, and offer a reload if it does not
+    {
+      if (getComputedStyle(host).position === "static") host.style.position = "relative";
+      const box = document.createElement("div");
+      box.setAttribute("role", "status");
+      box.style.cssText = "position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:60;max-width:300px;padding:12px 16px;border-radius:10px;background:rgba(18,22,28,.92);color:#fff;font:14px/1.4 system-ui,sans-serif;text-align:center;display:none";
+      host.appendChild(box);
+      let glTimer = 0;
+      renderer.domElement.addEventListener("webglcontextlost", (e) => {
+        e.preventDefault();
+        box.textContent = "The 3D view was reset by the graphics driver. Waiting for it to return…";
+        box.style.display = "block";
+        clearTimeout(glTimer);
+        glTimer = setTimeout(() => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.textContent = "Reload";
+          b.style.cssText = "display:block;margin:10px auto 0;padding:6px 18px;border:0;border-radius:6px;font:inherit;cursor:pointer";
+          b.onclick = () => location.reload();
+          box.appendChild(b);
+        }, 4000);
+      });
+      renderer.domElement.addEventListener("webglcontextrestored", () => {
+        clearTimeout(glTimer);
+        updateEnv(true);
+        resize();
+        box.textContent = "3D view restored.";
+        glTimer = setTimeout(() => (box.style.display = "none"), 1500);
+      });
+    }
+
     setSite(st.site, false);
     setView("overview", false);
+    // Once the view is up, build the shaders of everything not on screen yet (the other site, rain, night
+    // details…) a few objects at a time while the page is idle, so a later site, weather or time change does not
+    // stall. Lights inside those objects stay off meanwhile, so the shaders match the light count really drawn.
+    {
+      const pending = [];
+      scene.traverse((o) => {
+        if (!o.visible && !o.isLight) pending.push(o);
+      });
+      // (a running scene leaves little idle time, so each step also runs after at most 250 ms)
+      const idle = (f) => (window.requestIdleCallback ? requestIdleCallback(f, { timeout: 250 }) : setTimeout(f, 60));
+      const step = () => {
+        const shown = [],
+          dark = [];
+        for (const o of pending.splice(0, 25))
+          for (let q = o; q && q !== scene; q = q.parent)
+            if (!q.visible) {
+              q.visible = true;
+              shown.push(q);
+            }
+        for (const q of shown)
+          q.traverse((l) => {
+            if (l.isLight && l.visible) {
+              l.visible = false;
+              dark.push(l);
+            }
+          });
+        renderer.compile(scene, cam);
+        for (const l of dark) l.visible = true;
+        for (const q of shown) q.visible = false;
+        if (pending.length) idle(step);
+      };
+      setTimeout(() => idle(step), 1500);
+    }
 
-    let slow = 0,
-      tier = 0;
     function render(dt) {
-      // if frames stay slow for 3 s, render at lower resolution, then with coarser shadows
-      slow = dt > 0.045 ? slow + dt : Math.max(0, slow - dt);
-      if (slow > 3 && tier < 2) {
-        slow = 0;
-        tier++;
-        if (tier === 1) renderer.setPixelRatio(Math.min(1, renderer.getPixelRatio()));
-        if (tier === 2) {
-          sunL.shadow.mapSize.set(1024, 1024);
-          if (sunL.shadow.map) {
-            sunL.shadow.map.dispose();
-            sunL.shadow.map = null;
-          }
-        }
-        resize();
-      }
       updateCamera(dt);
       fadeBlockers(dt);
       look(dt);
@@ -8932,7 +9086,7 @@
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
-  window.__solar = { st, view, compute, readings, get cur() { return cur; } };
+  window.__solar = { st, get view() { return view; }, compute, readings, get cur() { return cur; } };
 })();
     </script>
   </body>

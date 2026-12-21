@@ -2372,10 +2372,12 @@
 
   function create(host) {
     const scene = new T.Scene();
-    const renderer = new T.WebGLRenderer({ antialias: true, alpha: false });
+    const renderer = new T.WebGLRenderer({ antialias: true, alpha: false, powerPreference: "high-performance" });
     // render a little above the screen's own resolution on standard screens, so edges and text stay crisp
+    // (resize() also caps the drawn pixels at 2.6 million, so a large or high-DPI screen does not overload the GPU)
     const DPR = Math.min(window.devicePixelRatio || 1, 2);
-    renderer.setPixelRatio(Math.max(DPR, 1.5));
+    let pxBase = Math.max(DPR, 1.5);
+    renderer.setPixelRatio(pxBase);
     renderer.outputEncoding = T.sRGBEncoding;
     renderer.toneMapping = T.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.0;
@@ -3026,8 +3028,9 @@
         W -= 16;
         H -= 16;
       }
+      renderer.setPixelRatio(Math.max(0.5, Math.min(pxBase, Math.sqrt(2.6e6 / (W * H)))));
       renderer.setSize(W, H, false);
-      const dpr = renderer.getPixelRatio();
+      const dpr = Math.max(1, renderer.getPixelRatio());
       ov.width = Math.round(W * dpr);
       ov.height = Math.round(H * dpr);
       og.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -3231,27 +3234,10 @@
       });
     }
     let clock = 0;
-    const perf = { n: 0, sum: 0, done: false };
     let lastType = "";
     let lastLoad = "";
     function animate(now) {
       const rawDt = (now - lastT) / 1000;
-      if (!perf.done && rawDt > 0 && rawDt < 0.5) {
-        perf.n++;
-        if (perf.n > 30) perf.sum += rawDt;
-        if (perf.n >= 150) {
-          perf.done = true;
-          if (perf.sum / (perf.n - 30) > 0.026) {
-            renderer.setPixelRatio(Math.max(1, DPR * 0.75));
-            key.shadow.mapSize.set(1024, 1024);
-            if (key.shadow.map) {
-              key.shadow.map.dispose();
-              key.shadow.map = null;
-            }
-            resize();
-          }
-        }
-      }
       const dt = clamp(rawDt, 0, 0.05);
       lastT = now;
       const sdt = st.paused ? 0 : dt; // paused: wind, wing and air hold still; the camera still moves
@@ -3854,10 +3840,45 @@
       }
     }
 
+    // the graphics driver can take the 3D view away (low GPU memory, driver reset, many 3D pages open):
+    // say so, carry on when the browser gives it back, and offer a reload if it does not
+    {
+      if (getComputedStyle(host).position === "static") host.style.position = "relative";
+      const box = document.createElement("div");
+      box.setAttribute("role", "status");
+      box.style.cssText = "position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:60;max-width:300px;padding:12px 16px;border-radius:10px;background:rgba(18,22,28,.92);color:#fff;font:14px/1.4 system-ui,sans-serif;text-align:center;display:none";
+      host.appendChild(box);
+      let glTimer = 0;
+      renderer.domElement.addEventListener("webglcontextlost", (e) => {
+        e.preventDefault();
+        box.textContent = "The 3D view was reset by the graphics driver. Waiting for it to return…";
+        box.style.display = "block";
+        clearTimeout(glTimer);
+        glTimer = setTimeout(() => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.textContent = "Reload";
+          b.style.cssText = "display:block;margin:10px auto 0;padding:6px 18px;border:0;border-radius:6px;font:inherit;cursor:pointer";
+          b.onclick = () => location.reload();
+          box.appendChild(b);
+        }, 4000);
+      });
+      renderer.domElement.addEventListener("webglcontextrestored", () => {
+        clearTimeout(glTimer);
+        scene.environment = makeEnv(renderer);
+        resize();
+        box.textContent = "3D view restored.";
+        glTimer = setTimeout(() => (box.style.display = "none"), 1500);
+      });
+    }
+
+    // at most 60 frames a second: a faster screen would only spend more GPU on frames that look the same
+    let nextDraw = 0;
     let raf = 0;
     const loop = (now) => {
       raf = requestAnimationFrame(loop);
-      if (document.hidden) return;
+      if (document.hidden || now < nextDraw - 3) return;
+      nextDraw = Math.max(nextDraw + 1000 / 60, now);
       animate(now);
     };
     raf = requestAnimationFrame(loop);
