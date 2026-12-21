@@ -210,7 +210,7 @@ Each simulation gets five scores out of 10. They are combined into an overall sc
 | Depth | 30% | Lines of code on a log scale, plus three.js, shaders and Web Audio. |
 | Interaction | 20% | Pointer, touch and keyboard input, 3D camera or canvas, sound, saved settings. |
 | Accessibility | 20% | ARIA attributes, reduced-motion support, `@media` rules, touch, shared mobile rules, help. |
-| Lightness | 15% | File size (smaller is better), −1 for loading from a CDN, +0.5 for embedded fonts. |
+| Lightness | 15% | Half download size: the zipped SCORM package (smaller is better), −1 if the package needs the internet, +0.5 for embedded fonts. Half running cost: for 3D sims, a pixel budget, a 60 fps cap, graphics-reset recovery and a capped pixel ratio; 2D sims are cheap to draw and score high. |
 | Maturity | 15% | Commits to the simulation or its zip, plus use of the shared LOF help and theme. |
 
 The scores compare simulations with each other. They are not a grade of teaching quality.

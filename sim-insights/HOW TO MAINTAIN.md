@@ -69,6 +69,9 @@ What Insights reports when a step is missed:
 | Zip in `scorm file/` | SCORM package out of date (critical) |
 | Note in `notes/` | "Note needs to be created" on the sim's page |
 | Card left after the sim was deleted | Gallery link to a missing simulation (critical) |
+| Same name in the page title, the SCORM manifest and `data/projects.js` | Names differ (improvement) |
+| 3D sim: `webglcontextlost` handling | No recovery from graphics resets (improvement) |
+| 3D sim: pixel count cap on resize, e.g. `Math.sqrt(2.4e6 / (w * h))` | Unbounded 3D resolution (improvement) |
 
 Folders named `testing-dummies…` under `sims/` are always skipped.
 

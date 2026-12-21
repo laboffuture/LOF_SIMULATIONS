@@ -129,6 +129,7 @@ def scorm_status(sim_rel, sim_text):
         with zipfile.ZipFile(z) as zf:
             t = zf.read("index.html").decode("utf-8").replace("\r\n", "\n")
             files = set(zf.namelist())
+            man = zf.read("imsmanifest.xml").decode("utf-8", "replace") if "imsmanifest.xml" in files else ""
     except Exception:
         return dict(exists=True, bytes=os.path.getsize(z), status="unreadable")
     t = re.sub(r'    <script>window\.SCORM_CFG = [^<]*</script>\n    <script src="scorm\.js"></script>\n', "", t)
@@ -142,7 +143,8 @@ def scorm_status(sim_rel, sim_text):
     refs = set(re.findall(r'"(lib/three/[^"]+[^/"]|fonts/fonts\.css)"', t))
     complete = {"imsmanifest.xml", "index.html", "scorm.js", "logo.png"} <= files and refs <= files
     selfcontained = not re.search(r"cdn\.jsdelivr\.net|fonts\.googleapis\.com|fonts\.gstatic\.com", t)
-    return dict(exists=True, bytes=os.path.getsize(z), selfContained=selfcontained,
+    mt = re.findall(r"<title>\s*(.*?)\s*</title>", man, re.S)
+    return dict(exists=True, bytes=os.path.getsize(z), selfContained=selfcontained, title=html.unescape(mt[0]) if mt else "",
                 status=("current" if ok else "outdated") if complete else "incomplete")
 
 
@@ -182,6 +184,12 @@ APIS = [
     ("dpr", "Device pixel ratio", "sharp drawing on high-density screens", r"devicePixelRatio"),
 ]
 
+# 3D rendering measures for smooth running in an LMS (also used by the Lightness score and the 3D checks)
+PIXCAP = r"Math\.sqrt\(\s*\d+(?:\.\d+)?e6\s*/"
+FPSCAP = r"1000\s*/\s*60\b"
+GLRESET = r"webglcontextlost"
+HPGPU = r"powerPreference\s*:\s*[\"']high-performance"
+
 # id, simple name, technical name, plain explanation, technical explanation, regex over script code (or None: computed)
 PRACTICES = [
     ("dtclamp", "Steady physics when the tab lags", "Clamped frame delta",
@@ -219,10 +227,18 @@ PRACTICES = [
      "Caps render resolution on high-density screens to keep 3D smooth.",
      "setPixelRatio(Math.min(devicePixelRatio, n)) or equivalent.",
      r"Math\.min\(\s*(?:window\.)?devicePixelRatio|setPixelRatio\(\s*Math\.min|devicePixelRatio\s*\|\|\s*1\)\s*,\s*\d"),
-    ("quality", "Adapts to slow devices", "Adaptive quality",
-     "Lowers detail on slow devices.",
-     "Quality tiers, low-power flags or frame-time based degradation.",
-     r"\b(?:lowPower|LOW_POWER|qualityLevel|setQuality|adaptiveQuality|lowQuality|LOW_Q|fpsAvg|frameBudget)\b"),
+    ("pixbudget", "Bounded 3D resolution", "Pixel budget",
+     "Limits how many pixels the 3D view draws, so big or sharp screens stay smooth at full quality.",
+     "Pixel ratio capped by a pixel count on every resize, e.g. Math.sqrt(2.4e6 / (w * h)).", PIXCAP),
+    ("fpscap", "No wasted frames", "60 fps frame cap",
+     "Draws at most 60 frames a second, so fast screens do not spend the graphics chip on frames that look the same.",
+     "Frame loop skips frames sooner than 1000 / 60 ms after the last one.", FPSCAP),
+    ("glreset", "Survives graphics resets", "WebGL context-loss recovery",
+     "If the graphics driver resets the 3D view, the sim says so and carries on instead of going black.",
+     "webglcontextlost / webglcontextrestored handlers.", GLRESET),
+    ("hpgpu", "Uses the stronger graphics chip", "High-performance GPU request",
+     "On laptops with two graphics chips, asks for the stronger one.",
+     "WebGLRenderer({ powerPreference: \"high-performance\" }).", HPGPU),
     ("dispose", "Frees graphics memory", "GPU resource disposal",
      "Frees unused 3D geometry and textures.",
      ".dispose() on geometries, materials, textures or renderers.", r"\.dispose\(\)"),
@@ -514,13 +530,33 @@ def score(s):
     depth = clamp(10 * math.log(max(s["lines"], 1500) / 1500) / math.log(10) * 0.65 + (2.2 if t["three"] else 0) + (0.8 if t["glsl"] else 0) + (0.5 if t["audio"] else 0))
     inter = clamp(4 * t["pointer"] + 1.5 * t["touch"] + 1.5 * t["keyboard"] + (2 if t["three"] else (1 if t["canvas2d"] else 0)) + 1 * t["audio"] + (0.5 if t["storage"] else 0))
     acc = clamp(min(a["aria"], 40) / 40 * 3.5 + 1.5 * a["reduced"] + min(a["media"], 12) / 12 * 2.5 + 1.0 * a["touch"] + 1.0 * a["mobile"] + 0.5 * a["help"])
-    kb = s["bytes"] / 1024
-    light = clamp(10 - 2.2 * math.log2(max(kb, 100) / 100) - (1.0 if s["cdn"] else 0) + (0.5 if s["counts"]["fonts"] else 0))
+    light = round(0.5 * download_score(s) + 0.5 * running_score(s), 2)
     mat = clamp(s["git"]["commits"] / 16 * 7 + 1.5 * s["shared"]["help"] + 1.5 * s["shared"]["theme"])
     sc = dict(depth=depth, interaction=inter, accessibility=acc, lightness=light, maturity=mat)
     sc = {k: round(v, 1) for k, v in sc.items()}
     sc["overall"] = round(0.30 * depth + 0.20 * inter + 0.20 * acc + 0.15 * light + 0.15 * mat, 2)
     return sc
+
+
+def package_bytes(s):
+    """What a learner downloads: the zipped SCORM package if there is one, else the page itself."""
+    return s["scorm"]["bytes"] if s["scorm"].get("exists") and s["scorm"]["bytes"] else s["bytes"]
+
+
+def download_score(s):
+    kb = package_bytes(s) / 1024
+    offline = s["scorm"].get("selfContained", not s["cdn"])
+    return clamp(10 - 2.2 * math.log2(max(kb, 100) / 100) - (0 if offline else 1.0) + (0.5 if s["counts"]["fonts"] else 0))
+
+
+def running_score(s):
+    """Running cost. 3D: pixel budget 3, 60 fps cap 2.5, context-loss recovery 1.5, capped pixel ratio 1, base 2.
+    2D pages are cheap to draw: 9, +1 for a frame cap or pausing when hidden."""
+    js = s["_js"]
+    if not s["tech"]["three"]:
+        return clamp(9 + (1 if re.search(FPSCAP, js) or re.search(r"visibilitychange|document\.hidden", js) else 0))
+    return clamp(2 + 3 * bool(re.search(PIXCAP, js)) + 2.5 * bool(re.search(FPSCAP, js)) + 1.5 * bool(re.search(GLRESET, js))
+                 + 1 * bool(re.search(r"Math\.min\(\s*(?:window\.)?devicePixelRatio|setPixelRatio\(\s*Math\.min|devicePixelRatio\s*\|\|\s*1\)\s*,\s*\d", js)))
 
 
 # ---------------- plain-language explanations ----------------
@@ -642,9 +678,29 @@ def checks(s, catalog_entry):
         C("OfflinePkg", "Loads three.js from a CDN and its SCORM package does not carry a copy: fails in an LMS that blocks outside scripts.")
     if catalog_entry is None:
         I("Catalog", "Not listed in data/projects.js, so the gallery does not show it.")
-    if s["bytes"] > 1.5 * 1048576:
+    if package_bytes(s) > 1.5 * 1048576:
         big = max(("images", "fonts", "audio", "models", "code"), key=lambda k: s["sizes"][k])
-        I("Weight", "%s file, mostly %s. Slow to open on weak connections and in an LMS." % (kb(s["bytes"]), big))
+        what = "SCORM package (zipped)" if s["scorm"].get("exists") else "file"
+        I("Weight", "%s %s, mostly %s. Slow to open on weak connections and in an LMS." % (kb(package_bytes(s)), what, big))
+    # one name everywhere: the LMS title and the gallery title match, and the page title shows that name
+    # (a subtitle after it is fine)
+    names = []
+    gal = html.unescape((catalog_entry or {}).get("title") or "")
+    lms = s["scorm"].get("title", "")
+    page = html.unescape(s["htmlTitle"] or "")
+    if gal and lms and gal != lms:
+        names.append("LMS title \u201c%s\u201d, gallery \u201c%s\u201d" % (lms, gal))
+    want = lms or gal
+    if want and page and want.lower() not in page.lower():
+        names.append("page title \u201c%s\u201d does not contain \u201c%s\u201d" % (page, want))
+    if names:
+        I("Names", "Names differ: " + "; ".join(names) + ".")
+    if s["tech"]["three"]:
+        js = s["_js"]
+        if not re.search(GLRESET, js):
+            I("GLReset", "No recovery from graphics resets: if the graphics driver resets the 3D view, it stays black or frozen.")
+        if not re.search(PIXCAP, js):
+            I("PixelCap", "No cap on the pixels the 3D view draws: on large or sharp screens it can draw over 10 million pixels a frame and stutter.")
     if s["cdn"] and s["scorm"].get("selfContained"):
         I("Offline", "Opened on its own it loads three.js from a CDN and needs the internet; its SCORM package carries a copy.")
     if s["scores"]["accessibility"] < 3:
