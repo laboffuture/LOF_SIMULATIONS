@@ -1011,6 +1011,27 @@
         overflow: hidden;
         background: #9cc8ec;
       }
+      .glLost {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        transform: translate(-50%, -50%);
+        z-index: 30;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        align-items: center;
+        max-width: min(420px, 90%);
+        padding: 14px 18px;
+        border-radius: 10px;
+        background: rgba(10, 18, 30, 0.92);
+        color: #f2f5f8;
+        text-align: center;
+        font-size: 15px;
+      }
+      .glLost[hidden] {
+        display: none;
+      }
       #gl,
       #gl canvas,
       #hud {
@@ -6297,6 +6318,9 @@
           wheelA: 0,
           shake: 0,
           lowQ: false,
+          tier: 0,
+          ftN: 0,
+          qLast: 0,
           frames: 0,
           ftSum: 0,
           onReset() {
@@ -6407,22 +6431,32 @@
         const mBasis = new THREE.Matrix4();
         const UPV = new THREE.Vector3(0, 1, 0);
         function updateVisuals(dt) {
-          // automatic quality: drop the heaviest effects on slow computers
+          // automatic quality, checked all through the flight (not just at the start): real frame times averaged over
+          // 3 s windows; slower than 40 ms a frame first draws at 1 pixel per screen pixel, then drops shadows and grass.
+          // A big jump in load (full screen, low over the grass) then can't stall the graphics card.
           vis.frames++;
-          if (!vis.t0) vis.t0 = performance.now();
-          if (vis.frames > 30 && !vis.qDone) {
-            vis.ftSum += dt;
-            const done = vis.frames >= 150 || performance.now() - vis.t0 > 5000;
-            if (done) vis.qDone = true;
-            if (done && vis.ftSum / (vis.frames - 30) > 0.04 && !vis.lowQ && !window.__forceHQ) {
-              vis.lowQ = true;
-              sun.castShadow = false;
-              renderer.shadowMap.enabled = false;
-              grass.visible = false;
-              renderer.setPixelRatio(1);
-              resize();
+          const nowQ = performance.now();
+          if (vis.qLast && !document.hidden && vis.frames > 30) {
+            const ft = Math.min(0.25, (nowQ - vis.qLast) / 1000);
+            vis.ftSum += ft;
+            vis.ftN++;
+            if (vis.ftSum > 3) {
+              const avg = vis.ftSum / vis.ftN;
+              vis.ftSum = 0;
+              vis.ftN = 0;
+              if (avg > 0.04 && !window.__forceHQ && vis.tier < 2) {
+                vis.tier++;
+                if (vis.tier === 2) {
+                  vis.lowQ = true;
+                  sun.castShadow = false;
+                  renderer.shadowMap.enabled = false;
+                  grass.visible = false;
+                }
+                resize();
+              }
             }
           }
+          vis.qLast = nowQ;
           const live = S.running && !S.paused && !RW.on;
           if (live) U.time.value += dt;
           const c = controls();
@@ -6735,6 +6769,10 @@
           HW = Math.max(1, r.width);
           HH = Math.max(1, r.height);
           DPR = Math.min(window.devicePixelRatio || 1, 2);
+          // the 3D view draws at most about 2.2 million pixels (a 1080p screen at 1x): a full screen at 2x would be
+          // 4-8 times that, with antialiasing and the log depth buffer, enough to make some graphics cards reset
+          const cap = Math.sqrt(2.2e6 / (HW * HH));
+          renderer.setPixelRatio(Math.max(0.5, Math.min(vis.tier >= 1 ? 1 : DPR, cap)));
           renderer.setSize(HW, HH, false);
           camera.aspect = HW / HH;
           camera.updateProjectionMatrix();
@@ -6742,6 +6780,40 @@
           hud.height = Math.round(HH * DPR);
           document.querySelector(".ovl").style.maxWidth = clamp(HW / 2 - 30, 130, 300) + "px";
           $("startOv").classList.toggle("side", HH < 430 && HW >= 420);
+        }
+        // the browser can take the graphics context away (driver reset, GPU out of memory): without this the view would
+        // stay black. Pause the flight, say so, and carry on when the context comes back; if it doesn't, offer a reload.
+        {
+          const gl = renderer.domElement;
+          const box = document.createElement("div");
+          box.className = "glLost";
+          box.hidden = true;
+          box.setAttribute("role", "alert");
+          wrapEl.appendChild(box);
+          let lostTimer = 0;
+          gl.addEventListener("webglcontextlost", (e) => {
+            e.preventDefault();
+            if (S.running && !S.paused && !S.ended) {
+              S.paused = true;
+              updateButtons();
+            }
+            box.innerHTML = "<b>The graphics card reset the 3D view.</b><span>Restoring it… the flight is paused.</span>";
+            box.hidden = false;
+            clearTimeout(lostTimer);
+            lostTimer = setTimeout(() => {
+              box.innerHTML = '<b>The 3D view could not be restored.</b><span>Close other heavy tabs or apps, then reload.</span><button type="button" class="btn start">Reload</button>';
+              box.querySelector("button").onclick = () => location.reload();
+            }, 4000);
+          });
+          gl.addEventListener("webglcontextrestored", () => {
+            clearTimeout(lostTimer);
+            // the sky light map was drawn on the card and is gone: draw it again; drop to the lighter settings
+            vis.tier = Math.max(vis.tier, 1);
+            applyTime(settings.tod || "midday");
+            resize();
+            box.innerHTML = "<b>3D view restored.</b><span>Press Start / Resume to fly on.</span>";
+            setTimeout(() => (box.hidden = true), 3500);
+          });
         }
         let booted = false;
         new ResizeObserver(() => {
