@@ -662,8 +662,8 @@
           <ol>
             <li>
               The rover starts patrolling <b>Zone 1</b> on its own. Press
-              <b>Pause</b> to stop it and <b>Reset</b> to put it back at the
-              start of the zone.
+              <b>Pause</b> to stop it and <b>Reset</b> to put every setting back to its default and
+              start again in Zone 1.
             </li>
             <li>
               Choose <b>Zone 1 · Habitat Corridor</b> or
@@ -1058,12 +1058,27 @@
           this.textContent = S.running ? "⏸ Pause" : "▶ Start";
           log(S.running ? "Patrol resumed" : "Patrol paused");
         });
+        var TGT0 = ZONES.map(function (z) { return z.target; });
         $("resetBtn").addEventListener("click", function () {
-          S.alien = null;
-          placeRover();
-          S.eHist = []; S.tHist = [];
-          scan();
-          log("Rover reset to the start of " + ZONES[S.zone].name);
+          // full reset: every setting, both zone headings, zone 1, patrol running, log cleared
+          ["db", "gain", "spd", "vib", "aT", "thr", "dur"].forEach(function (id) {
+            var el = $(id);
+            el.value = el.defaultValue;
+            el.dispatchEvent(new Event("input"));
+          });
+          ["auto", "flee", "sound"].forEach(function (id) {
+            var el = $(id);
+            if (el.checked !== el.defaultChecked) {
+              el.checked = el.defaultChecked;
+              el.dispatchEvent(new Event("change"));
+            }
+          });
+          ZONES.forEach(function (z, i) { z.target = TGT0[i]; });
+          S.running = true;
+          $("runBtn").textContent = "⏸ Pause";
+          S.time = 0;
+          $("log").innerHTML = "";
+          setZone(0);
         });
         function kick(k, why) {
           var r = S.rover;

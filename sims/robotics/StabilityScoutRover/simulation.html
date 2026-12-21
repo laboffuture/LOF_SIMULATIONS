@@ -1453,7 +1453,7 @@
             <li>Combine conditions, for example rocky terrain with an obstacle, and see that the rover checks both stability and obstacles before deciding how to move.</li>
             <li>Choose <b>Full Rescue Route</b> to run the whole mission to the rescue point before the mission timer runs out.</li>
             <li>Use <b>Fault Injection</b> to see the error and warning messages.</li>
-            <li>Use <b>Reset Rover</b>, <b>Reset Terrain</b>, <b>Reset Sensors</b> or <b>Reset Mission</b> to repeat the experiment.</li>
+            <li>Use <b>Reset Rover</b>, <b>Reset Terrain</b>, <b>Reset Sensors</b> or <b>Reset Mission</b> to repeat the experiment. <b>⟲ Reset</b> under the map puts every setting back to its default.</li>
           </ol>
         </div>
         <div class="tabpanel" data-panel="learn">
@@ -1595,6 +1595,7 @@
         </div>
         <div class="stage-foot">
           <button class="btn start" id="fStart">▶ Start</button>
+          <button class="btn" id="fFullReset">⟲ Reset</button>
         </div>
         <div class="result" id="result"><div class="box" id="resultBox"></div></div>
       </section>
@@ -3820,6 +3821,22 @@
           resetRover();
           exp.reset = true;
         };
+        // full Reset: every setting back to default, Terrain Test mode, checklist cleared (asks first)
+        const P0 = { ...P };
+        $("fFullReset").onclick = () => {
+          const go = () => {
+            Object.keys(exp).forEach((k) => delete exp[k]);
+            Object.keys(P0).forEach((k) => setSlider(k, P0[k]));
+            Object.keys(faults).forEach((k) => (faults[k] = false));
+            syncFaultBtns();
+            sizeIn.value = sizeIn.defaultValue;
+            sizeIn.dispatchEvent(new Event("input"));
+            $("obsHint").textContent = "Place up to 7 rocks. Drag a rock on the map to move it; click one to select it.";
+            setMode("terrain");
+          };
+          if (Object.keys(exp).some((k) => exp[k]) && window.lofAskClear) window.lofAskClear(go, "your checklist progress");
+          else go();
+        };
         $("rsTerrain").onclick = resetTerrain;
         $("rsSensors").onclick = resetSensors;
         $("rsMission").onclick = () => {
@@ -4094,5 +4111,43 @@
       })();
     </script>
 
+    <script>
+      /* Reset: asks before recorded results are cleared (Yes runs onYes, Cancel or Esc leaves everything as it is) */
+      window.lofAskClear = function (onYes, what) {
+        if (document.getElementById("lofAsk")) return;
+        const bg = document.createElement("div");
+        bg.id = "lofAsk";
+        bg.setAttribute("role", "dialog");
+        bg.setAttribute("aria-modal", "true");
+        bg.setAttribute("aria-labelledby", "lofAskT");
+        bg.style.cssText = "position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;background:rgba(8,14,22,.55);font:15px/1.4 system-ui,'Segoe UI',sans-serif";
+        bg.innerHTML =
+          '<div style="background:#fff;color:#17293b;border-radius:10px;padding:18px 20px 16px;width:min(340px,calc(100vw - 32px));box-shadow:0 12px 40px rgba(0,0,0,.35)">' +
+          '<div id="lofAskT" style="font-weight:700;font-size:16px;margin-bottom:6px">Clear your recorded results too?</div>' +
+          '<div style="font-size:13.5px;color:#4a5a6a;margin-bottom:14px">Reset puts every setting back to its start' + (what ? " and clears " + what : " and clears what you recorded") + ".</div>" +
+          '<div style="display:flex;gap:8px;justify-content:flex-end">' +
+          '<button type="button" data-a="no" style="padding:7px 14px;border-radius:7px;border:1px solid #c4ccd4;background:#f3f5f7;color:#17293b;font:600 14px system-ui,sans-serif;cursor:pointer">Cancel</button>' +
+          '<button type="button" data-a="yes" style="padding:7px 14px;border-radius:7px;border:1px solid #c2410c;background:#ea580c;color:#fff;font:600 14px system-ui,sans-serif;cursor:pointer">Yes, reset</button>' +
+          "</div></div>";
+        const back = document.activeElement;
+        const close = (yes) => {
+          document.removeEventListener("keydown", key, true);
+          bg.remove();
+          if (back && back.focus) back.focus();
+          if (yes) onYes();
+        };
+        const key = (e) => {
+          if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(false); }
+        };
+        bg.addEventListener("click", (e) => {
+          const b = e.target.closest("button[data-a]");
+          if (b) close(b.dataset.a === "yes");
+          else if (e.target === bg) close(false);
+        });
+        document.addEventListener("keydown", key, true);
+        (document.fullscreenElement || document.body).appendChild(bg);
+        bg.querySelector('[data-a="yes"]').focus();
+      };
+    </script>
   </body>
 </html>
