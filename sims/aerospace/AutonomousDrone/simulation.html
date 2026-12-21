@@ -558,6 +558,9 @@
       .btn.reset:hover {
         border-color: var(--mut);
       }
+      .actions #fullResetBtn {
+        grid-column: 1 / -1;
+      }
       .btn:disabled {
         opacity: 0.4;
         cursor: not-allowed;
@@ -3379,6 +3382,7 @@
           <button type="button" class="btn start" id="startBtn">▶ Start</button>
           <button type="button" class="btn reset" id="endBtn" disabled>⏹ Abort</button>
           <button type="button" class="btn reset" id="resetBtn">↺ Retry</button>
+          <button type="button" class="btn reset" id="fullResetBtn" title="Start again from the beginning: Simulator mode, default plan, settings, views and panels">⟲ Reset</button>
         </div>
 
         <h3 class="sec">Transmitter <em>Mode 2</em></h3>
@@ -9617,6 +9621,43 @@
           flash.KeyR = performance.now();
           retry();
         });
+        // Reset: everything back to the start: Simulator mode, the default plan and settings, the camera, the side panels
+        // and the guide. Mission progress and the run history are cleared too (asks first when there are any).
+        function fullReset() {
+          const go = () => {
+            PROG = { lv: {}, learn: {} };
+            saveProg();
+            runs.length = 0;
+            runNo = 0;
+            GAME.mode = "sim";
+            GAME.level = 1;
+            GAME.lesson = 0;
+            toggleSet("gameToggle", "sim");
+            Object.assign(PLAN, { target: null, aim: null, wps: [], alt: "med", spd: "med", pay: "med", mode: "auto", assist: "gps", drone: "quad" });
+            Object.assign(settings, { wind: "none", windFrom: 270, drag: true });
+            VIEW.yaw = VIEW.pitch = 0;
+            toggleSet("dragToggle", "on");
+            settings.tod = "midday";
+            toggleSet("todToggle", "midday");
+            applyTime("midday");
+            setCam("chase");
+            demoStopQuiet();
+            resetFlight();
+            setDroneModel();
+            newMission();
+            LAY.norm = { L: true, R: true, S: false };
+            LAY.full = { L: false, R: false, S: matchMedia("(pointer: coarse)").matches };
+            applyLayout();
+            setGuideShown(true);
+            GUIDE.min = false;
+            try {
+              localStorage.removeItem("skyparcel.guideMin");
+            } catch (err) {}
+          };
+          const kept = runs.length || Object.keys(PROG.lv).length || Object.keys(PROG.learn).length;
+          kept ? window.lofAskClear(go, "your run history and mission progress") : go();
+        }
+        $("fullResetBtn").addEventListener("click", fullReset);
         $("endBtn").addEventListener("click", () => {
           if (S.started && !S.ended) {
             S.failed = S.failed || "Mission aborted by the operator";
@@ -11277,6 +11318,44 @@
           });
         }
       })();
+    </script>
+    <script>
+      /* Reset: asks before recorded results are cleared (Yes runs onYes, Cancel or Esc leaves everything as it is) */
+      window.lofAskClear = function (onYes, what) {
+        if (document.getElementById("lofAsk")) return;
+        const bg = document.createElement("div");
+        bg.id = "lofAsk";
+        bg.setAttribute("role", "dialog");
+        bg.setAttribute("aria-modal", "true");
+        bg.setAttribute("aria-labelledby", "lofAskT");
+        bg.style.cssText = "position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;background:rgba(8,14,22,.55);font:15px/1.4 system-ui,'Segoe UI',sans-serif";
+        bg.innerHTML =
+          '<div style="background:#fff;color:#17293b;border-radius:10px;padding:18px 20px 16px;width:min(340px,calc(100vw - 32px));box-shadow:0 12px 40px rgba(0,0,0,.35)">' +
+          '<div id="lofAskT" style="font-weight:700;font-size:16px;margin-bottom:6px">Clear your recorded results too?</div>' +
+          '<div style="font-size:13.5px;color:#4a5a6a;margin-bottom:14px">Reset puts every setting back to its start' + (what ? " and clears " + what : " and clears what you recorded") + ".</div>" +
+          '<div style="display:flex;gap:8px;justify-content:flex-end">' +
+          '<button type="button" data-a="no" style="padding:7px 14px;border-radius:7px;border:1px solid #c4ccd4;background:#f3f5f7;color:#17293b;font:600 14px system-ui,sans-serif;cursor:pointer">Cancel</button>' +
+          '<button type="button" data-a="yes" style="padding:7px 14px;border-radius:7px;border:1px solid #c2410c;background:#ea580c;color:#fff;font:600 14px system-ui,sans-serif;cursor:pointer">Yes, reset</button>' +
+          "</div></div>";
+        const back = document.activeElement;
+        const close = (yes) => {
+          document.removeEventListener("keydown", key, true);
+          bg.remove();
+          if (back && back.focus) back.focus();
+          if (yes) onYes();
+        };
+        const key = (e) => {
+          if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(false); }
+        };
+        bg.addEventListener("click", (e) => {
+          const b = e.target.closest("button[data-a]");
+          if (b) close(b.dataset.a === "yes");
+          else if (e.target === bg) close(false);
+        });
+        document.addEventListener("keydown", key, true);
+        (document.fullscreenElement || document.body).appendChild(bg);
+        bg.querySelector('[data-a="yes"]').focus();
+      };
     </script>
   </body>
 </html>

@@ -529,6 +529,9 @@
         gap: 8px;
         margin-top: 8px;
       }
+      .actions #fullResetBtn {
+        grid-column: 1 / -1;
+      }
       .btn {
         cursor: pointer;
         border-radius: 8px;
@@ -2706,7 +2709,8 @@
         <div class="actions" id="actions">
           <button type="button" class="btn start" id="startBtn">▶ Start</button>
           <button type="button" class="btn reset" id="endBtn" disabled>⏹ End</button>
-          <button type="button" class="btn reset" id="resetBtn">↺ Reset</button>
+          <button type="button" class="btn reset" id="resetBtn" title="Fly again from the runway with the same settings (R)">↺ Retry</button>
+          <button type="button" class="btn reset" id="fullResetBtn" title="Start again from the beginning: Free mode, default plane, settings, views and panels">⟲ Reset</button>
         </div>
         <h3 class="sec">Flight Setup</h3>
         <div class="ctrl">
@@ -4114,6 +4118,45 @@
         $("startBtn").addEventListener("click", startPause);
         $("ovStart").addEventListener("click", startPause);
         $("resetBtn").addEventListener("click", resetSim);
+        // Reset: everything back to the start: Free mode, the trainer plane, every setting, the camera, the side panels.
+        // Lesson / course / trick / mission progress and the flight history are cleared too (asks first when there are any).
+        function fullReset() {
+          const go = () => {
+            for (const k of Object.keys(PROG)) PROG[k] = {};
+            saveProg();
+            runs.length = 0;
+            flightNo = 0;
+            Object.assign(GAME, { mode: "free", course: "field", trick: "loop", level: 1, tutLesson: 0 });
+            setToggle("gameToggle", "free");
+            Object.assign(settings, { mode: "trainer", rates: "low", expo: 0.4, wind: "none", tod: "midday", smoke: false, assist: true, drag: true });
+            setToggle("modeToggle", "trainer");
+            setToggle("rateToggle", "low");
+            setToggle("windToggle", "none");
+            setToggle("assistToggle", "on");
+            setToggle("dragToggle", "on");
+            setToggle("todToggle", "midday");
+            $("expoSlider").value = 40;
+            $("expoVal").textContent = "40%";
+            $("windVal").textContent = WINDS.none.label;
+            $("windHint").textContent = WINDS.none.hint;
+            setupHint();
+            applyTime("midday");
+            if (settings.plane !== "trainer") {
+              settings.plane = "trainer";
+              setPlaneModel("trainer");
+            }
+            setToggle("planeToggle", "trainer");
+            setPath(true);
+            setCam("chase");
+            LAY.norm = { L: true, R: true, S: false };
+            LAY.full = { L: false, R: false, S: matchMedia("(pointer: coarse)").matches };
+            applyLayout();
+            resetSim();
+          };
+          const kept = runs.length || Object.values(PROG).some((o) => o && Object.keys(o).length);
+          kept ? window.lofAskClear(go, "your flight history and lesson, course, trick and mission progress") : go();
+        }
+        $("fullResetBtn").addEventListener("click", fullReset);
         $("endBtn").addEventListener("click", () => {
           if (S.started && !S.ended) finish("ended");
         });
@@ -10139,6 +10182,44 @@
           });
         }
       })();
+    </script>
+    <script>
+      /* Reset: asks before recorded results are cleared (Yes runs onYes, Cancel or Esc leaves everything as it is) */
+      window.lofAskClear = function (onYes, what) {
+        if (document.getElementById("lofAsk")) return;
+        const bg = document.createElement("div");
+        bg.id = "lofAsk";
+        bg.setAttribute("role", "dialog");
+        bg.setAttribute("aria-modal", "true");
+        bg.setAttribute("aria-labelledby", "lofAskT");
+        bg.style.cssText = "position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;background:rgba(8,14,22,.55);font:15px/1.4 system-ui,'Segoe UI',sans-serif";
+        bg.innerHTML =
+          '<div style="background:#fff;color:#17293b;border-radius:10px;padding:18px 20px 16px;width:min(340px,calc(100vw - 32px));box-shadow:0 12px 40px rgba(0,0,0,.35)">' +
+          '<div id="lofAskT" style="font-weight:700;font-size:16px;margin-bottom:6px">Clear your recorded results too?</div>' +
+          '<div style="font-size:13.5px;color:#4a5a6a;margin-bottom:14px">Reset puts every setting back to its start' + (what ? " and clears " + what : " and clears what you recorded") + ".</div>" +
+          '<div style="display:flex;gap:8px;justify-content:flex-end">' +
+          '<button type="button" data-a="no" style="padding:7px 14px;border-radius:7px;border:1px solid #c4ccd4;background:#f3f5f7;color:#17293b;font:600 14px system-ui,sans-serif;cursor:pointer">Cancel</button>' +
+          '<button type="button" data-a="yes" style="padding:7px 14px;border-radius:7px;border:1px solid #c2410c;background:#ea580c;color:#fff;font:600 14px system-ui,sans-serif;cursor:pointer">Yes, reset</button>' +
+          "</div></div>";
+        const back = document.activeElement;
+        const close = (yes) => {
+          document.removeEventListener("keydown", key, true);
+          bg.remove();
+          if (back && back.focus) back.focus();
+          if (yes) onYes();
+        };
+        const key = (e) => {
+          if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(false); }
+        };
+        bg.addEventListener("click", (e) => {
+          const b = e.target.closest("button[data-a]");
+          if (b) close(b.dataset.a === "yes");
+          else if (e.target === bg) close(false);
+        });
+        document.addEventListener("keydown", key, true);
+        (document.fullscreenElement || document.body).appendChild(bg);
+        bg.querySelector('[data-a="yes"]').focus();
+      };
     </script>
   </body>
 </html>
