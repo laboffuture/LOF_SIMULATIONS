@@ -1202,6 +1202,7 @@
           <span class="dial-name">Mission clock</span>
           <input type="range" id="clock" min="6" max="240" step="1" value="30" aria-label="Mission clock" />
           <span id="clockVal">30 s real time = 1 GEO orbit</span>
+          <button type="button" class="ovl-btn" id="fullResetBtn" style="margin: 0 0 0 auto; width: auto; padding: 6px 14px" title="Circular orbit at 400 km, default clock and display">⟲ Reset</button>
         </div>
       </div>
 
@@ -2113,6 +2114,35 @@
           readout();
           requestAnimationFrame(frame);
         }
+        // full Reset: circular orbit at 400 km, no reference selected, default periapsis, clock and display
+        // toggles, trails cleared, explanation cards closed and ready to show again
+        $("fullResetBtn").addEventListener("click", () => {
+          queue.length = 0;
+          ["ovlInsight", "ovlFall", "scrim"].forEach((id) => $(id).classList.remove("show"));
+          clearSelection();
+          S.shape = "circular";
+          document.querySelectorAll("#shapeSeg button").forEach((x) => x.classList.toggle("on", x.dataset.shape === "circular"));
+          document.body.classList.remove("elliptical");
+          $("dialName").textContent = "Altitude";
+          S.e = 0;
+          S.w = Math.PI;
+          $("wDial").value = 180;
+          S.radius = RE;
+          S.rp = RE + 400;
+          S.M = 0.8;
+          S.t = 0;
+          $("clock").value = 30;
+          $("clock").dispatchEvent(new Event("input"));
+          const rot = $("t_rot"), gnd = $("t_ground");
+          if (!rot.checked) { rot.checked = true; rot.dispatchEvent(new Event("change")); }
+          if (gnd.checked) { gnd.checked = false; gnd.dispatchEvent(new Event("change")); }
+          S.seenForGround = new Set();
+          S.shown = new Set();
+          for (const k in S.trails) S.trails[k] = [];
+          dial.value = altToDial(alt());
+          clampEcc();
+        });
+
         sizeAll();
         dial.value = altToDial(alt());
         clampEcc();

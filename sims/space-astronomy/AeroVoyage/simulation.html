@@ -1417,6 +1417,7 @@
             <span class="v" id="thval">0%</span>
           </div>
           <button class="stepbtn resetbtn" id="resetBtn" title="Reset flight — cut throttle and return to ground instantly">⟲ Reset Flight</button>
+          <button class="stepbtn resetbtn" id="fullResetBtn" title="Reset everything: world, craft, settings and view back to the start">⟲ Reset All</button>
         </div>
       </div>
 
@@ -2158,6 +2159,7 @@
         $("tAdd10").onclick = () => setThrottle(S.throttle + 10);
         $("throttle").oninput = (e) => setThrottle(+e.target.value);
         $("resetBtn").onclick = resetFlight;
+        $("fullResetBtn").onclick = fullReset;
         $("zoomIn").onclick = () => setZoom(VIS_ALT - VIS_ALT_STEP);
         $("zoomOut").onclick = () => setZoom(VIS_ALT + VIS_ALT_STEP);
         setZoom(VIS_ALT);
@@ -2175,6 +2177,18 @@
 
       // Instantly bring the vehicle back to the ground instead of waiting it out —
       // cuts throttle and zeroes altitude/velocity/drift.
+      // full Reset: Earth, default craft and settings, wind and maths panel off, default zoom, flight on the ground
+      function fullReset() {
+        S.world = "";
+        switchWorld("earth");
+        ["mass", "radius", "pitch", "wind"].forEach((id) => { const el = $(id); el.value = el.defaultValue; el.dispatchEvent(new Event("input")); });
+        S.rotors = DEFAULT.rotors;
+        buildRotorPicker();
+        ["windTog", "mathTog"].forEach((id) => { const el = $(id); if (el.checked) { el.checked = false; el.dispatchEvent(new Event("change")); } });
+        setZoom(20);
+        resetFlight();
+      }
+
       function resetFlight() {
         S.alt = 0;
         S.vel = 0;

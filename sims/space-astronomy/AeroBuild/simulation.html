@@ -1070,6 +1070,7 @@
           <button id="commitBtn">🚀 Pre-Launch Checklist</button>
           <button class="minibtn" id="backBtn" style="display:none">← Back to Design</button>
           <button class="minibtn" id="resetBtn" style="display:none">↺ Reset Graph</button>
+          <button class="minibtn" id="fullResetBtn" title="Put the whole design and launch settings back to the start">⟲ Reset</button>
           <div class="spacer"></div>
           <div id="barBadges">
             <span class="pillbadge info" id="barMotor">C6-5</span>
@@ -2999,6 +3000,28 @@
         "Move any fin slider and this line explains what that particular one does. " +
         "Watch the <b>rear view</b> for count, and the margin badge for the effect on stability.";
 
+      // full Reset: default rocket design and launch settings, flights cleared (asks first), design view
+      $("fullResetBtn").addEventListener("click", () => {
+        const go = () => {
+          const tog = $("stageTog");
+          if (tog.checked) { tog.checked = false; tog.dispatchEvent(new Event("change")); }
+          RANGES.forEach((el) => { el.value = el.defaultValue; el.dispatchEvent(new Event("input")); });
+          $("noseSeg").querySelector('[data-k="ogive"]').click();
+          $("recSeg").querySelector('[data-k="motor"]').click();
+          ["motorInput", "boosterMotorInput"].forEach((id) => { const el = $(id); el.value = el.defaultValue; el.dispatchEvent(new Event("input")); });
+          const d0 = design();
+          S.cgX = clamp(computeCP(d0).Xcp - 1.5 * S.diam, 2, d0.totalLen - 2);
+          $("checklistScrim").classList.remove("show");
+          $("finHint").innerHTML =
+            "Move any fin slider and this line explains what that particular one does. " +
+            "Watch the <b>rear view</b> for count, and the margin badge for the effect on stability.";
+          $("resetBtn").click(); // clears flights, graphs and outcome, back to the design view
+          refreshAll();
+        };
+        if (S.history.length && window.lofAskClear) window.lofAskClear(go, "your recorded flights");
+        else go();
+      });
+
       fitAll();
       requestAnimationFrame(loop);
     </script>
@@ -3221,5 +3244,43 @@
       })();
     </script>
 
+    <script>
+      /* Reset: asks before recorded results are cleared (Yes runs onYes, Cancel or Esc leaves everything as it is) */
+      window.lofAskClear = function (onYes, what) {
+        if (document.getElementById("lofAsk")) return;
+        const bg = document.createElement("div");
+        bg.id = "lofAsk";
+        bg.setAttribute("role", "dialog");
+        bg.setAttribute("aria-modal", "true");
+        bg.setAttribute("aria-labelledby", "lofAskT");
+        bg.style.cssText = "position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;background:rgba(8,14,22,.55);font:15px/1.4 system-ui,'Segoe UI',sans-serif";
+        bg.innerHTML =
+          '<div style="background:#fff;color:#17293b;border-radius:10px;padding:18px 20px 16px;width:min(340px,calc(100vw - 32px));box-shadow:0 12px 40px rgba(0,0,0,.35)">' +
+          '<div id="lofAskT" style="font-weight:700;font-size:16px;margin-bottom:6px">Clear your recorded results too?</div>' +
+          '<div style="font-size:13.5px;color:#4a5a6a;margin-bottom:14px">Reset puts every setting back to its start' + (what ? " and clears " + what : " and clears what you recorded") + ".</div>" +
+          '<div style="display:flex;gap:8px;justify-content:flex-end">' +
+          '<button type="button" data-a="no" style="padding:7px 14px;border-radius:7px;border:1px solid #c4ccd4;background:#f3f5f7;color:#17293b;font:600 14px system-ui,sans-serif;cursor:pointer">Cancel</button>' +
+          '<button type="button" data-a="yes" style="padding:7px 14px;border-radius:7px;border:1px solid #c2410c;background:#ea580c;color:#fff;font:600 14px system-ui,sans-serif;cursor:pointer">Yes, reset</button>' +
+          "</div></div>";
+        const back = document.activeElement;
+        const close = (yes) => {
+          document.removeEventListener("keydown", key, true);
+          bg.remove();
+          if (back && back.focus) back.focus();
+          if (yes) onYes();
+        };
+        const key = (e) => {
+          if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(false); }
+        };
+        bg.addEventListener("click", (e) => {
+          const b = e.target.closest("button[data-a]");
+          if (b) close(b.dataset.a === "yes");
+          else if (e.target === bg) close(false);
+        });
+        document.addEventListener("keydown", key, true);
+        (document.fullscreenElement || document.body).appendChild(bg);
+        bg.querySelector('[data-a="yes"]').focus();
+      };
+    </script>
   </body>
 </html>

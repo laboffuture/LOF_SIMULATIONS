@@ -1202,6 +1202,7 @@
               <button type="button" class="linkbtn" id="mapBtn">&#128301; Open Station Map</button>
               <button type="button" class="linkbtn" id="partnersBtn">&#127760; Partner Nations</button>
               <button type="button" class="linkbtn" id="backBuildBtn">&#8617; Back to Build Mode</button>
+              <button type="button" class="linkbtn" id="liveResetBtn">&#8635; Reset</button>
             </div>
           </div>
           <div class="sec">
@@ -10109,14 +10110,37 @@
       $("goLiveBtn").addEventListener("click", goLive);
       $("backBuildBtn").addEventListener("click", backToBuild);
       $("evaBtn").addEventListener("click", () => { if (S.eva) startIngress(); else startEVA(); });
-      $("buildResetBtn").addEventListener("click", () => {
-        S.placed = new Set(["zarya"]);
-        S.armed = null; S.drag = null; S.snap = null;
-        for (const k of ALL_KEYS) { PIECES[k].group.position.copy(PIECES[k].base); PIECES[k].ghost.visible = false; }
-        hideFact();
-        refreshTray();
-        setView(S.view === "cut" ? "cut" : "iso", 0.9);
-      });
+      // full Reset: back to build mode with only Zarya placed, orbit clock, battery and mission checklist
+      // cleared, live settings and view toggles at their defaults, isometric view (asks before clearing progress)
+      function fullReset() {
+        if (S.launching) return;
+        const go = () => {
+          if (S.mode === "live") backToBuild();
+          S.phase = 0; S.orbits = 0; S.earthSpin = 0; S.batt = 100; S.sunrises = 0;
+          S.sawShadow = false; S.sunriseAfterShadow = false;
+          S.visited = new Set(); S.mgModesTried = new Set(); S.checks = {};
+          S.timeUser = false;
+          setTimeK("x72", true);
+          S.moveMode = "float";
+          document.querySelectorAll("#moveSeg button").forEach((x) => x.classList.toggle("on", x.dataset.v === "float"));
+          document.querySelector('#arraySeg [data-v="track"]').click();
+          document.querySelector('#whoSeg [data-v="m"]').click();
+          renderChecklist();
+          S.placed = new Set(["zarya"]);
+          S.armed = null; S.drag = null; S.snap = null;
+          for (const k of ALL_KEYS) { PIECES[k].group.position.copy(PIECES[k].base); PIECES[k].ghost.visible = false; }
+          hideFact();
+          refreshTray();
+          if (!S.labels) $("labelsBtn").click();
+          if (S.tint) $("tintBtn").click();
+          document.querySelector('.cmpbtn[data-cmp="field"]').click();
+          setView("iso", 0.9);
+        };
+        if ((S.placed.size > 1 || Object.keys(S.checks).length) && window.lofAskClear) window.lofAskClear(go, "your station build and mission checklist");
+        else go();
+      }
+      $("buildResetBtn").addEventListener("click", fullReset);
+      $("liveResetBtn").addEventListener("click", fullReset);
 
       /* ---- explore as an astronaut ---- */
       // a clear spot to start in: the middle of the module's walkway, away from the furniture
@@ -13162,5 +13186,43 @@
       })();
     </script>
 
+    <script>
+      /* Reset: asks before recorded results are cleared (Yes runs onYes, Cancel or Esc leaves everything as it is) */
+      window.lofAskClear = function (onYes, what) {
+        if (document.getElementById("lofAsk")) return;
+        const bg = document.createElement("div");
+        bg.id = "lofAsk";
+        bg.setAttribute("role", "dialog");
+        bg.setAttribute("aria-modal", "true");
+        bg.setAttribute("aria-labelledby", "lofAskT");
+        bg.style.cssText = "position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;background:rgba(8,14,22,.55);font:15px/1.4 system-ui,'Segoe UI',sans-serif";
+        bg.innerHTML =
+          '<div style="background:#fff;color:#17293b;border-radius:10px;padding:18px 20px 16px;width:min(340px,calc(100vw - 32px));box-shadow:0 12px 40px rgba(0,0,0,.35)">' +
+          '<div id="lofAskT" style="font-weight:700;font-size:16px;margin-bottom:6px">Clear your recorded results too?</div>' +
+          '<div style="font-size:13.5px;color:#4a5a6a;margin-bottom:14px">Reset puts every setting back to its start' + (what ? " and clears " + what : " and clears what you recorded") + ".</div>" +
+          '<div style="display:flex;gap:8px;justify-content:flex-end">' +
+          '<button type="button" data-a="no" style="padding:7px 14px;border-radius:7px;border:1px solid #c4ccd4;background:#f3f5f7;color:#17293b;font:600 14px system-ui,sans-serif;cursor:pointer">Cancel</button>' +
+          '<button type="button" data-a="yes" style="padding:7px 14px;border-radius:7px;border:1px solid #c2410c;background:#ea580c;color:#fff;font:600 14px system-ui,sans-serif;cursor:pointer">Yes, reset</button>' +
+          "</div></div>";
+        const back = document.activeElement;
+        const close = (yes) => {
+          document.removeEventListener("keydown", key, true);
+          bg.remove();
+          if (back && back.focus) back.focus();
+          if (yes) onYes();
+        };
+        const key = (e) => {
+          if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(false); }
+        };
+        bg.addEventListener("click", (e) => {
+          const b = e.target.closest("button[data-a]");
+          if (b) close(b.dataset.a === "yes");
+          else if (e.target === bg) close(false);
+        });
+        document.addEventListener("keydown", key, true);
+        (document.fullscreenElement || document.body).appendChild(bg);
+        bg.querySelector('[data-a="yes"]').focus();
+      };
+    </script>
   </body>
 </html>

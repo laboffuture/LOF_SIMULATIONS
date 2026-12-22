@@ -1989,6 +1989,7 @@
           <input type="file" id="photoIn" accept="image/*" hidden />
           <button type="button" class="btn warn" id="testBtn">Mystery test</button>
           <button type="button" class="btn go" id="submitBtn" hidden>Submit identification</button>
+          <button type="button" class="btn ghost" id="resetBtn" title="Start over: matches, tests and settings cleared">⟲ Reset</button>
           <button type="button" class="btn ghost" id="endBtn">End session</button>
         </div>
       </div>
@@ -4094,6 +4095,38 @@ window.CE_IMG = {"library/crab-gamma.jpg":"data:image/jpeg;base64,/9j/4AAQSkZJRg
           $("startScreen").classList.add("show");
         });
 
+        // full Reset: matches, mystery results and imported photo cleared (asks first), grating / sheet / 1st order,
+        // visible band, whole spectrum, library open, every pop-up closed, back to the start screen
+        $("resetBtn").addEventListener("click", () => {
+          const go = () => {
+            closePop();
+            ["submitScreen", "resultScreen", "endScreen", "photoScreen"].forEach((id) => $(id).classList.remove("show"));
+            S.matches = {};
+            S.visited = {};
+            S.results = [];
+            S.seenMyst = [];
+            S.used = { prism: false, dial: 0, zoom: false, cmp: false };
+            S.mode = "explore";
+            S.mystery = null;
+            S.cmp = null;
+            S.morph = null;
+            S.photo = null;
+            $("photoBtn").textContent = "Import photo";
+            S.cfg = { disp: "grating", mat: "sheet", order: 1 };
+            S.gratMat = "sheet";
+            $("specCv").classList.remove("pan");
+            if ($("grid").classList.contains("galClosed")) $("galToggle").click();
+            selectTarget("sun");
+            setBand("vis");
+            renderInst();
+            requestDraw();
+            $("startScreen").classList.add("show");
+          };
+          const recorded = S.results.length || Object.keys(S.matches).some((k) => Object.keys(S.matches[k]).length);
+          if (recorded && window.lofAskClear) window.lofAskClear(go, "your matched lines and test results");
+          else go();
+        });
+
         /* ================= START ================= */
         $("goExplore").addEventListener("click", () => {
           $("startScreen").classList.remove("show");
@@ -4327,6 +4360,44 @@ window.CE_IMG = {"library/crab-gamma.jpg":"data:image/jpeg;base64,/9j/4AAQSkZJRg
           fit();
         });
       })();
+    </script>
+    <script>
+      /* Reset: asks before recorded results are cleared (Yes runs onYes, Cancel or Esc leaves everything as it is) */
+      window.lofAskClear = function (onYes, what) {
+        if (document.getElementById("lofAsk")) return;
+        const bg = document.createElement("div");
+        bg.id = "lofAsk";
+        bg.setAttribute("role", "dialog");
+        bg.setAttribute("aria-modal", "true");
+        bg.setAttribute("aria-labelledby", "lofAskT");
+        bg.style.cssText = "position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;background:rgba(8,14,22,.55);font:15px/1.4 system-ui,'Segoe UI',sans-serif";
+        bg.innerHTML =
+          '<div style="background:#fff;color:#17293b;border-radius:10px;padding:18px 20px 16px;width:min(340px,calc(100vw - 32px));box-shadow:0 12px 40px rgba(0,0,0,.35)">' +
+          '<div id="lofAskT" style="font-weight:700;font-size:16px;margin-bottom:6px">Clear your recorded results too?</div>' +
+          '<div style="font-size:13.5px;color:#4a5a6a;margin-bottom:14px">Reset puts every setting back to its start' + (what ? " and clears " + what : " and clears what you recorded") + ".</div>" +
+          '<div style="display:flex;gap:8px;justify-content:flex-end">' +
+          '<button type="button" data-a="no" style="padding:7px 14px;border-radius:7px;border:1px solid #c4ccd4;background:#f3f5f7;color:#17293b;font:600 14px system-ui,sans-serif;cursor:pointer">Cancel</button>' +
+          '<button type="button" data-a="yes" style="padding:7px 14px;border-radius:7px;border:1px solid #c2410c;background:#ea580c;color:#fff;font:600 14px system-ui,sans-serif;cursor:pointer">Yes, reset</button>' +
+          "</div></div>";
+        const back = document.activeElement;
+        const close = (yes) => {
+          document.removeEventListener("keydown", key, true);
+          bg.remove();
+          if (back && back.focus) back.focus();
+          if (yes) onYes();
+        };
+        const key = (e) => {
+          if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(false); }
+        };
+        bg.addEventListener("click", (e) => {
+          const b = e.target.closest("button[data-a]");
+          if (b) close(b.dataset.a === "yes");
+          else if (e.target === bg) close(false);
+        });
+        document.addEventListener("keydown", key, true);
+        (document.fullscreenElement || document.body).appendChild(bg);
+        bg.querySelector('[data-a="yes"]').focus();
+      };
     </script>
   </body>
 </html>

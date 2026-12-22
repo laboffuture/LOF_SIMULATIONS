@@ -782,6 +782,7 @@ body.mode-full .simple-only{display:none!important}
     </div>
     <div id="timebar">
       <button class="tb-btn" id="playBtn">PAUSE</button>
+      <button class="tb-btn" id="resetBtn" title="Circular 400 km orbit, default time warp, settings and view">⟲ RESET</button>
       <div id="warpwrap">
         <span class="tlabel">Time warp</span>
         <input type="range" id="warp" min="0" max="7" step="1" value="2">
@@ -1575,6 +1576,32 @@ $('t_adv').onchange = e => {
     $('t_j2').checked = false;
     S.sat.j2on = false;
   }
+};
+
+// full Reset: circular 400 km orbit, running at ×60, default target and display toggles, advanced off,
+// Simple mode, default view framing, no burn preview
+$('resetBtn').onclick = () => {
+  S.running = true;
+  $('playBtn').textContent = 'PAUSE';
+  $('playBtn').classList.remove('on');
+  $('warp').value = 2;
+  $('warp').oninput({ target: $('warp') });
+  $('s_tgt').value = 35786;
+  $('s_tgt').oninput({ target: $('s_tgt') });
+  for (const id of ['t_vel', 't_trail', 't_aps', 't_ref']) {
+    const el = $(id);
+    if (!el.checked) { el.checked = true; el.onchange({ target: el }); }
+  }
+  const adv = $('t_adv');
+  if (adv.checked) { adv.checked = false; adv.onchange({ target: adv }); }
+  $('t_j2').checked = false;
+  S.ghost = null;
+  document.querySelectorAll('#presets .chip').forEach(c => c.classList.toggle('on', c.dataset.p === 'leo'));
+  setOrbit(400, 400, 0, 0);
+  setMode('simple');
+  S.ox = 0; S.oy = 0;
+  fit();
+  closeOverlay();
 };
 
 // ===== SIMPLE / FULL MODE =====

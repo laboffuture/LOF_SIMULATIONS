@@ -639,7 +639,7 @@
             <li><b>Pick a planet to edit</b> at the top of the Controls panel, then change its <b>distance from the Sun</b>, <b>albedo</b> (how much sunlight it reflects), <b>surface pressure</b> and <b>gas mix</b>.</li>
             <li><b>Gas mix:</b> drag the boundaries between the coloured segments, or type a percentage. The four gases always add up to 100%; if you type a mix that doesn't, the planet waits until you fix it.</li>
             <li><b>The experiment reality cannot run:</b> press <b>Mars's air at Earth's pressure</b>. Mars keeps its 95% carbon dioxide but gets as much air as Earth.</li>
-            <li><b>Presets:</b> Earth defaults or Mars defaults load a known planet into the one you are editing; Reset custom brings back your own settings.</li>
+            <li><b>Presets:</b> Earth defaults or Mars defaults load a known planet into the one you are editing; Reset custom brings back your own settings. <b>⟲ Reset</b> at the top puts both planets and the clock back to the start.</li>
             <li><b>Day and night</b> run on a shared clock, sped up: one Earth day passes in about 3 minutes at 1×. Use 1× / 5× / 20× and Pause. The temperature graph shows a point on each planet's equator through its day.</li>
             <li><b>Altitude:</b> drag the marker on the profile graph (0–60 km) to read the temperature and pressure at that height on both planets.</li>
             <li><b>Tap anything marked Why?</b> (the sliders' names, the CO₂ segment, the greenhouse readout, the UV readout and both graphs) for the idea behind it.</li>
@@ -665,6 +665,7 @@
           <div class="clock" id="clock"></div>
           <div class="seg spd" id="speedSeg"><button data-s="1" class="on">1×</button><button data-s="5">5×</button><button data-s="20">20×</button></div>
           <button class="btn sm" id="pauseBtn">❚❚ Pause</button>
+          <button class="btn sm" id="resetBtn" title="Both planets back to their real values, clock back to dawn">⟲ Reset</button>
           <button class="btn sm" id="csvBtn" hidden>⤓ Export CSV</button>
         </div>
         <div class="planets">
@@ -1765,6 +1766,30 @@ $("#speedSeg").addEventListener("click", (e) => {
   if (!b) return;
   S.speed = +b.dataset.s;
   $$("#speedSeg button").forEach((x) => x.classList.toggle("on", x === b));
+});
+// full Reset: both planets at their real presets (and as the saved custom), experiment off, editing Earth,
+// 1× speed running from dawn, temperature record and traces cleared, profile marker at 11 km, full view closed
+$("#resetBtn").addEventListener("click", () => {
+  if (S.exp) endExperiment(true);
+  PLANETS.forEach((p) => {
+    S.st[p] = copy(AL.PRESET[p]);
+    S.custom[p] = copy(AL.PRESET[p]);
+    S.bad[p] = null;
+    S.trace[p] = [];
+  });
+  S.edit = "earth";
+  S.speed = 1;
+  $$("#speedSeg button").forEach((x) => x.classList.toggle("on", x.dataset.s === "1"));
+  S.paused = false;
+  $("#pauseBtn").textContent = "❚❚ Pause";
+  S.tSim = 6 * 3600;
+  S._lastRec = 0;
+  S.rec = [];
+  S.cache = {};
+  PLANETS.forEach((p) => (S.T[p] = steadyAt(p, localHour(p))));
+  S.viewZ = 11;
+  closeBig();
+  syncControls();
 });
 $("#pauseBtn").addEventListener("click", () => {
   S.paused = !S.paused;

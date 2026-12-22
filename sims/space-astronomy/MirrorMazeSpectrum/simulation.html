@@ -1423,6 +1423,7 @@
             <button class="preset-btn" onclick="loadPreset('laser')">🔴 Laser Beam</button>
             <button class="preset-btn" onclick="loadPreset('grating')">📊 Diffraction</button>
             <button class="preset-btn" onclick="loadPreset('mirror')">🪞 Bent Path</button>
+            <button class="preset-btn" id="fullResetBtn" style="grid-column: 1 / -1" title="Empty bench, default source and detector, whole screen">⟲ Reset</button>
           </div>
         </div>
 
@@ -3440,6 +3441,30 @@
       screenC.addEventListener("pointercancel", () => (panScreen = null));
       screenC.addEventListener("dblclick", () => setZoom(1, 0));
       screenC.style.touchAction = "none";
+
+      // full Reset: both slots empty, white light at 75 %, default beam, slit and detector, auto-aim on,
+      // linear scale, whole screen and bench view, Slot 1 active
+      $("fullResetBtn").onclick = () => {
+        S.slots = [null, null];
+        S.lightType = "white";
+        ["intensity", "wl", "beamW", "slitW", "detDist", "thr"].forEach((id) => {
+          const el = $(id);
+          el.value = el.defaultValue;
+          el.dispatchEvent(new Event("input"));
+        });
+        $("scAngle").value = 0;
+        $("scAngle").dispatchEvent(new Event("input"));
+        setAutoAim(true);
+        $("scaleSeg").querySelector('[data-scale="lin"]').click();
+        setZoom(1, 0);
+        S.bz = 1; S.bpx = 0; S.bpy = 0;
+        if (S.targetSlot !== 0) setTargetSlot(0);
+        syncSourceUI();
+        renderSlot(0);
+        renderSlot(1);
+        refreshLiveReadouts();
+        recompute(3);
+      };
 
       $("helpClose").onclick = () => $("scrim").classList.remove("show");
       $("scrim").addEventListener("click", (e) => {
