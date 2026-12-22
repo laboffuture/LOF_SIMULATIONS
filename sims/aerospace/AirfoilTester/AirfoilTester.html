@@ -2250,7 +2250,7 @@
     attribute float aSide, aA, aW;
     attribute vec3 aCol;
     uniform vec2 uRes;
-    uniform float uWidth;
+    uniform float uWidth, uTaper;
     varying float vA;
     varying vec3 vCol;
     void main() {
@@ -2265,7 +2265,7 @@
         if (l > 1e-4) d = e / l;
       }
       vec2 n = vec2(-d.y, d.x);
-      c0.xy += n * aSide * aW * uWidth * 2.0 / uRes * c0.w;
+      c0.xy += n * aSide * mix(1.0, aW, uTaper) * uWidth * 2.0 / uRes * c0.w;
       gl_Position = c0;
     }`;
   const stFS = `
@@ -2275,6 +2275,8 @@
       if (vA < 0.004) discard;
       gl_FragColor = vec4(vCol, vA);
     }`;
+  // smoke lines: the streak ribbon, faded where it passes right by the camera (the Inside view sits in the flow)
+  const smVS = stVS.replace("gl_Position = c0;", "vA = aA * smoothstep(0.018, 0.07, c0.w);\n      gl_Position = c0;");
   // steam: soft bands along the lanes, each a camera-facing ribbon of fixed width in metres. A noise pattern moves
   // down the band at the air's speed (aPh grows with the air that has passed), so the fog streams smoothly
   const fgVS = `
@@ -2473,7 +2475,7 @@
     sgeo.setAttribute("aW", new T.BufferAttribute(sW, 1));
     sgeo.setAttribute("aCol", new T.BufferAttribute(sCol, 3));
     sgeo.setIndex(sIdx);
-    const smat = new T.ShaderMaterial({ vertexShader: stVS, fragmentShader: stFS, uniforms: { uRes: { value: new T.Vector2(800, 600) }, uWidth: { value: 1.4 } }, transparent: true, depthWrite: false });
+    const smat = new T.ShaderMaterial({ vertexShader: stVS, fragmentShader: stFS, uniforms: { uRes: { value: new T.Vector2(800, 600) }, uWidth: { value: 1.4 }, uTaper: { value: 1 } }, transparent: true, depthWrite: false });
     const streaks = new T.Mesh(sgeo, smat);
     streaks.frustumCulled = false;
     streaks.raycast = () => {};
@@ -2538,10 +2540,43 @@
     steam.raycast = () => {};
     const fPhL = new Float32Array(LANES.length); // air passed along each lane (wraps at FPER)
     const fY = new Float32Array(NSEG + 1);
-    // a dark panel behind the far wall so the steam shows (as in smoke tunnels)
+    // smoke lines: one line per lane in the mid-span plane, NSM points from the intake to the diffuser
+    const NSM = 72,
+      NSV = LANES.length * NSM * 2;
+    const mPos = new Float32Array(NSV * 3),
+      mNext = new Float32Array(NSV * 3),
+      mSide = new Float32Array(NSV),
+      mA = new Float32Array(NSV),
+      mW = new Float32Array(NSV).fill(1),
+      mCol = new Float32Array(NSV * 3).fill(0.94);
+    const mIdx = [];
+    for (let li = 0; li < LANES.length; li++)
+      for (let j = 0; j < NSM; j++) {
+        const v = (li * NSM + j) * 2;
+        mSide[v] = -1;
+        mSide[v + 1] = 1;
+        if (j < NSM - 1) mIdx.push(v, v + 2, v + 1, v + 1, v + 2, v + 3);
+      }
+    const mgeo = new T.BufferGeometry();
+    mgeo.setAttribute("position", new T.BufferAttribute(mPos, 3));
+    mgeo.setAttribute("aNext", new T.BufferAttribute(mNext, 3));
+    mgeo.setAttribute("aSide", new T.BufferAttribute(mSide, 1));
+    mgeo.setAttribute("aA", new T.BufferAttribute(mA, 1));
+    mgeo.setAttribute("aW", new T.BufferAttribute(mW, 1));
+    mgeo.setAttribute("aCol", new T.BufferAttribute(mCol, 3));
+    mgeo.setIndex(mIdx);
+    const mmat = new T.ShaderMaterial({ vertexShader: smVS, fragmentShader: stFS, uniforms: { uRes: smat.uniforms.uRes, uWidth: { value: 1.3 }, uTaper: { value: 1 } }, transparent: true, depthWrite: false });
+    const smoke = new T.Mesh(mgeo, mmat);
+    smoke.frustumCulled = false;
+    smoke.raycast = () => {};
+    smoke.visible = false;
+    scene.add(smoke);
+    let smokePh = 0;
+    // a dark panel behind the far wall so the steam and smoke show (as in smoke tunnels)
     const backing = mesh(new T.PlaneGeometry(TX1 - TX0, IH), std("#0e1114", 0.9), false, true);
     backing.position.set(0, YC, -IW / 2 - 0.0075);
     backing.visible = false;
+    scene.add(backing);
     let airMode = "streaks";
     const wv = { y: yOf(REST_PX), v: 0 }; // shown wing height and speed (a light spring on its rods)
 
@@ -2583,6 +2618,7 @@
       ".af3d-gl,.af3d-ov{position:absolute;left:0;top:0;width:100%;height:100%;display:block;border-radius:8px}" +
       ".af3d-gl{touch-action:none;cursor:grab}.af3d-gl.drag{cursor:grabbing}.af3d-ov{pointer-events:none}" +
       ".af3d-tools{position:absolute;display:flex;gap:8px;z-index:2}" +
+      ".af3d-air{flex-wrap:wrap}" +
       ".af3d-tools button{height:40px;min-width:40px;border-radius:8px;border:1px solid rgba(23,41,59,.18);background:rgba(252,253,254,.92);color:#17293b;font:700 20px/1 'Rajdhani','Segoe UI',sans-serif;cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 3px rgba(23,41,59,.12);padding:0}" +
       ".af3d-tools button:hover{border-color:#2a78d6;color:#2a78d6}.af3d-tools button:focus-visible{outline:2px solid #2a78d6;outline-offset:1px}" +
       ".af3d-tools button.wide{padding:0 14px;font-size:15px;letter-spacing:.04em;white-space:nowrap}" +
@@ -2666,12 +2702,20 @@
     });
     host.appendChild(camBar);
     const airBar = document.createElement("div");
-    airBar.className = "af3d-tools";
+    airBar.className = "af3d-tools af3d-air";
     airBar.setAttribute("role", "group");
     airBar.setAttribute("aria-label", "How the air is shown");
+    {
+      const lb = document.createElement("span");
+      lb.className = "af3d-label";
+      lb.textContent = "Air";
+      airBar.appendChild(lb);
+    }
     const airBtns = [
-      ["streaks", "Streaks", "Show the air as moving streaks"],
-      ["steam", "Steam", "Show the air as steam (a dark panel goes behind the test section)"],
+      ["streaks", "Streaks", "Air as moving streaks; brighter where it moves faster"],
+      ["smoke", "Smoke", "Air as smoke lines that bend around the wing (a dark panel goes behind the test section)"],
+      ["pressure", "Pressure", "Streaks coloured by pressure: blue = lower pressure (faster air), red = higher pressure (slower air)"],
+      ["particles", "Particles", "Air as small particles carried by the flow; faster air carries them further"],
     ].map(([id, txt, title]) => {
       const b = document.createElement("button");
       b.type = "button";
@@ -2689,6 +2733,7 @@
       airBar.appendChild(b);
       return [id, b];
     });
+    host.appendChild(airBar);
     function markAir() {
       for (const [id, b] of airBtns) b.setAttribute("aria-pressed", id === airMode ? "true" : "false");
     }
@@ -2842,7 +2887,7 @@
       const bb = new T.Box3(),
         sz = new T.Vector3();
       scene.traverse((o) => {
-        if (!o.isMesh || skip.has(o) || o === streaks || o === steam) return;
+        if (!o.isMesh || skip.has(o) || o === streaks || o === steam || o === smoke) return;
         const m = o.material;
         if (!m || Array.isArray(m) || m.isShaderMaterial || (m.transparent && m.opacity < 0.6)) return;
         bb.setFromObject(o).getSize(sz);
@@ -3071,7 +3116,8 @@
       toolV.style.right = W - (rv.x + rv.w) + 10 + fs + "px";
       toolV.style.top = rv.y + rv.h - 50 + fs + "px";
       airBar.style.left = rv.x + 10 + fs + "px";
-      airBar.style.top = rv.y + rv.h - 50 + fs + "px";
+      airBar.style.maxWidth = Math.max(180, rv.w - toolV.offsetWidth - 40) + "px";
+      airBar.style.top = rv.y + rv.h - 10 - (airBar.offsetHeight || 40) + fs + "px";
       camBar.style.left = rv.x + 10 + fs + "px";
       camBar.style.top = rv.y + 10 + fs + "px";
       camBar.style.maxWidth = Math.max(140, rv.w - 140) + "px";
@@ -3253,7 +3299,7 @@
       const moving = new Set();
       for (const o of [R.foil, R.load, R.prop, R.potKnob, ...R.sleeves]) o.traverse((c) => moving.add(c));
       scene.traverse((o) => {
-        if (o === scene || moving.has(o) || o.isLight || o.isSprite || o === steam || o === streaks) return;
+        if (o === scene || moving.has(o) || o.isLight || o.isSprite || o === steam || o === streaks || o === smoke) return;
         o.matrixAutoUpdate = false;
       });
     }
@@ -3375,14 +3421,22 @@
         return U < Opx ? 1 + (stalled ? -0.15 : 0.4) * Le * Hc : 1 - 0.08 * Le * Hc;
       };
       const on = L > 0.02;
-      streaks.visible = on && airMode === "streaks";
+      const dashMode = airMode === "streaks" || airMode === "pressure" || airMode === "particles";
+      streaks.visible = on && dashMode;
+      smoke.visible = on && airMode === "smoke";
       steam.visible = on && airMode === "steam";
-      backing.visible = airMode === "steam";
+      backing.visible = airMode === "steam" || airMode === "smoke";
       const step = reduced ? 0 : sdt;
       if (streaks.visible) {
         const cSlow = [0.13, 0.33, 0.75],
           cMid = [0.16, 0.47, 0.84],
           cFast = [0.08, 0.72, 0.93];
+        // pressure: grey far from the wing, blue where the air speeds up (lower pressure), red where it slows (higher)
+        const pres = airMode === "pressure",
+          dots = airMode === "particles";
+        const pMid = [0.42, 0.47, 0.52],
+          pLow = [0.1, 0.38, 1.0],
+          pHigh = [0.92, 0.2, 0.14];
         let i = 0;
         for (let li = 0; li < LANES.length; li++) {
           const U = LANES[li];
@@ -3390,7 +3444,8 @@
           const fs = speedOf(U);
           const tcol = U < Opx ? clamp(Le * Hc * 1.6 * (stalled ? 0.3 : 1), 0, 1) : -clamp(Le * Hc * 1.2, 0, 1);
           const c = tcol >= 0 ? cMid.map((m, k) => lerp(m, cFast[k], tcol)) : cMid.map((m, k) => lerp(m, cSlow[k], -tcol));
-          const dxT = Math.max(0.003, vAir * fs * 0.05);
+          const dxT = dots ? 0.0003 : Math.max(0.003, vAir * fs * 0.05);
+          const tp = U < Opx ? clamp(Le * Hc * 2.2 * (stalled ? 0.3 : 1), 0, 1) : -clamp(Le * Hc * 2, 0, 1);
           for (let zi = 0; zi < SZ.length; zi++)
             for (let k = 0; k < SPER; k++, i++) {
               const xh0 = XL0 + (XL1 - XL0) * sF[i];
@@ -3405,15 +3460,21 @@
                 const y = yAt(x, U),
                   z = SZ[zi] * widenZ(x);
                 const v = (i * NT + j) * 2;
-                const al = x < XL0 ? 0 : base * ends(x) * Math.pow(1 - j / (NT - 1), 1.3) * 0.95;
+                const al = x < XL0 ? 0 : base * ends(x) * (dots ? 1 : Math.pow(1 - j / (NT - 1), 1.3)) * 0.95;
+                let cc = c;
+                if (pres) {
+                  // strongest over and under the wing, fading up- and downstream
+                  const g = tp * Math.exp(-((x / 0.11) ** 2));
+                  cc = g >= 0 ? pMid.map((m, q) => lerp(m, pLow[q], g)) : pMid.map((m, q) => lerp(m, pHigh[q], -g));
+                }
                 for (const w of [v, v + 1]) {
                   sPos[w * 3] = x;
                   sPos[w * 3 + 1] = y;
                   sPos[w * 3 + 2] = z;
                   sA[w] = al;
-                  sCol[w * 3] = c[0];
-                  sCol[w * 3 + 1] = c[1];
-                  sCol[w * 3 + 2] = c[2];
+                  sCol[w * 3] = cc[0];
+                  sCol[w * 3 + 1] = cc[1];
+                  sCol[w * 3 + 2] = cc[2];
                 }
                 if (j === 0) {
                   // the head points along the flow: a point just ahead of it
@@ -3434,6 +3495,39 @@
             }
         }
         for (const k of ["position", "aNext", "aA", "aCol"]) sgeo.attributes[k].needsUpdate = true;
+      }
+      if (smoke.visible) {
+        // a faint pulse runs along each line at the air's speed, so the direction and speed of the flow show
+        smokePh = (smokePh + vAir * L * step * 60) % 6.2832;
+        const base = 0.78 * clamp(L * 1.3, 0, 1);
+        for (let li = 0; li < LANES.length; li++) {
+          const U = LANES[li];
+          const fs = speedOf(U);
+          let px = 0,
+            py = 0;
+          for (let j = NSM - 1; j >= 0; j--) {
+            const x = XL0 + ((XL1 - XL0) * j) / (NSM - 1);
+            const y = yAt(x, U);
+            const v = (li * NSM + j) * 2;
+            const al = base * ends(x) * (0.72 + 0.28 * Math.sin(x * 60 * fs - smokePh * fs));
+            if (j === NSM - 1) {
+              px = x + 0.002;
+              py = yAt(px, U);
+            }
+            for (const w of [v, v + 1]) {
+              mPos[w * 3] = x;
+              mPos[w * 3 + 1] = y;
+              mPos[w * 3 + 2] = 0;
+              mA[w] = al;
+              mNext[w * 3] = px;
+              mNext[w * 3 + 1] = py;
+              mNext[w * 3 + 2] = 0;
+            }
+            px = x;
+            py = y;
+          }
+        }
+        for (const k of ["position", "aNext", "aA"]) mgeo.attributes[k].needsUpdate = true;
       }
       if (steam.visible) {
         fmat.uniforms.uTime.value = clock % 600;
@@ -3670,6 +3764,7 @@
           }
           rodClear(v.insP);
           wingClear(v.insP);
+          rodClear(v.insP);
           v.look.copy(ctr);
           v.arm = v.insP.distanceTo(ctr);
           cam.position.copy(v.insP);
@@ -3694,7 +3789,9 @@
         renderer.setViewport(r.x, H - r.y - r.h, r.w, r.h);
         renderer.setScissor(r.x, H - r.y - r.h, r.w, r.h);
         smat.uniforms.uRes.value.set(r.w * dpr, r.h * dpr);
-        smat.uniforms.uWidth.value = 1.5 * dpr;
+        smat.uniforms.uWidth.value = (airMode === "particles" ? 3.2 : 1.5) * dpr;
+        smat.uniforms.uTaper.value = airMode === "particles" ? 0 : 1;
+        mmat.uniforms.uWidth.value = 1.3 * dpr;
         fmat.uniforms.uRes.value.set(r.w * dpr, r.h * dpr);
         renderer.render(scene, v.cam);
         renderer.shadowMap.needsUpdate = false;
@@ -15804,11 +15901,11 @@ Error generating stack: ` +
       .btn-pause[disabled] { opacity: 0.45; cursor: default; }
       .btn-pause[aria-pressed="true"] { background: #17293b; border-color: #17293b; color: #fff; }
       .speed-row { margin-top: 4px; }
-      /* bench: groups packed from the top, readings at the bottom; spacing and the readings grow with the screen height
-         (button heights stay as they are) */
+      /* bench: groups packed from the top, readings right under them; spacing and the readings grow with the screen
+         height (button heights stay as they are) */
       .bench-card .controls { flex: 0 0 auto; justify-content: flex-start; gap: clamp(10px, 2.4vh, 26px); }
       .control-group > .group-label, .control-group > label { margin-bottom: clamp(4px, 0.8vh, 9px); }
-      .bench-readings { margin-top: auto; padding-top: clamp(8px, 1.6vh, 16px); }
+      .bench-readings { margin-top: clamp(10px, 2.4vh, 26px); padding-top: clamp(8px, 1.6vh, 16px); }
       .bench-card .actions { margin-bottom: clamp(10px, 2vh, 22px); }
       .readouts .readout { min-height: clamp(25px, 3.8vh, 40px); }
       .readouts .readout .value { font-size: clamp(16px, 2vh, 19px); }
@@ -15896,7 +15993,8 @@ Error generating stack: ` +
             <li>
               Watch the <b>Test section</b>. The moving streaks show the air
               flowing around the wing: over the top they run faster and turn
-              light blue, underneath they are slower and darker. The green arrow is <b>lift</b> (up) and
+              light blue, underneath they are slower and darker. The <b>Air</b> buttons switch to
+              <b>Smoke</b> lines, <b>Pressure</b> colours (blue lower, red higher) or <b>Particles</b>. The green arrow is <b>lift</b> (up) and
               the red arrow is <b>drag</b> (backwards). The labels show
               <b>low pressure, faster air</b> above the wing and
               <b>high pressure, slower air</b> below it.
