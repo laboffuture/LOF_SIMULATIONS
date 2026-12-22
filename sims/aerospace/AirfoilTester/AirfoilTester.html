@@ -2848,16 +2848,35 @@
         bb.setFromObject(o).getSize(sz);
         const d = [sz.x, sz.y, sz.z].sort((a, b) => a - b);
         if (d[2] > 3.5 || d[1] < 0.012) return;
+        // thin parts (posts, bars): the inside camera only keeps clear of them, they do not cut its line of sight
+        o.userData.thin = d[1] < 0.03;
+        if (o.userData.thin) thinBoxes.push(new T.Box3().setFromObject(o).expandByScalar(0.02));
         colliders.push(o);
       });
     }
+    const thinBoxes = [];
+    // push a camera point out of any thin part it would sit in (shortest way out)
+    function clearThin(p) {
+      if (!colliders) buildColliders();
+      for (const b of thinBoxes) {
+        if (!b.containsPoint(p)) continue;
+        let best = Infinity, ax = 0, to = 0;
+        for (let a = 0; a < 3; a++) {
+          const v = p.getComponent(a), lo = b.min.getComponent(a), hi = b.max.getComponent(a);
+          if (v - lo < best) (best = v - lo), (ax = a), (to = lo);
+          if (hi - v < best) (best = hi - v), (ax = a), (to = hi);
+        }
+        p.setComponent(ax, to);
+      }
+      return p;
+    }
     // how far along dir from o the camera can go before it meets a solid (Infinity if nothing within far)
-    function camHit(o, d, far, from) {
+    function camHit(o, d, far, from, skipThin) {
       if (!colliders) buildColliders();
       rayc.set(o, d);
       rayc.near = Math.max(0.03, from || 0);
       rayc.far = far;
-      const h = rayc.intersectObjects(colliders, false).find((x) => x.object.visible);
+      const h = rayc.intersectObjects(colliders, false).find((x) => x.object.visible && !(skipThin && x.object.userData.thin));
       rayc.near = 0;
       rayc.far = 30;
       return h ? Math.max(0.03, h.distance - 0.025) : Infinity;
@@ -3583,12 +3602,19 @@
             if (d > 1e-6) reach3 = Math.min(reach3, (BOUND.max[a] - o) / d);
             else if (d < -1e-6) reach3 = Math.min(reach3, (BOUND.min[a] - o) / d);
           }
-          reach3 = Math.min(reach3, camHit(ctr, dir, reach3));
-          const wantI = base.dist * v.zoom,
-            armI = Math.min(wantI, reach3);
-          v.insFov = clamp(base.fov * (wantI / Math.max(1e-4, armI)), base.fov, 96);
+          reach3 = Math.min(reach3, camHit(ctr, dir, reach3, 0, true));
+          const wantI = base.dist * v.zoom;
+          let armI = Math.min(wantI, reach3);
           v.zoomVis = (Math.max(1e-4, armI) * (96 / base.fov)) / base.dist;
-          const P = ctr.clone().addScaledVector(dir, armI);
+          // ease the arm (in quickly, out slowly) and the field of view, so an edge crossing the line of sight
+          // while you drag does not snap the camera in and out
+          if (v.insArmE == null || v.insFresh) v.insArmE = armI;
+          else v.insArmE += (armI - v.insArmE) * (1 - Math.exp(-dt * (armI < v.insArmE ? 40 : 5)));
+          armI = v.insArmE;
+          const fovT = clamp(base.fov * (wantI / Math.max(1e-4, armI)), base.fov, 96);
+          v.insFov = v.insFov == null || v.insFresh ? fovT : v.insFov + (fovT - v.insFov) * (1 - Math.exp(-dt * 10));
+          const P = clearThin(ctr.clone().addScaledVector(dir, armI));
+          const rodClear = (P) => {
           for (const zr of [-ROD_Z, ROD_Z]) {
             const dx = P.x,
               dz = P.z - zr,
@@ -3601,8 +3627,11 @@
               } else P.x = m;
             }
           }
+          };
+          rodClear(P);
           let fm = null;
           for (const k in R.foils) if (R.foils[k].visible) fm = R.foils[k];
+          const wingClear = (P) => {
           if (fm) {
             if (!fm.geometry.boundingBox) fm.geometry.computeBoundingBox();
             const bb = fm.geometry.boundingBox,
@@ -3621,6 +3650,8 @@
               P.y = fy + sn * lx + c * ly;
             }
           }
+          };
+          wingClear(P);
           for (let a = 0; a < 3; a++) P.setComponent(a, clamp(P.getComponent(a), BOUND.min[a], BOUND.max[a]));
           // under the test section floor only from outside the tunnel
           if (Math.abs(P.z) < IW / 2 && P.x > TX0 && P.x < 0.34) P.y = Math.max(P.y, 0.01);
@@ -3633,10 +3664,12 @@
               L2 = d2.length();
             if (L2 > 0.035) {
               d2.multiplyScalar(1 / L2);
-              const h2 = camHit(ctr, d2, L2);
-              if (h2 < L2) v.insP.copy(ctr).addScaledVector(d2, h2);
+              const h2 = camHit(ctr, d2, L2, 0, true);
+              if (h2 < L2) v.insP.lerp(ctr.clone().addScaledVector(d2, h2), 1 - Math.exp(-dt * 30));
             }
           }
+          rodClear(v.insP);
+          wingClear(v.insP);
           v.look.copy(ctr);
           v.arm = v.insP.distanceTo(ctr);
           cam.position.copy(v.insP);
