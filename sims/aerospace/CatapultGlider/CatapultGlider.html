@@ -10,8 +10,8 @@
     />
     <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
     <script id="cg3d">
-/* Catapult Glider — 3D park range. Two views of one scene: the side view (the original range, now in 3D) and a
-   chase view behind the glider. Both can be dragged to look around and zoomed. If three.js or WebGL is missing,
+/* Catapult Glider — 3D park range. One view that follows the glider; drag it to look from any side, or press
+   Whole flight for a side-on view of the full flight. The camera stays inside the park's ring of trees. If three.js or WebGL is missing,
    window.CG3D stays undefined and the page keeps its original 2D range. */
 (function () {
   "use strict";
@@ -1032,7 +1032,7 @@
     const scene = new T.Scene();
     scene.fog = new T.Fog(col(FOG_HEX), 120, 560);
     const renderer = new T.WebGLRenderer({ antialias: true, alpha: false, powerPreference: "high-performance" });
-    // resize() also caps the drawn pixels at 2.6 million (both views together), so a large or high-DPI screen does not overload the GPU
+    // resize() also caps the drawn pixels at 2.6 million, so a large or high-DPI screen does not overload the GPU
     let pxBase = Math.min(window.devicePixelRatio || 1, 2);
     renderer.setPixelRatio(pxBase);
     renderer.outputEncoding = T.sRGBEncoding;
@@ -1131,7 +1131,7 @@
       scene.add(fg);
       flags.push({ g: fg, mat: fm });
     }
-    // trail of the flight in the chase view
+    // trail of the flight
     const trailGeo = new T.BufferGeometry();
     const trailPos = new Float32Array(3 * 4000);
     trailGeo.setAttribute("position", new T.BufferAttribute(trailPos, 3));
@@ -1140,27 +1140,24 @@
     trail.frustumCulled = false;
     scene.add(trail);
 
-    const camS = new T.PerspectiveCamera(16, 2, 0.5, 3000); // long lens: a true side elevation of the range
-    const camC = new T.PerspectiveCamera(52, 2, 0.03, 2500);
+    const FOV0 = 52;
+    const camC = new T.PerspectiveCamera(FOV0, 2, 0.03, 2500);
 
     // ---------------- view state ----------------
+    // one view: it follows the glider and can be turned to any side of it; "wide" (Whole flight) frames the full
+    // flight side-on instead. zoomCap: the furthest zoom the trees allow at the moment (worked out each frame)
     const views = {
-      side: { cam: camS, az: 0, el: 0.12, zoom: 1, zoomT: 1, anchor: null, pan: new T.Vector3(), look: new T.Vector3(13, 4, 0), rect: { x: 0, y: 0, w: 1, h: 1 }, used: false },
-      chase: { cam: camC, az: 0, el: 0, zoom: 1, zoomT: 1, anchor: null, pan: new T.Vector3(), look: new T.Vector3(0, LAUNCH_H, 0), rect: { x: 0, y: 0, w: 1, h: 1 }, used: false },
+      chase: { cam: camC, az: 0, el: 0, zoom: 1, zoomT: 1, anchor: null, pan: new T.Vector3(), look: new T.Vector3(0, LAUNCH_H, 0), rect: { x: 0, y: 0, w: 1, h: 1 }, used: false, wide: false, zoomCap: 99 },
     };
     const sideFit = { x0: -4, x1: 30, y0: -0.6, y1: 9 };
-    const sideCur = { tx: 13, ty: 4, d: 30, init: false };
-    const sideLook = new T.Vector3(13, 4, 0);
     const dbgCam = { on: false, p: new T.Vector3(), t: new T.Vector3() }; // for automated render checks only
-    const chase = { t: new T.Vector3(0, LAUNCH_H, 0), az: 0.7, el: 0.27, dist: 1.9, init: false, yaw: 0 };
-    // zoom range per view (camera distance = fitted distance x zoom) and the views' arrangement
-    const ZMIN = { side: 0.03, chase: 0.12 },
-      ZMAX = { side: 4, chase: 25 };
+    const chase = { t: new T.Vector3(0, LAUNCH_H, 0), az: 0.7, el: 0.27, dist: 1.9, init: false, yaw: 0, wt: new T.Vector3(), wtOn: false };
+    // zoom range (camera distance = framed distance x zoom). The camera also never leaves BOX: the open park inside
+    // the ring of trees, a few metres short of them, so the edge of the park and the backs of the trees never show
+    const ZMIN = { chase: 0.12 },
+      ZMAX = { chase: 16 };
+    const BOX = { x0: -12, x1: 86, y1: 30, z0: -22, z1: 58 };
     const chaseLook = new T.Vector3();
-    let layout = "stack";
-    try {
-      if (window.localStorage && localStorage.getItem("cg3d-layout") === "row") layout = "row";
-    } catch (e) {}
 
     // ---------------- DOM tools ----------------
     const style = document.createElement("style");
@@ -1194,28 +1191,43 @@
       const v = views[name];
       mk("−", "Zoom out", () => zoomAt(name, 1.2));
       mk("+", "Zoom in", () => zoomAt(name, 1 / 1.2));
+      d.wideBtn = mk("Whole flight", "Show the whole flight from the side", () => setWide(!v.wide), true);
       mk("Reset view", "Reset view", () => {
+        resetView(v);
         v.used = true;
-        v.az = 0;
-        v.el = name === "side" ? 0.12 : 0;
-        v.zoom = v.zoomT = 1;
-        v.anchor = null;
-        v.panGoal = null;
-        v.pan.set(0, 0, 0);
       }, true);
-      if (name === "side")
-        d.layoutBtn = mk("", "Arrange the two views", () => {
-          layout = layout === "row" ? "stack" : "row";
-          try {
-            localStorage.setItem("cg3d-layout", layout);
-          } catch (e) {}
-          resize();
-        }, true);
       host.appendChild(d);
       return d;
     }
-    const toolS = tools("side"),
-      toolC = tools("chase");
+    // back to following the glider from the start angle
+    function resetView(v) {
+      v.az = 0;
+      v.el = 0;
+      v.zoom = v.zoomT = 1;
+      v.anchor = null;
+      v.panGoal = null;
+      v.pan.set(0, 0, 0);
+      v.wide = false;
+      updWideBtn();
+    }
+    // Whole flight on / off: the angle, zoom and pan start fresh either way
+    function setWide(on) {
+      const v = views.chase;
+      resetView(v);
+      v.wide = on;
+      v.used = true;
+      updWideBtn();
+    }
+    function updWideBtn() {
+      const b = toolC.wideBtn,
+        on = views.chase.wide;
+      b.textContent = on ? "Follow glider" : "Whole flight";
+      b.title = on ? "Follow the glider again" : "Show the whole flight from the side";
+      b.setAttribute("aria-label", b.title);
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+    }
+    const toolC = tools("chase");
+    updWideBtn();
     // landing flags: count and a button to clear them
     const flagUI = document.createElement("div");
     flagUI.className = "cg3d-tools cg3d-flags";
@@ -1241,50 +1253,29 @@
     }
 
     // ---------------- camera moves: orbit, pan, zoom at the pointer ----------------
-    function viewAt(x, y) {
-      for (const name of ["side", "chase"]) {
-        const r = views[name].rect;
-        if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return name;
-      }
-      const rs = views.side.rect;
-      return layout === "row" && W >= 640 ? (x < rs.x + rs.w ? "side" : "chase") : y < rs.y + rs.h ? "side" : "chase";
+    function viewAt() {
+      return "chase";
     }
-    // zoom by factor (<1 = in). The change is eased over a fraction of a second (stepZoom). The side view closes in on
-    // the point under (px, py); the chase view always zooms on the glider it follows; no point = the view's centre.
-    function zoomAt(name, factor, px, py) {
-      const v = views[name],
-        cam = v.cam,
-        rc = v.rect;
-      const z1 = clamp(v.zoomT * factor, ZMIN[name], ZMAX[name]);
+    // zoom by factor (<1 = in), eased over a fraction of a second (stepZoom), always on the point the view turns around
+    // (the glider, or the middle of the flight in Whole flight); never further out than the trees allow
+    function zoomAt(name, factor) {
+      const v = views[name];
+      const cap = Math.max(ZMIN[name], v.zoomCap);
+      // zoomed further than the trees let the camera go (the view moved since): zoom in from where the camera really is
+      const z0 = factor < 1 ? Math.min(v.zoomT, cap) : v.zoomT;
+      let z1 = clamp(z0 * factor, ZMIN[name], ZMAX[name]);
+      if (factor > 1) z1 = Math.min(z1, Math.max(v.zoomT, cap));
       v.used = true;
       if (Math.abs(z1 / v.zoomT - 1) < 1e-6) return;
       v.zoomT = z1;
       v.anchor = null;
       v.panGoal = null;
-      if (px != null && name === "side") {
-        const nx = ((px - rc.x) / rc.w) * 2 - 1,
-          ny = 1 - ((py - rc.y) / rc.h) * 2;
-        const dir = new T.Vector3(nx, ny, 0.5).unproject(cam).sub(cam.position).normalize();
-        // the thing under the pointer (ground, tree, person ...); if it is only sky, a point as far away as the view's centre
-        let P = pickAt(name, px, py);
-        if (!P) {
-          const fwd = new T.Vector3();
-          cam.getWorldDirection(fwd);
-          const depth = v.look.clone().sub(cam.position).dot(fwd);
-          P = cam.position.clone().addScaledVector(dir, depth / Math.max(0.05, dir.dot(fwd)));
-        }
-        // a point far beyond the view's centre (the tree line behind the range) would drag the view away: keep it near
-        const far = 0.6 * cam.position.distanceTo(v.look);
-        if (P.distanceTo(v.look) > far) P.sub(v.look).setLength(far).add(v.look);
-        v.lastP = P.clone();
-        v.anchor = P;
-      }
     }
     // ease each view's zoom towards its target; moving the orbit centre towards the anchor by (1 - ratio) at each
     // step keeps the anchor on the same screen point while the camera closes in
     const _za = new T.Vector3();
     function stepZoom(dt) {
-      for (const name of ["side", "chase"]) {
+      for (const name of ["chase"]) {
         const v = views[name];
         if (v.panGoal) {
           v.pan.lerp(v.panGoal, 1 - Math.exp(-dt * 6));
@@ -1333,8 +1324,8 @@
         flagHit = false,
         best = 30; // pixels
       st.marks.forEach((m, i) => {
-        const sc = name === "side" ? m.sideS || 1 : 1;
-        for (const hy of [0.45 * sc, 0.9 * sc, 0.9 * sc + (name === "side" ? 0.25 * sc : 0.12)]) {
+        const sc = m.sideS || 1;
+        for (const hy of [0.45 * sc, 0.9 * sc, 0.9 * sc + 0.25 * sc]) {
           const q = proj(cam, rc, m.x, hy * (m.k || 1), m.z);
           const dd = Math.hypot(q.x - px, q.y - py);
           if (q.ok && dd < best) {
@@ -1350,13 +1341,8 @@
       v.anchor = null;
       // the orbit centre moves to P (pan is relative to the view's own centre, which may itself be moving)
       v.panGoal = v.pan.clone().add(P.clone().sub(v.look));
-      if (name === "side") {
-        const d = sideCur.d || 30;
-        v.zoomT = clamp(flagHit ? 7 / d : v.zoomT * 0.7, ZMIN.side, ZMAX.side);
-      } else {
-        const d = chase.dist || 1.8;
-        v.zoomT = clamp(flagHit ? 2.6 / d : Math.max(v.zoomT * 0.8, 0.8), ZMIN.chase, ZMAX.chase);
-      }
+      const d = chase.dist || 1.8;
+      v.zoomT = clamp(flagHit ? 2.6 / d : v.wide ? Math.min(v.zoomT, v.zoomCap) * 0.7 : Math.max(Math.min(v.zoomT, v.zoomCap) * 0.8, 0.8), ZMIN.chase, ZMAX.chase);
       return true;
     }
     // move the view sideways / up and down by a screen drag of (dx, dy) pixels
@@ -1369,7 +1355,7 @@
       const upv = new T.Vector3().setFromMatrixColumn(cam.matrixWorld, 1);
       v.panGoal = null;
       v.pan.addScaledVector(right, -dx * wpp).addScaledVector(upv, dy * wpp);
-      v.pan.clampLength(0, 400);
+      v.pan.clampLength(0, 60);
       v.used = true;
     }
 
@@ -1429,7 +1415,7 @@
       if (dragMode === "pan") panBy(dragView, dx, dy);
       else {
         v.az -= dx * 0.006;
-        v.el = clamp(v.el + dy * 0.005, dragView === "side" ? -0.02 : -0.7, dragView === "side" ? 1.5 : 1.3);
+        v.el = clamp(v.el + dy * 0.005, -0.7, 1.4);
         v.used = true;
       }
     });
@@ -1468,35 +1454,14 @@
       ov.width = Math.round(W * dpr);
       ov.height = Math.round(H * dpr);
       og.setTransform(dpr, 0, 0, dpr, 0, 0);
-      const gap = 8;
-      // stacked (side view on top) or side by side; side by side needs room, so a narrow screen always stacks
-      const canRow = W >= 640;
-      if (layout === "row" && canRow) {
-        const ws = Math.round((W - gap) / 2);
-        views.side.rect = { x: 0, y: 0, w: ws, h: H };
-        views.chase.rect = { x: ws + gap, y: 0, w: W - ws - gap, h: H };
-      } else {
-        const hs = Math.round((H - gap) * 0.56);
-        views.side.rect = { x: 0, y: 0, w: W, h: hs };
-        views.chase.rect = { x: 0, y: hs + gap, w: W, h: H - hs - gap };
-      }
-      const rs = views.side.rect,
-        rc = views.chase.rect;
-      camS.aspect = rs.w / Math.max(1, rs.h);
-      camS.updateProjectionMatrix();
-      camC.aspect = rc.w / Math.max(1, rc.h);
+      // one view filling the whole area
+      views.chase.rect = { x: 0, y: 0, w: W, h: H };
+      camC.aspect = W / H;
       camC.updateProjectionMatrix();
-      toolS.style.right = W - (rs.x + rs.w) + 10 + "px";
-      toolS.style.top = rs.y + rs.h - 40 + "px";
-      toolC.style.right = W - (rc.x + rc.w) + 10 + "px";
-      toolC.style.top = rc.y + rc.h - 40 + "px";
-      const lb = toolS.layoutBtn;
-      lb.textContent = layout === "row" && canRow ? "⇅ Stacked" : "⇆ Side by side";
-      lb.disabled = !canRow;
-      lb.title = canRow ? (layout === "row" ? "Show the views one above the other" : "Show the views side by side") : "Widen the window to show the views side by side";
-      lb.setAttribute("aria-label", lb.title);
-      flagUI.style.left = rs.x + 10 + "px";
-      flagUI.style.top = rs.y + 58 + "px";
+      toolC.style.right = "10px";
+      toolC.style.top = H - 40 + "px";
+      flagUI.style.left = "10px";
+      flagUI.style.top = "58px";
     }
     const ro = new ResizeObserver(resize);
     ro.observe(host);
@@ -1511,11 +1476,11 @@
           o.visible = true;
         }
       });
-      camS.position.set(13, 4, 60);
-      camS.lookAt(13, 4, 0);
+      camC.position.set(13, 4, 50);
+      camC.lookAt(13, 4, 0);
+      renderer.compile(scene, camC);
       camC.position.set(-2, 1.6, 1.5);
       camC.lookAt(0, 1.2, 0);
-      renderer.compile(scene, camS);
       renderer.compile(scene, camC);
       hidden.forEach((o) => (o.visible = false));
     }
@@ -1938,9 +1903,9 @@
         t.o.rotation.set(airZ * a * 2, 0, -airX * a * 2);
       }
 
-      // ---- cameras ----
+      // ---- camera ----
       stepZoom(dt);
-      // side: fit the whole flight (as in the original range), then the user's orbit and zoom
+      // the extent of the whole flight (as the original range framed it), for Whole flight
       if (r && (st.phase === "landed" || st.flying)) {
         sideFit.x0 = -4;
         sideFit.x1 = Math.max(30, r.distance * 1.1 + 4);
@@ -1952,138 +1917,143 @@
         sideFit.y0 = -0.6;
         sideFit.y1 = 9;
       }
-      const vS = views.side;
-      // long lens (16°) at the distance that fits the range in a wide view; a narrow view (side by side) keeps that
-      // distance and widens the lens to fit, rather than backing off behind the park's trees
-      const tan0 = Math.tan(8 * D2R),
-        halfW = (sideFit.x1 - sideFit.x0) / 2,
-        halfH = (sideFit.y1 - sideFit.y0) / 2;
-      const dFit = Math.max(halfW / (tan0 * Math.max(camS.aspect, 1.6)), halfH / tan0) * 1.04;
-      const tanFit = Math.max(tan0, (halfW * 1.04) / (dFit * camS.aspect));
-      const fovT = (2 * Math.atan(tanFit)) / D2R;
-      sideCur.fov = sideCur.fov ? lerp(sideCur.fov, fovT, sideCur.init ? 1 - Math.exp(-dt * 3) : 1) : fovT;
-      if (Math.abs(camS.fov - sideCur.fov) > 1e-3) {
-        camS.fov = sideCur.fov;
-        camS.updateProjectionMatrix();
-      }
-      const tanH = Math.tan((camS.fov * D2R) / 2);
-      const tx = (sideFit.x0 + sideFit.x1) / 2,
-        ty = (sideFit.y0 + sideFit.y1) / 2;
-      const kS = sideCur.init ? 1 - Math.exp(-dt * 3) : 1;
-      sideCur.tx = lerp(sideCur.tx, tx, kS);
-      sideCur.ty = lerp(sideCur.ty, ty, kS);
-      sideCur.d = lerp(sideCur.d, dFit, kS);
-      sideCur.init = true;
-      const dS = sideCur.d * vS.zoom;
-      // orbit centre: the middle of the fitted range, moved by the user's pan (zoom at the pointer pans too)
-      const focus = tmpA.set(sideCur.tx, sideCur.ty, 0).add(vS.pan);
-      focus.y = Math.max(0, focus.y);
-      vS.look.copy(focus);
-      camS.position.set(focus.x + dS * Math.sin(vS.az) * Math.cos(vS.el), focus.y + dS * Math.sin(vS.el), focus.z + dS * Math.cos(vS.az) * Math.cos(vS.el));
-      camS.position.y = Math.max(camS.position.y, 0.25);
-      const nearS = clamp(dS * 0.01, 0.02, 0.5);
-      if (Math.abs(camS.near - nearS) > nearS * 0.2) {
-        camS.near = nearS;
-        camS.updateProjectionMatrix();
-      }
-      camS.lookAt(focus);
-      sideLook.copy(focus);
-
-      // chase: behind the glider; before the shot, over the shooter's right shoulder
       const vC = views.chase;
       const tgt = tmpB;
-      let baseAz, baseEl, baseDist;
-      if (inAir && st.phase !== "landed" && !(fInfo && fInfo.last)) {
+      let baseAz,
+        baseEl,
+        baseDist,
+        fovT = FOV0;
+      if (vC.wide) {
+        // Whole flight: square to the lane from the near side, far enough back to fit the full flight; where the trees
+        // stop the camera first, the lens widens instead
+        const halfW = ((sideFit.x1 - sideFit.x0) / 2) * 1.06,
+          halfH = ((sideFit.y1 - sideFit.y0) / 2) * 1.06;
+        const goal = tmpA.set((sideFit.x0 + sideFit.x1) / 2, (sideFit.y0 + sideFit.y1) / 2, 0);
+        chase.wt.lerp(goal, chase.wtOn ? 1 - Math.exp(-dt * 3) : 1);
+        chase.wtOn = true;
+        tgt.copy(chase.wt);
+        baseAz = Math.PI / 2;
+        baseEl = 0.12;
+        const t0 = Math.tan((FOV0 / 2) * D2R);
+        const dFit = Math.max(halfW / (t0 * camC.aspect), halfH / t0);
+        const dMax = (BOX.z1 - 0.5) / Math.cos(baseEl);
+        baseDist = Math.min(dFit, dMax);
+        if (dFit > dMax) fovT = Math.min(80, (2 * Math.atan(Math.max(halfW / (dMax * camC.aspect), halfH / dMax))) / D2R);
+        chase.yaw = lerp(chase.yaw, 0, 1 - Math.exp(-dt * 3));
+      } else if (inAir && st.phase !== "landed" && !(fInfo && fInfo.last)) {
+        chase.wtOn = false;
         tgt.copy(G.group.position);
-        baseAz = 0;
-        baseEl = 0.17;
-        baseDist = 1.2;
+        // behind the glider and a little to its side, so its side and its back both show
+        baseAz = 0.6;
+        baseEl = 0.2;
+        baseDist = 1.6;
         // behind the glider's path over the ground: in a crosswind it is seen drifting along its track, nose turned into the wind
         chase.yaw = lerp(chase.yaw, -(F.trk || 0), 1 - Math.exp(-dt * 2));
       } else if (inAir || st.phase === "landed") {
+        chase.wtOn = false;
         tgt.copy(G.group.position);
         tgt.y = Math.max(0.15, tgt.y);
         baseAz = 0.55;
         baseEl = 0.42;
         baseDist = 1.7;
       } else {
+        chase.wtOn = false;
         tgt.set(-0.02, LAUNCH_H - 0.02, 0);
         baseAz = 0.72;
         baseEl = 0.26;
         baseDist = 1.85;
         chase.yaw = lerp(chase.yaw, 0, 1 - Math.exp(-dt * 3));
       }
-      // locked onto the glider while it flies (no lag); eased when switching between launcher and glider
-      // (any jump in the target, e.g. landed glider -> launcher, fades out over 0.45 s on the real clock)
-      const mode = !inAir ? 0 : fInfo && fInfo.last ? 2 : 1;
+      if (Math.abs(camC.fov - fovT) > 0.01) {
+        camC.fov = lerp(camC.fov, fovT, 1 - Math.exp(-dt * 3));
+        camC.updateProjectionMatrix();
+      }
+      // locked onto the glider while it flies (no lag); eased when switching between launcher, glider and Whole flight
+      // (any jump in the target, e.g. landed glider -> launcher, fades out on the real clock)
+      const mode = vC.wide ? 3 : !inAir ? 0 : fInfo && fInfo.last ? 2 : 1;
       if (chase.lastMode !== mode) {
-        chase.blendMs = chase.lastMode === 2 && mode === 0 ? 1200 : 450; // back from the landing spot to the launcher: a longer glide
+        chase.blendMs = mode === 3 || chase.lastMode === 3 ? 900 : chase.lastMode === 2 && mode === 0 ? 1200 : 450; // back from the landing spot to the launcher: a longer glide
         chase.lastMode = mode;
         chase.off = chase.init ? chase.t.clone().sub(tgt) : new T.Vector3();
         chase.switchAt = now;
       }
       const cBlend = clamp((now - chase.switchAt) / (chase.blendMs || 450), 0, 1);
       chase.t.copy(tgt).addScaledVector(chase.off, 1 - smooth(cBlend));
-      chase.az = lerp(chase.az, baseAz, chase.init ? 1 - Math.exp(-dt * 2.2) : 1);
-      chase.el = lerp(chase.el, baseEl, chase.init ? 1 - Math.exp(-dt * 2.2) : 1);
-      chase.dist = lerp(chase.dist, baseDist, chase.init ? 1 - Math.exp(-dt * 2.2) : 1);
+      const kC = chase.init ? 1 - Math.exp(-dt * 2.2) : 1;
+      chase.az = lerp(chase.az, baseAz, kC);
+      chase.el = lerp(chase.el, baseEl, kC);
+      // distance eased in proportion, so going out to Whole flight and back in feel the same
+      chase.dist = Math.exp(lerp(Math.log(chase.dist), Math.log(baseDist), kC));
       chase.init = true;
       const az = chase.az + vC.az + chase.yaw,
         el = clamp(chase.el + vC.el, -0.2, 1.52),
         dC = chase.dist * vC.zoom;
-      // orbit centre = the point looked at: a little ahead of the target, moved by the user's pan
+      // orbit centre = the point looked at: a little ahead of the target, moved by the user's pan, inside the park
       const cT = chaseLook.set(chase.t.x + 0.25 * Math.cos(chase.yaw), chase.t.y, chase.t.z - 0.25 * Math.sin(chase.yaw)).add(vC.pan);
-      cT.y = Math.max(0.02, cT.y);
+      cT.x = clamp(cT.x, BOX.x0, BOX.x1);
+      cT.y = clamp(cT.y, 0.02, BOX.y1);
+      cT.z = clamp(cT.z, BOX.z0, BOX.z1);
       vC.look.copy(cT);
-      camC.position.set(cT.x - dC * Math.cos(el) * Math.cos(az), cT.y + dC * Math.sin(el), cT.z + dC * Math.cos(el) * Math.sin(az));
+      // camera on the line from the orbit centre, but no further along it than the edge of BOX (short of the trees)
+      const ux = -Math.cos(el) * Math.cos(az),
+        uy = Math.sin(el),
+        uz = Math.cos(el) * Math.sin(az);
+      let tMax = 1e9;
+      const lim = (c, u, lo, hi) => {
+        if (u > 1e-6) tMax = Math.min(tMax, (hi - c) / u);
+        else if (u < -1e-6) tMax = Math.min(tMax, (lo - c) / u);
+      };
+      lim(cT.x, ux, BOX.x0, BOX.x1);
+      lim(cT.y, uy, -1e9, BOX.y1);
+      lim(cT.z, uz, BOX.z0, BOX.z1);
+      tMax = Math.max(0.05, tMax);
+      vC.zoomCap = tMax / Math.max(0.01, chase.dist);
+      const dCam = Math.min(dC, tMax);
+      camC.position.set(cT.x + ux * dCam, cT.y + uy * dCam, cT.z + uz * dCam);
       camC.position.y = Math.max(0.12, camC.position.y);
+      const nearC = clamp(dCam * 0.015, 0.03, 0.5);
+      if (Math.abs(camC.near - nearC) > nearC * 0.2) {
+        camC.near = nearC;
+        camC.updateProjectionMatrix();
+      }
       camC.lookAt(cT);
       if (dbgCam.on) {
         camC.position.copy(dbgCam.p);
         camC.lookAt(dbgCam.t);
       }
 
-      // ---- render both views ----
-      const rs = views.side.rect,
-        rc = views.chase.rect;
-      // side view: glider drawn larger once it has left the launcher so it stays readable on the whole range
-      const pxPerM = rs.h / (2 * camS.position.distanceTo(G.group.position) * tanH);
+      // ---- render ----
+      const rc = views.chase.rect;
+      const tanH = Math.tan((camC.fov * D2R) / 2);
+      // far from the camera (zoomed out, Whole flight) the glider is drawn larger so it stays readable; close up it
+      // keeps its true size, and near the shooter it always does, so it never covers them
+      const pxPerM = rc.h / (2 * Math.max(0.01, camC.position.distanceTo(G.group.position)) * tanH);
       const kBig = clamp(84 / (0.4 * pxPerM), 1, 12);
-      // grows with distance from the launcher, so near the shooter it keeps its true size and never covers them
       const kSide = inAir ? lerp(1, kBig, smooth((F.x - 0.6) / 3.5)) : 1;
       const gy0 = G.group.position.y;
-      // flags: true size in the chase view; in the side view each is drawn big enough to see at its distance
-      const flagScale = (sideView) => {
+      // flags: true size close up, drawn big enough to see when far away
+      const flagScale = (big) => {
         for (let i = 0; i < st.marks.length && i < FLAG_MAX; i++) {
           const m = st.marks[i],
             k = Math.max(0.001, m.k || 0);
           let sc = 1;
-          if (sideView) {
-            const pp = rs.h / (2 * camS.position.distanceTo(flags[i].g.position) * tanH);
+          if (big) {
+            const pp = rc.h / (2 * Math.max(0.01, camC.position.distanceTo(flags[i].g.position)) * tanH);
             sc = Math.max(1, 66 / pp);
             m.sideS = sc;
           }
           flags[i].g.scale.set(sc, sc * k, sc);
         }
       };
-      // chase view first, at true sizes: the one shadow pass of the frame is taken here, so shadows always
-      // match the real glider and flag (the side view's enlarged copies would otherwise cast giant shadows)
-      G.group.scale.setScalar(gGrow);
-      flagScale(false);
-      renderer.setViewport(rc.x, H - rc.y - rc.h, rc.w, rc.h);
-      renderer.setScissor(rc.x, H - rc.y - rc.h, rc.w, rc.h);
-      trail.visible = false; // seen from just behind the glider the path line only cuts through the picture; the side view shows it
-      renderer.shadowMap.needsUpdate = true;
-      renderer.render(scene, camC);
-      // side view: same shadow map, glider and flag drawn larger
       G.group.scale.setScalar(kSide * gGrow);
-      // enlarged copy: its lowest point grows with it, so it is lifted by the same factor and keeps any gap above the grass
+      // enlarged: its lowest point grows with it, so it is lifted by the same factor and keeps any gap above the grass
       if (kSide > 1) G.group.position.y = (G.floorY - 0.002) * kSide + 0.002 + Math.max(0, gy0 - G.floorY);
       flagScale(true);
-      renderer.setViewport(rs.x, H - rs.y - rs.h, rs.w, rs.h);
-      renderer.setScissor(rs.x, H - rs.y - rs.h, rs.w, rs.h);
+      renderer.setViewport(0, 0, W, H);
+      renderer.setScissor(0, 0, W, H);
       trail.visible = true;
-      renderer.render(scene, camS);
+      renderer.shadowMap.needsUpdate = true;
+      renderer.render(scene, camC);
       G.group.scale.setScalar(gGrow);
       G.group.position.y = gy0;
       flagScale(false);
@@ -2241,23 +2211,22 @@
       const o = og;
       o.clearRect(0, 0, W, H);
       const s = st.settings;
-      const rs = views.side.rect,
-        rc = views.chase.rect;
-      // ---- side view ----
+      const vC = views.chase,
+        rc = vC.rect,
+        cam = camC;
       o.save();
       o.beginPath();
-      o.rect(rs.x, rs.y, rs.w, rs.h);
+      o.rect(rc.x, rc.y, rc.w, rc.h);
       o.clip();
-      chip(o, rs.x + 10, rs.y + 10, "SIDE VIEW");
-      const ws = s.windSpeed != null ? s.windSpeed : WIND_SPEED[s.wind] || 0;
-      // which way is which on this view's screen
-      const sideMid = new T.Vector3(0, 0, -1).applyQuaternion(camS.quaternion).multiplyScalar(camS.position.distanceTo(sideLook)).add(camS.position);
-      dirKey(o, camS, rs, sideMid, [
+      chip(o, rc.x + 10, rc.y + 10, vC.wide ? "WHOLE FLIGHT" : "FOLLOWING THE GLIDER");
+      // which way is which on the screen
+      dirKey(o, cam, rc, vC.look, [
         { v: [0, 1, 0], t: "UP", c: "#17293b" },
-        { v: [0, -1, 0], t: "DOWN", c: "#17293b" },
         { v: [1, 0, 0], t: "AHEAD", c: "#2a78d6" },
-        { v: [-1, 0, 0], t: "BACK", c: "#2a78d6" },
+        { v: [0, 0, 1], t: "RIGHT", c: "#2a78d6" },
+        { v: [0, 0, -1], t: "LEFT", c: "#2a78d6" },
       ]);
+      const ws = s.windSpeed != null ? s.windSpeed : WIND_SPEED[s.wind] || 0;
       if (ws > 0) {
         o.font = "500 10.5px 'IBM Plex Mono', monospace";
         o.textAlign = "left";
@@ -2265,23 +2234,22 @@
         const t = `WIND ${ws.toFixed(1)} m/s · ${dirWords(s.windDir || 0)}`;
         o.lineWidth = 3;
         o.strokeStyle = "rgba(255,255,255,0.85)";
-        o.strokeText(t, rs.x + 12, rs.y + 38);
+        o.strokeText(t, rc.x + 12, rc.y + 38);
         o.fillStyle = "#17293b";
-        o.fillText(t, rs.x + 12, rs.y + 38);
+        o.fillText(t, rc.x + 12, rc.y + 38);
       }
       if (r && tf >= 0 && fInfo) {
-        // flight path dots
+        // flight path dots (red where the glider stalled)
         const fr = r.frames;
         for (let i = 0; i <= fInfo.idx; i += 2) {
-          const q = proj(camS, rs, fr[i].x, fr[i].y, fr[i].z || 0);
+          const q = proj(cam, rc, fr[i].x, fr[i].y, fr[i].z || 0);
           if (!q.ok) continue;
           o.fillStyle = fr[i].stalled ? "rgba(208,59,59,0.75)" : "rgba(23,41,59,0.32)";
           o.beginPath();
           o.arc(q.x, q.y, 1.7, 0, Math.PI * 2);
           o.fill();
         }
-        const gpos = G.group.position;
-        const q = proj(camS, rs, F.x, Math.max(F.y, 0.012 * kSide), F.z);
+        const q = proj(cam, rc, F.x, Math.max(F.y, 0.012 * kSide), F.z);
         if (st.flying && q.ok) {
           const sp = Math.hypot(F.vx, F.vy);
           // the force arrows fade in once the glider is clear of the shooter, so they never sit on top of them
@@ -2289,7 +2257,7 @@
           if (sp > 0.01 && o.globalAlpha > 0.01) {
             // screen directions of world directions at the glider
             const sd = (dx, dy) => {
-              const q2 = proj(camS, rs, F.x + dx * 0.5, F.y + dy * 0.5, F.z);
+              const q2 = proj(cam, rc, F.x + dx * 0.5, F.y + dy * 0.5, F.z);
               const lx = q2.x - q.x,
                 ly = q2.y - q.y,
                 l = Math.hypot(lx, ly) || 1;
@@ -2323,13 +2291,12 @@
             o.fillText("STALL", q.x, q.y - 35.5);
           }
         }
-        void gpos;
       }
-      forceArrow(o, camS, rs);
+      forceArrow(o, cam, rc);
       // flag labels: number and distance, staggered so neighbouring flags stay readable
       st.marks.forEach((m, i) => {
         if (!m.rise) return;
-        const qf = proj(camS, rs, m.x, 0.9 * (m.sideS || 1) * m.k + 0.1, m.z);
+        const qf = proj(cam, rc, m.x, 0.9 * (m.sideS || 1) * m.k + 0.1, m.z);
         if (!qf.ok) return;
         o.globalAlpha = clamp(m.rise * 1.5, 0, 1);
         const t = `${i + 1} · ${m.dist.toFixed(1)} m`;
@@ -2350,61 +2317,17 @@
         o.textAlign = "center";
         o.textBaseline = "middle";
         const mw = o.measureText(msg).width + 28,
-          my = rs.y + (rs.w < 640 ? 132 : 46); // a narrow view: below the direction key
+          my = rc.y + (rc.w < 640 ? 132 : 46); // a narrow view: below the direction key
         o.fillStyle = "rgba(255,255,255,0.88)";
         o.beginPath();
-        const mx = rs.x + rs.w / 2;
+        const mx = rc.x + rc.w / 2;
         o.roundRect ? o.roundRect(mx - mw / 2, my - 14, mw, 28, 14) : o.rect(mx - mw / 2, my - 14, mw, 28);
         o.fill();
         o.fillStyle = "#17293b";
         o.fillText(msg, mx, my + 1);
       }
-      if (!views.side.used) {
-        o.font = "500 10.5px 'IBM Plex Mono', monospace";
-        o.textAlign = "left";
-        o.textBaseline = "bottom";
-        o.fillStyle = "rgba(23,41,59,0.6)";
-        // narrow screens: one short line above the view buttons instead of beside them
-        // one line beside the view buttons if it fits there, otherwise two short lines above them
-        const long = "click: go to a spot or flag · drag: turn · right-drag: move · scroll: zoom";
-        if (o.measureText(long).width <= rs.w - toolS.offsetWidth - 34) o.fillText(long, rs.x + 12, rs.y + rs.h - 12);
-        else {
-          o.fillText("click: go to a spot or flag", rs.x + 12, rs.y + rs.h - 64);
-          o.fillText("drag: turn · right-drag: move · scroll: zoom", rs.x + 12, rs.y + rs.h - 50);
-        }
-      }
-      o.restore();
-      // ---- chase view ----
-      o.save();
-      o.beginPath();
-      o.rect(rc.x, rc.y, rc.w, rc.h);
-      o.clip();
-      chip(o, rc.x + 10, rc.y + 10, "CHASE VIEW");
-      dirKey(o, camC, rc, views.chase.look, [
-        { v: [0, 1, 0], t: "UP", c: "#17293b" },
-        { v: [0, -1, 0], t: "DOWN", c: "#17293b" },
-        { v: [0, 0, 1], t: "RIGHT", c: "#2a78d6" },
-        { v: [0, 0, -1], t: "LEFT", c: "#2a78d6" },
-      ]);
-      forceArrow(o, camC, rc);
-      // flag numbers in the chase view
-      o.font = "600 10px 'Orbitron', sans-serif";
-      o.textAlign = "center";
-      o.textBaseline = "bottom";
-      st.marks.forEach((m, i) => {
-        if (!m.rise) return;
-        const qn = proj(camC, rc, m.x, 0.9 * m.k + 0.12, m.z);
-        if (!qn.ok || camC.position.distanceTo(flags[i].g.position) > 80) return;
-        o.globalAlpha = clamp(m.rise * 1.5, 0, 1);
-        o.lineWidth = 3;
-        o.strokeStyle = "rgba(255,255,255,0.9)";
-        o.strokeText(String(i + 1), qn.x, qn.y);
-        o.fillStyle = "#17293b";
-        o.fillText(String(i + 1), qn.x, qn.y);
-        o.globalAlpha = 1;
-      });
+      // roll, bottom left
       const roll = inAir ? F.roll : 0;
-      const stall = inAir && st.flying && F.stalled;
       o.font = "500 11px 'IBM Plex Mono', monospace";
       o.textAlign = "left";
       o.textBaseline = "bottom";
@@ -2416,17 +2339,16 @@
       o.strokeText(rt, rc.x + 12, rc.y + rc.h - 12);
       o.fillStyle = Math.abs(roll) > 45 ? "#d03b3b" : "#17293b";
       o.fillText(rt, rc.x + 12, rc.y + rc.h - 12);
-      if (stall) {
-        o.font = "600 10px 'Orbitron', sans-serif";
-        const w = o.measureText("STALL").width + 12;
-        o.fillStyle = "#d03b3b";
-        o.beginPath();
-        o.roundRect ? o.roundRect(rc.x + 12, rc.y + rc.h - 50, w, 16, 8) : o.rect(rc.x + 12, rc.y + rc.h - 50, w, 16);
-        o.fill();
-        o.fillStyle = "#fff";
-        o.textAlign = "center";
-        o.textBaseline = "middle";
-        o.fillText("STALL", rc.x + 12 + w / 2, rc.y + rc.h - 41.5);
+      // how to move the view, until it has been used: above the roll line
+      if (!vC.used) {
+        o.font = "500 10.5px 'IBM Plex Mono', monospace";
+        o.fillStyle = "rgba(23,41,59,0.6)";
+        const long = "click: go to a spot or flag · drag: turn · right-drag: move · scroll: zoom";
+        if (o.measureText(long).width <= rc.w - toolC.offsetWidth - 34) o.fillText(long, rc.x + 12, rc.y + rc.h - 32);
+        else {
+          o.fillText("click: go to a spot or flag", rc.x + 12, rc.y + rc.h - 64);
+          o.fillText("drag: turn · right-drag: move · scroll: zoom", rc.x + 12, rc.y + rc.h - 50);
+        }
       }
       o.restore();
     }
@@ -2474,29 +2396,13 @@
     };
     raf = requestAnimationFrame(loop);
 
-    // Reset button: clear the landing flags and put both views back to their start framing and arrangement
+    // Reset button: clear the landing flags and put the view back to following the glider from the start angle
     function reset() {
       st.marks = [];
       st.marked = true;
       updFlagUI();
-      for (const name of ["side", "chase"]) {
-        const v = views[name];
-        v.az = 0;
-        v.el = name === "side" ? 0.12 : 0;
-        v.zoom = v.zoomT = 1;
-        v.anchor = null;
-        v.panGoal = null;
-        v.pan.set(0, 0, 0);
-        v.used = false;
-      }
-      // views back to the default arrangement (stacked)
-      if (layout !== "stack") {
-        layout = "stack";
-        try {
-          localStorage.removeItem("cg3d-layout");
-        } catch (e) {}
-        resize();
-      }
+      resetView(views.chase);
+      views.chase.used = false;
     }
     const api = {
       update,
@@ -2507,7 +2413,7 @@
         renderer.dispose();
         host.innerHTML = "";
       },
-      _debug: { st, views, G, L, P, camS, camC, scene, dbgCam, renderer },
+      _debug: { st, views, G, L, P, camC, scene, dbgCam, renderer },
     };
     host.__cg = api;
     return api;
@@ -13197,7 +13103,7 @@ Error generating stack: ` +
           })
         );
       }
-      // 3D park range (side view + chase view); falls back to the 2D range (pd) without three.js/WebGL
+      // 3D park range (one view that follows the glider); falls back to the 2D range (pd) without three.js/WebGL
       function cgRange3D({ settings: o, result: _, phase: p, onFrame: $, onDone: E, resetKey: rk }) {
         const N = Ge.useRef(null),
           C = Ge.useRef(null),
@@ -13220,7 +13126,7 @@ Error generating stack: ` +
           ref: N,
           className: "range-3d",
           role: "img",
-          "aria-label": "3D park range: a side view of the whole flight and a chase view behind the glider, with its flight path and force arrows",
+          "aria-label": "3D park range: a view that follows the glider and can show the whole flight from the side, with its flight path and force arrows",
         });
       }
       const hd = {
@@ -13459,7 +13365,7 @@ Error generating stack: ` +
             (T(ne), $(id(o, ne * 7919 + 13)), H(null), N("flying"));
           }, [P, o]),
           [cgRK, cgSetRK] = Ge.useState(0),
-          // Reset: default settings, no flight, no landing flags, both views back to their start framing
+          // Reset: default settings, no flight, no landing flags, the view back to its start framing
           Y = Ge.useCallback(() => {
             (_(gd), $(null), H(null), N("idle"), cgSetRK((k) => k + 1));
           }, []),
@@ -14894,23 +14800,22 @@ Error generating stack: ` +
             </li>
             <li>
               Press <b>Launch</b>: the person pulls the trigger and the
-              launching arm throws the glider. The <b>Side view</b> shows the
-              whole flight; the <b>Chase view</b> follows behind the glider.
-              Click a spot in either view to glide there; click a landing flag
-              (or its label) to close in on it. Drag a view to turn it,
-              right-drag (or shift-drag, or two fingers) to move it, and scroll,
-              pinch or use <b>+</b> / <b>−</b> to zoom (<b>Reset view</b> puts
-              it back). <b>Side by side</b> places the two views next to each other;
-              <b>Stacked</b> puts them one above the other again. The
-              arrows on the glider in the side view show the forces acting on it —
+              launching arm throws the glider. The view follows the glider:
+              drag it to look from any side — behind, beside, in front or
+              above. <b>Whole flight</b> shows the full flight from the side;
+              <b>Follow glider</b> goes back. Click a spot to glide there; click
+              a landing flag (or its label) to close in on it. Right-drag (or
+              shift-drag, or two fingers) to move the view, and scroll, pinch or
+              use <b>+</b> / <b>−</b> to zoom (<b>Reset view</b> puts it back).
+              The camera stays inside the park. The
+              arrows on the glider show the forces acting on it —
               <b>Launch</b>, <b>Lift</b>, <b>Drag</b> and <b>Gravity</b>. A
               longer arrow means a bigger force.
             </li>
             <li>
               Watch for warnings while it flies. A red <b>STALL</b> tag means
-              the wings have lost lift. The <b>Chase view</b> shows the glider
-              from behind, with its <b>Roll</b> angle, so you can see it tipping
-              from side to side.
+              the wings have lost lift. The <b>Roll</b> reading in the corner of
+              the view shows how far the glider tips from side to side.
             </li>
             <li>
               When it lands, read the <b>Telemetry</b> panel:
