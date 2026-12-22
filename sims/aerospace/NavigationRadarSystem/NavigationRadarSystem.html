@@ -4081,5 +4081,117 @@
         bg.querySelector('[data-a="yes"]').focus();
       };
     </script>
+    <script id="lof-fullscreen">
+      /* Full screen: a button next to the help buttons and the F key put the whole sim in full screen (every control
+         stays usable); Esc or the button again leaves it. Hidden where full screen is not allowed (e.g. an LMS frame
+         without allowfullscreen). */
+      (function () {
+        var root = document.documentElement;
+        var req = root.requestFullscreen || root.webkitRequestFullscreen;
+        if (!req || !(document.fullscreenEnabled || document.webkitFullscreenEnabled)) return;
+        var bar = document.querySelector("header.top .helpbtns") || document.querySelector(".helpbtns");
+        if (!bar) return;
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "helpbtn lof-fsbtn";
+        btn.title = "Full screen (F)";
+        btn.setAttribute("aria-keyshortcuts", "F");
+        var first = bar.querySelector(".helpbtn");
+        bar.appendChild(btn);
+        // sims that colour each help button by its tab: take the colours of the last one
+        var last = bar.querySelector('.helpbtn[data-tab="learn"]') || first;
+        if (last) {
+          var cs = getComputedStyle(btn),
+            ls = getComputedStyle(last);
+          if (cs.backgroundImage !== ls.backgroundImage || cs.backgroundColor !== ls.backgroundColor) {
+            btn.style.background = ls.background;
+            btn.style.color = ls.color;
+            btn.style.borderColor = ls.borderColor;
+          }
+        }
+        var compact = false;
+        function cur() {
+          return document.fullscreenElement || document.webkitFullscreenElement || null;
+        }
+        function toggle() {
+          if (cur()) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+          else {
+            var p = req.call(root);
+            if (p && p.catch) p.catch(function () {});
+          }
+        }
+        function mark() {
+          var on = !!cur();
+          btn.textContent = compact ? "\u26F6" : on ? "Exit full screen" : "\u26F6 Full screen";
+          btn.setAttribute("aria-label", on ? "Exit full screen" : "Full screen");
+          btn.title = on ? "Exit full screen (F or Esc)" : "Full screen (F)";
+          btn.setAttribute("aria-pressed", on ? "true" : "false");
+        }
+        // the full label only where it fits on the help buttons' row without squeezing them; else just the icon
+        // headers with an empty left cell (title in the middle): the button can sit there when the help buttons'
+        // cell is too narrow even for the icon
+        var hdr = bar.parentNode,
+          spare = hdr && hdr.firstElementChild;
+        if (!(spare && spare !== bar && spare.tagName === "DIV" && !spare.children.length && !spare.textContent.trim())) spare = null;
+        function wraps(h0) {
+          return btn.offsetTop > first.offsetTop + 4 || first.offsetHeight > h0 + 2 || btn.offsetHeight > h0 + 2;
+        }
+        function fit() {
+          if (!first) return mark();
+          if (btn.parentNode !== bar) bar.appendChild(btn);
+          btn.style.display = "none";
+          var h0 = first.offsetHeight;
+          btn.style.display = "";
+          compact = false;
+          mark();
+          if (!wraps(h0)) return;
+          compact = true;
+          mark();
+          if (!wraps(h0) || !spare) return;
+          var title = hdr.querySelector(".title"),
+            r = spare.getBoundingClientRect(),
+            t = title ? title.getBoundingClientRect() : null;
+          if (t && r.right <= t.left + 1 && r.width >= 170) {
+            spare.style.display = "flex";
+            spare.style.alignItems = "center";
+            spare.appendChild(btn);
+            compact = false;
+            mark();
+          }
+        }
+        var fitT = 0;
+        window.addEventListener("resize", function () {
+          clearTimeout(fitT);
+          fitT = setTimeout(fit, 120);
+        });
+        function changed() {
+          fit();
+          setTimeout(function () {
+            window.dispatchEvent(new Event("resize"));
+          }, 60);
+        }
+        // runs before the help buttons' own handlers, so it never opens the help window
+        btn.addEventListener(
+          "click",
+          function (e) {
+            e.stopImmediatePropagation();
+            e.preventDefault();
+            toggle();
+          },
+          true
+        );
+        document.addEventListener("fullscreenchange", changed);
+        document.addEventListener("webkitfullscreenchange", changed);
+        document.addEventListener("keydown", function (e) {
+          if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || (e.key !== "f" && e.key !== "F")) return;
+          var t = e.target;
+          if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+          e.preventDefault();
+          toggle();
+        });
+        fit();
+        if (document.fonts && document.fonts.ready) document.fonts.ready.then(fit);
+      })();
+    </script>
   </body>
 </html>
