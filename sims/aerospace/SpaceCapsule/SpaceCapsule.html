@@ -144,6 +144,34 @@
         border-radius: 8px;
         background: #0b1020;
       }
+      /* the 3D view sits under the 2D canvas, which then only draws the status box and the result card */
+      .card.stage .stagebox {
+        flex: 1 1 auto;
+        min-height: 0;
+        width: 100%;
+        position: relative;
+        border-radius: 8px;
+        overflow: hidden;
+        background: #0b1020;
+      }
+      .card.stage .stagebox > canvas#stage {
+        position: absolute;
+        left: 0;
+        top: 0;
+      }
+      .card.stage .stagebox.is3d > canvas#stage {
+        background: transparent;
+        pointer-events: none;
+        z-index: 3;
+      }
+      .sc3d-host {
+        position: absolute;
+        inset: 0;
+        z-index: 1;
+      }
+      .card.stage .sc3d-host canvas.sc3d-ov {
+        background: transparent;
+      }
 
       .card h3 {
         margin: 0 0 3px;
@@ -329,6 +357,26 @@
         border-color: var(--line);
         color: var(--mut);
       }
+      .speedbar {
+        display: inline-flex;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        overflow: hidden;
+      }
+      .speedbar button {
+        border: 0;
+        border-right: 1px solid var(--line);
+        background: var(--panel);
+        color: var(--mut);
+        font: 600 11.5px var(--mono);
+        padding: 9px 9px;
+        min-width: 38px;
+        cursor: pointer;
+      }
+      .speedbar button:last-child { border-right: 0; }
+      .speedbar button.on { background: var(--sky-soft); color: var(--sky); }
+      .speedbar button:disabled { color: var(--dim); cursor: default; }
+      .speedbar button:focus-visible { outline: 2px solid var(--sky); outline-offset: -2px; }
       .modechip {
         display: inline-block;
         padding: 6px 14px;
@@ -1119,6 +1167,3283 @@
         if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", scan); else scan();
       })();
     </script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+    <script id="sc3d">
+/* Space Capsule — 3D re-entry and splashdown. Two views you can drag, pan and zoom: Close (the capsule and parachute)
+   and Whole (the full drop to the sea, the target zone and the ship). The results are the page's own
+   (computeCalc / trajAt and its timeline: splashdown speed, fall time, drift); this file only draws them. If three.js or
+   WebGL is missing, window.SC3D stays undefined and the page keeps its 2D view. */
+(function () {
+  "use strict";
+  if (!window.THREE) return;
+  try {
+    const c = document.createElement("canvas");
+    if (!(c.getContext("webgl2") || c.getContext("webgl"))) return;
+  } catch (e) {
+    return;
+  }
+  const T = window.THREE;
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const smooth = (t) => {
+    t = clamp(t, 0, 1);
+    return t * t * (3 - 2 * t);
+  };
+  const D2R = Math.PI / 180;
+  const col = (h) => new T.Color(h).convertSRGBToLinear();
+  const GRAV = 9.8;
+  const CONF = 1.25; // suspension lines meet this far (in canopy radii) below the skirt
+  const RE_H = 24000; // the re-entry streak starts this high (looks only)
+  // the page's re-entry timeline (shares of its length): forward cover off, drogue out, main canopy out (full at the deploy height)
+  const COVER_P = 0.36,
+    DROGUE_P = 0.4,
+    MAIN_P = 0.62;
+  const SUN = new T.Vector3(0.48, 0.62, -0.62).normalize();
+  const FOG = new T.Color(0.55, 0.68, 0.82); // linear; the haze at the horizon, shared by sky, sea and scene fog
+  const FOG_D = 1 / 45000;
+
+  let seed = 11;
+  const rnd = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+
+  // ---------------- value noise for the canvas textures ----------------
+  function makeNoise(n) {
+    const g = new Float32Array(n * n);
+    for (let i = 0; i < g.length; i++) g[i] = rnd();
+    return (x, y) => {
+      const xi = Math.floor(x),
+        yi = Math.floor(y);
+      let fx = x - xi,
+        fy = y - yi;
+      fx = fx * fx * (3 - 2 * fx);
+      fy = fy * fy * (3 - 2 * fy);
+      const a = (xi % n + n) % n,
+        b = (yi % n + n) % n,
+        a1 = (a + 1) % n,
+        b1 = (b + 1) % n;
+      const v00 = g[b * n + a],
+        v10 = g[b * n + a1],
+        v01 = g[b1 * n + a],
+        v11 = g[b1 * n + a1];
+      return lerp(lerp(v00, v10, fx), lerp(v01, v11, fx), fy);
+    };
+  }
+  function fbm(nz, x, y, oct) {
+    let s = 0,
+      a = 0.5,
+      f = 1,
+      t = 0;
+    for (let i = 0; i < oct; i++) {
+      s += a * nz(x * f, y * f);
+      t += a;
+      a *= 0.5;
+      f *= 2.03;
+    }
+    return s / t;
+  }
+
+  // ---------------- canvas textures ----------------
+  function canvasTex(w, h, draw, linear) {
+    const c = document.createElement("canvas");
+    c.width = w;
+    c.height = h;
+    draw(c.getContext("2d"), w, h);
+    const t = new T.CanvasTexture(c);
+    if (!linear) t.encoding = T.sRGBEncoding;
+    t.anisotropy = 4;
+    return t;
+  }
+  const blobTex = () =>
+    canvasTex(128, 128, (g, w, h) => {
+      const gr = g.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
+      gr.addColorStop(0, "rgba(255,255,255,1)");
+      gr.addColorStop(0.45, "rgba(255,255,255,0.5)");
+      gr.addColorStop(1, "rgba(255,255,255,0)");
+      g.fillStyle = gr;
+      g.fillRect(0, 0, w, h);
+    });
+  // four cloud puffs in a 2 x 2 atlas: lumpy edges, soft inside (alpha only)
+  const puffAtlas = () =>
+    canvasTex(
+      512,
+      512,
+      (g, w, h) => {
+        const nz = makeNoise(64);
+        const img = g.createImageData(w, h);
+        for (let cell = 0; cell < 4; cell++) {
+          const ox = (cell % 2) * 256,
+            oy = Math.floor(cell / 2) * 256,
+            sx = cell * 17.3,
+            sy = cell * 9.1;
+          for (let y = 0; y < 256; y++)
+            for (let x = 0; x < 256; x++) {
+              const dx = (x - 128) / 118,
+                dy = (y - 128) / 118;
+              const ang = Math.atan2(dy, dx);
+              const edge = 0.72 + 0.42 * fbm(nz, Math.cos(ang) * 2.2 + sx, Math.sin(ang) * 2.2 + sy, 3);
+              const r = Math.hypot(dx, dy) / edge;
+              const body = clamp(1 - r * r, 0, 1);
+              const den = body * (0.55 + 0.7 * fbm(nz, x / 38 + sx, y / 38 + sy, 4));
+              const a = smooth((den - 0.06) / 0.5);
+              const i = ((oy + y) * w + ox + x) * 4;
+              img.data[i] = img.data[i + 1] = img.data[i + 2] = 255;
+              img.data[i + 3] = Math.round(a * 255);
+            }
+        }
+        g.putImageData(img, 0, 0);
+      },
+      true
+    );
+  // high thin cirrus: soft streaks
+  const cirrusTex = () =>
+    canvasTex(
+      512,
+      512,
+      (g, w, h) => {
+        const nz = makeNoise(64);
+        const img = g.createImageData(w, h);
+        for (let y = 0; y < h; y++)
+          for (let x = 0; x < w; x++) {
+            const n = fbm(nz, x / 160, y / 22, 5);
+            const m = fbm(nz, x / 90 + 40, y / 90 + 40, 3);
+            const a = clamp((n - 0.5) * 3.2, 0, 1) * clamp((m - 0.38) * 3, 0, 1);
+            const i = (y * w + x) * 4;
+            img.data[i] = img.data[i + 1] = img.data[i + 2] = 255;
+            img.data[i + 3] = Math.round(a * 200);
+          }
+        g.putImageData(img, 0, 0);
+      },
+      true
+    );
+  // capsule back shell: white paint, faint panel seams, thruster pods and a hatch (u around, v up the side; canvas top = v 1)
+  const shellTex = () =>
+    canvasTex(1024, 512, (g, w, h) => {
+      const gr = g.createLinearGradient(0, h, 0, 0);
+      gr.addColorStop(0, "#e6e8ea");
+      gr.addColorStop(1, "#f2f3f4");
+      g.fillStyle = gr;
+      g.fillRect(0, 0, w, h);
+      // panel seams: 12 up the side, 3 round it
+      g.strokeStyle = "rgba(120,128,136,0.35)";
+      g.lineWidth = 1.5;
+      for (let i = 0; i < 12; i++) {
+        const x = (i / 12) * w + 0.5;
+        g.beginPath();
+        g.moveTo(x, h * 0.06);
+        g.lineTo(x, h);
+        g.stroke();
+      }
+      for (const v of [0.3, 0.58, 0.84]) {
+        g.beginPath();
+        g.moveTo(0, (1 - v) * h);
+        g.lineTo(w, (1 - v) * h);
+        g.stroke();
+      }
+      // thruster pods near the top, four round the cone
+      for (let k = 0; k < 4; k++) {
+        const x = (k / 4 + 0.125) * w,
+          y = h * 0.2;
+        g.fillStyle = "#9aa2aa";
+        g.fillRect(x - 18, y - 12, 36, 24);
+        g.fillStyle = "#2a2f35";
+        for (const dx of [-8, 8]) {
+          g.beginPath();
+          g.arc(x + dx, y, 4.5, 0, 6.28);
+          g.fill();
+        }
+      }
+      // side hatch with a handle
+      g.strokeStyle = "rgba(70,78,86,0.8)";
+      g.lineWidth = 3;
+      g.beginPath();
+      g.roundRect ? g.roundRect(w * 0.215, h * 0.34, w * 0.07, h * 0.34, 8) : g.rect(w * 0.215, h * 0.34, w * 0.07, h * 0.34);
+      g.stroke();
+      g.fillStyle = "rgba(70,78,86,0.85)";
+      g.fillRect(w * 0.265, h * 0.5, 9, 4);
+      // dark band where the shell meets the tunnel
+      g.fillStyle = "#5b636b";
+      g.fillRect(0, 0, w, h * 0.05);
+    });
+  // soot streaks from re-entry: heaviest at the shoulder, streaking up, more on the windward side (rgb colour, alpha amount)
+  const sootTex = () =>
+    canvasTex(
+      512,
+      256,
+      (g, w, h) => {
+        const nz = makeNoise(64);
+        for (let x = 0; x < w; x += 1) {
+          const u = x / w;
+          const side = 0.55 + 0.45 * Math.cos(u * Math.PI * 2 - 0.4);
+          const n = fbm(nz, u * 60, 3.3, 3);
+          const len = h * (0.18 + 0.75 * n * side);
+          const gr = g.createLinearGradient(0, h, 0, h - len);
+          const a = 0.75 * side * (0.5 + n);
+          gr.addColorStop(0, `rgba(34,26,22,${Math.min(0.95, a)})`);
+          gr.addColorStop(1, "rgba(34,26,22,0)");
+          g.fillStyle = gr;
+          g.fillRect(x, h - len, 1, len);
+        }
+      },
+      true
+    );
+  // heat shield: ablative honeycomb
+  const shieldTex = () =>
+    canvasTex(512, 512, (g, w, h) => {
+      g.fillStyle = "#a87b52";
+      g.fillRect(0, 0, w, h);
+      for (let i = 0; i < 2600; i++) {
+        g.fillStyle = `rgba(${90 + rnd() * 60},${70 + rnd() * 40},${50 + rnd() * 30},0.12)`;
+        g.fillRect(rnd() * w, rnd() * h, 2 + rnd() * 5, 2 + rnd() * 5);
+      }
+      g.strokeStyle = "rgba(92,70,48,0.16)";
+      g.lineWidth = 1;
+      const s = 9,
+        hh = s * Math.sqrt(3);
+      for (let row = -1; row * hh * 0.5 < h + hh; row++)
+        for (let col_ = -1; col_ * s * 3 < w + s * 3; col_++) {
+          const cx = col_ * s * 3 + (row % 2 ? s * 1.5 : 0),
+            cy = row * hh * 0.5;
+          g.beginPath();
+          for (let k = 0; k <= 6; k++) {
+            const a = (k / 6) * Math.PI * 2;
+            const px = cx + Math.cos(a) * s,
+              py = cy + Math.sin(a) * s;
+            if (k) g.lineTo(px, py);
+            else g.moveTo(px, py);
+          }
+          g.stroke();
+        }
+    });
+  // one gore of fabric: reinforcing tapes along both edges, panel seams across, a hem at the skirt (multiplies the gore colour)
+  // main canopy gore (u across the gore, v from the apex vent to the skirt): ringsail rings with narrow slots between them,
+  // reinforcing tapes along the seams and round each ring, a vent band at the apex and a hem band at the skirt
+  const goreTex = () =>
+    canvasTex(128, 1024, (g, w, h) => {
+      g.fillStyle = "#ffffff";
+      g.fillRect(0, 0, w, h);
+      // slots between the rings (part see-through), in the middle of the canopy
+      const NR = 11;
+      for (let i = 1; i < NR; i++) {
+        const v = 0.2 + (i / NR) * 0.72;
+        const y = (1 - v) * h;
+        g.clearRect(0, y - 4, w, 8);
+        g.fillStyle = "rgba(255,255,255,0.45)";
+        g.fillRect(0, y - 4, w, 8);
+        g.fillStyle = "rgba(120,120,120,0.55)";
+        g.fillRect(0, y - 6, w, 2);
+        g.fillRect(0, y + 4, w, 2);
+      }
+      // seam tapes and a centre tape
+      g.fillStyle = "rgba(110,110,110,0.6)";
+      g.fillRect(0, 0, 5, h);
+      g.fillRect(w - 5, 0, 5, h);
+      g.fillStyle = "rgba(150,150,150,0.35)";
+      g.fillRect(w / 2 - 1, 0, 2, h);
+      // hem band at the skirt, vent band at the apex
+      g.fillStyle = "rgba(120,120,120,0.65)";
+      g.fillRect(0, 0, w, 16);
+      g.fillRect(0, (1 - 0.1) * h, w, 0.035 * h);
+      // fabric weave, faint
+      for (let i = 0; i < 900; i++) {
+        g.fillStyle = `rgba(0,0,0,${0.015 + rnd() * 0.03})`;
+        g.fillRect(rnd() * w, rnd() * h, 1 + rnd() * 3, 1);
+      }
+    });
+  // drogue: a ribbon parachute, horizontal ribbons with open gaps between them
+  const ribbonTex = () =>
+    canvasTex(64, 512, (g, w, h) => {
+      g.fillStyle = "#ffffff";
+      g.fillRect(0, 0, w, h);
+      for (let i = 0; i < 16; i++) {
+        const v = 0.16 + (i / 16) * 0.8;
+        const y = (1 - v) * h;
+        g.clearRect(0, y, w, 6);
+        g.fillStyle = "rgba(255,255,255,0.5)";
+        g.fillRect(0, y, w, 6);
+      }
+      g.fillStyle = "rgba(110,110,110,0.7)";
+      g.fillRect(0, 0, 4, h);
+      g.fillRect(w - 4, 0, 4, h);
+      g.fillRect(0, 0, w, 10);
+    });
+  const dyeTex = () =>
+    canvasTex(256, 256, (g, w, h) => {
+      const nz = makeNoise(32);
+      const img = g.createImageData(w, h);
+      for (let y = 0; y < h; y++)
+        for (let x = 0; x < w; x++) {
+          const dx = (x - 128) / 128,
+            dy = (y - 128) / 128,
+            ang = Math.atan2(dy, dx);
+          const edge = 0.62 + 0.38 * fbm(nz, Math.cos(ang) * 2 + 5, Math.sin(ang) * 2 + 5, 3);
+          const r = Math.hypot(dx, dy) / edge;
+          const a = clamp(1 - r, 0, 1) * (0.6 + 0.5 * fbm(nz, x / 20, y / 20, 3));
+          const i = (y * w + x) * 4;
+          img.data[i] = 40;
+          img.data[i + 1] = 215;
+          img.data[i + 2] = 120;
+          img.data[i + 3] = Math.round(clamp(a * 1.4, 0, 1) * 235);
+        }
+      g.putImageData(img, 0, 0);
+    });
+  const foamTex = (ring) =>
+    canvasTex(256, 256, (g, w, h) => {
+      for (let i = 0; i < 1400; i++) {
+        const a = rnd() * 6.28;
+        const r = ring ? w * (0.4 + rnd() * 0.08) : Math.sqrt(rnd()) * w * 0.46;
+        const x = w / 2 + Math.cos(a) * r,
+          y = h / 2 + Math.sin(a) * r;
+        g.fillStyle = `rgba(255,255,255,${ring ? 0.2 + rnd() * 0.35 : (0.08 + rnd() * 0.25) * (1 - r / (w * 0.5))})`;
+        g.beginPath();
+        g.arc(x, y, 1 + rnd() * (ring ? 3.5 : 5), 0, 6.28);
+        g.fill();
+      }
+    });
+  const padTex = () =>
+    canvasTex(128, 128, (g, w, h) => {
+      g.fillStyle = "#3a4048";
+      g.fillRect(0, 0, w, h);
+      g.strokeStyle = "#f2f2ee";
+      g.lineWidth = 5;
+      g.beginPath();
+      g.arc(w / 2, h / 2, w * 0.4, 0, 6.28);
+      g.stroke();
+      g.fillStyle = "#f2f2ee";
+      g.font = "bold 64px sans-serif";
+      g.textAlign = "center";
+      g.textBaseline = "middle";
+      g.fillText("H", w / 2, h / 2 + 3);
+    });
+  const rotorTex = () =>
+    canvasTex(128, 128, (g, w, h) => {
+      const gr = g.createRadialGradient(w / 2, h / 2, w * 0.05, w / 2, h / 2, w / 2);
+      gr.addColorStop(0, "rgba(30,34,40,0.55)");
+      gr.addColorStop(0.9, "rgba(30,34,40,0.35)");
+      gr.addColorStop(1, "rgba(30,34,40,0)");
+      g.fillStyle = gr;
+      g.fillRect(0, 0, w, h);
+    });
+
+  // ---------------- sky ----------------
+  // one function for the sky dome, the sea's reflection and the light on metal: haze at the horizon, blue overhead, and
+  // deep navy high up, with the horizon sinking below level as the camera climbs
+  const SKY_GLSL =
+    "uniform vec3 uSunDir; uniform vec3 uFogC;\n" +
+    "vec3 skyCol(vec3 d, float alt, float sunK){\n" +
+    " float thin = smoothstep(2500.0, 30000.0, alt);\n" +
+    " float y = d.y + sqrt(2.0 * max(alt, 0.0) / 6.371e6);\n" +
+    " vec3 zen = mix(vec3(0.07, 0.2, 0.58), vec3(0.004, 0.014, 0.06), thin);\n" +
+    " vec3 mid = mix(vec3(0.22, 0.44, 0.8), vec3(0.025, 0.07, 0.24), thin);\n" +
+    " vec3 c = mix(uFogC, vec3(0.1, 0.19, 0.3), smoothstep(0.0, 0.25, -y) * thin);\n" +
+    " if (y > 0.0) {\n" +
+    "  c = mix(uFogC, mid, smoothstep(0.0, mix(0.2, 0.05, thin), y));\n" +
+    "  c = mix(c, zen, smoothstep(0.12, 0.95, y));\n" +
+    "  c += uFogC * 0.45 * exp(-y * mix(18.0, 70.0, thin)) * thin;\n" +
+    " }\n" +
+    " float sd = max(dot(d, uSunDir), 0.0);\n" +
+    " c += vec3(1.0, 0.88, 0.72) * (pow(sd, 6.0) * 0.12 * (1.0 - 0.7 * thin) + pow(sd, 90.0) * 0.35);\n" +
+    " c += vec3(1.0, 0.96, 0.9) * pow(sd, 2600.0) * 70.0 * sunK * step(-0.005, y);\n" +
+    " return c;\n}\n";
+
+  // ---------------- ocean ----------------
+  // long swells along the wind move the surface (and the floating capsule, buoys and ship, through the same sum in waveH);
+  // a sea of shorter wind waves on top only shapes the light
+  const NW = 6;
+  const waves = [];
+  for (let i = 0; i < NW; i++) waves.push({ dx: 1, dz: 0, k: 0.1, a: 0, w: 0, ph: i * 1.7 });
+  const WLEN = [150, 97, 64, 43, 29, 19],
+    WSPREAD = [0, 0.45, -0.55, 0.9, -1.0, 0.25],
+    WAMP = [0.42, 0.33, 0.24, 0.15, 0.1, 0.06];
+  let seaA = 0.4;
+  const camXZ = { x: 0, z: 0 };
+  const SWELL_FADE = (d) => 1 - smooth((d - 1500) / 4500);
+  function setWaves(windAng, amp) {
+    seaA = amp;
+    for (let i = 0; i < NW; i++) {
+      const a = windAng + WSPREAD[i],
+        k = (2 * Math.PI) / WLEN[i];
+      waves[i].dx = Math.cos(a);
+      waves[i].dz = Math.sin(a);
+      waves[i].k = k;
+      waves[i].a = amp * WAMP[i];
+      waves[i].w = Math.sqrt(GRAV * k);
+    }
+  }
+  function waveH(x, z, t) {
+    let h = 0;
+    const dist = Math.hypot(x - camXZ.x, z - camXZ.z);
+    for (const w of waves) {
+      const L = (2 * Math.PI) / w.k;
+      h += w.a * (1 - smooth((dist - 4 * L) / (5 * L))) * Math.sin(w.k * (w.dx * x + w.dz * z) - w.w * t + w.ph);
+    }
+    return h * SWELL_FADE(Math.hypot(x - camXZ.x, z - camXZ.z));
+  }
+  function waveSlope(x, z, t, out) {
+    let gx = 0,
+      gz = 0;
+    for (const w of waves) {
+      const c = w.a * w.k * Math.cos(w.k * (w.dx * x + w.dz * z) - w.w * t + w.ph);
+      gx += c * w.dx;
+      gz += c * w.dz;
+    }
+    out.x = gx;
+    out.y = gz;
+    return out;
+  }
+  const OCEAN_VS =
+    "uniform vec4 uWA[6]; uniform vec4 uWB[6]; uniform float uTime; varying vec3 vW; varying float vH;\n" +
+    "void main(){ vec4 wp = modelMatrix * vec4(position, 1.0); float dist = length(wp.xz - cameraPosition.xz);\n" +
+    " float fade = 1.0 - smoothstep(1500.0, 6000.0, dist); float h = 0.0;\n" +
+    " for (int i = 0; i < 6; i++) { float L = 6.2832 / uWA[i].z; h += uWA[i].w * (1.0 - smoothstep(4.0 * L, 9.0 * L, dist)) * sin(uWA[i].z * dot(uWA[i].xy, wp.xz) - uWB[i].x * uTime + uWB[i].y); }\n" +
+    " h *= fade; wp.y += h; vH = h; vW = wp.xyz; gl_Position = projectionMatrix * viewMatrix * wp; }";
+  const OCEAN_FS =
+    SKY_GLSL +
+    "uniform vec4 uWA[6]; uniform vec4 uWB[6]; uniform float uTime; uniform float uFoam; uniform float uSeaA; uniform float uIters;\n" +
+    "uniform float uChop; uniform float uWindA; uniform float uFogD; varying vec3 vW; varying float vH;\n" +
+    "float hash1(float n){ return fract(sin(n * 12.9898 + 4.1) * 43758.5453); }\n" +
+    "float hash2(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }\n" +
+    "float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(hash2(i), hash2(i + vec2(1.0, 0.0)), f.x), mix(hash2(i + vec2(0.0, 1.0)), hash2(i + vec2(1.0, 1.0)), f.x), f.y); }\n" +
+    "void main(){\n" +
+    " vec3 V = cameraPosition - vW; float dist = length(V); V /= dist;\n" +
+    " float fade = 1.0 - smoothstep(1500.0, 6000.0, length(vW.xz - cameraPosition.xz));\n" +
+    " float fp = max(max(length(dFdx(vW.xz)), length(dFdy(vW.xz))), 0.001); vec2 g = vec2(0.0); float hS = 0.0;\n" +
+    " for (int i = 0; i < 6; i++) { float ph = uWA[i].z * dot(uWA[i].xy, vW.xz) - uWB[i].x * uTime + uWB[i].y; float aw = uWA[i].w * smoothstep(3.0 * fp, 8.0 * fp, 6.2832 / uWA[i].z); g += aw * uWA[i].z * cos(ph) * uWA[i].xy; hS += aw * sin(ph); }\n" +
+    " g *= fade; hS *= fade;\n" +
+    // wind sea: waves from about 20 m down to 40 cm, sharp crests, slightly bunched, mostly along the wind
+    " float n = uIters;\n" +
+    " vec2 q = vW.xz * 0.314; float w = 1.0, fr = 1.0, tm = 1.75, ws = 0.0, vs = 0.0; vec2 gq = vec2(0.0);\n" +
+    " for (int i = 0; i < 22; i++) {\n" +
+    "  float fi = clamp(n - float(i), 0.0, 1.0) * smoothstep(3.0 * fp, 8.0 * fp, 6.2832 / (0.314 * fr)); if (fi <= 0.001) break;\n" +
+    "  float a = uWindA + (hash1(float(i)) - 0.5) * 2.6; vec2 d = vec2(cos(a), sin(a));\n" +
+    "  float x = dot(d, q) * fr - uTime * tm; float wv = exp(sin(x) - 1.0); float dx = wv * cos(x);\n" +
+    "  q -= d * dx * w * 0.24 * uChop / fr;\n" +
+    "  vs += wv * w * fi; gq += d * dx * fr * w * fi; ws += w * fi;\n" +
+    "  w *= 0.8; fr *= 1.19; tm *= 1.09;\n" +
+    " }\n" +
+    " float dv = ws > 0.05 ? vs / ws : 0.4;\n" +
+    " if (ws > 0.05) g += gq / ws * uSeaA * 0.5 * 0.314 * min(ws, 1.0);\n" +
+    " float far = smoothstep(600.0, 30000.0, dist);\n" +
+    " vec3 N = normalize(vec3(-g.x, 1.0, -g.y)); N = normalize(mix(N, vec3(0.0, 1.0, 0.0), far * 0.8));\n" +
+    " float cosT = max(dot(N, V), 0.14); float fres = 0.02 + 0.98 * pow(1.0 - cosT, 5.0);\n" +
+    " vec3 R = reflect(-V, N); R.y = max(abs(R.y), 0.07); R = normalize(R); vec3 refl = skyCol(R, 0.0, 0.0);\n" +
+    " vec3 deep = vec3(0.004, 0.024, 0.048); vec3 sss = vec3(0.01, 0.085, 0.095);\n" +
+    " float crest = clamp(hS / max(uSeaA, 0.05) * 0.35 + 0.35, 0.0, 1.0) + dv * 0.7;\n" +
+    " float back = pow(max(dot(V, -normalize(vec3(uSunDir.x, 0.0, uSunDir.z))), 0.0), 2.0);\n" +
+    " vec3 water = deep + sss * crest * (0.35 + 0.65 * back) * (1.0 - far);\n" +
+    " vec3 c = mix(water, refl, fres);\n" +
+    " float sd = max(dot(R, uSunDir), 0.0);\n" +
+    // patches of rougher and calmer water, seen from high up: they change the glitter and the shade
+    " float big = vnoise(vW.xz * 0.0011) * 0.6 + vnoise(vW.xz * 0.0047 + 3.1) * 0.4;\n" +
+    " c *= mix(0.9, 1.08, big);\n" +
+    " c += vec3(1.0, 0.93, 0.8) * (pow(sd, mix(1100.0, 90.0, far)) * mix(9.0, 1.6, far) + pow(sd, 40.0) * 0.06) * mix(0.55, 1.35, big);\n" +
+    // streaks of foam and slicks lying along the wind
+    " vec2 wdir = vec2(cos(uWindA), sin(uWindA)); vec2 wq = vec2(dot(vW.xz, wdir), dot(vW.xz, vec2(-wdir.y, wdir.x)));\n" +
+    " float streak = smoothstep(0.6, 0.92, vnoise(vec2(wq.x * 0.012 - uTime * 0.04, wq.y * 0.11))) * smoothstep(0.35, 0.8, vnoise(vW.xz * 0.018 + 7.0));\n" +
+    " c = mix(c, vec3(0.6, 0.68, 0.71), streak * (0.1 + 0.35 * uFoam) * (1.0 - smoothstep(250.0, 4000.0, dist)));\n" +
+    " c += vec3(0.0, 0.03, 0.028) * crest * (1.0 - far);\n" +
+    " float nearK = 1.0 - smoothstep(120.0, 900.0, dist);\n" +
+    " float foam = (smoothstep(0.66, 0.9, dv) + smoothstep(0.75, 1.05, hS / max(uSeaA, 0.05)) * 0.45) * uFoam * nearK;\n" +
+    " c = mix(c, vec3(0.72, 0.78, 0.8), clamp(foam, 0.0, 0.8));\n" +
+    " float thinC = smoothstep(2500.0, 30000.0, cameraPosition.y); float yDip = -V.y + sqrt(2.0 * max(cameraPosition.y, 0.0) / 6.371e6);\n" +
+    " vec3 hz = mix(uFogC, vec3(0.1, 0.19, 0.3), smoothstep(0.0, 0.25, -yDip) * thinC);\n" +
+    " float fg = 1.0 - exp(-(dist * uFogD) * (dist * uFogD)); c = mix(c, hz, clamp(fg, 0.0, 1.0));\n" +
+    " gl_FragColor = vec4(c, 1.0);\n#include <tonemapping_fragment>\n#include <encodings_fragment>\n}";
+  // a disc of rings, close together at the middle and far apart at the edge, that moves with the camera
+  function oceanGeo() {
+    const segs = 180,
+      rings = [0];
+    let r = 1.2;
+    while (r < 90000) {
+      rings.push(r);
+      r *= r < 600 ? 1.045 : 1.11;
+    }
+    const pos = [],
+      idx = [];
+    for (let j = 0; j < rings.length; j++)
+      for (let i = 0; i < segs; i++) {
+        const a = (i / segs) * Math.PI * 2;
+        pos.push(Math.cos(a) * rings[j], 0, Math.sin(a) * rings[j]);
+      }
+    for (let j = 0; j < rings.length - 1; j++)
+      for (let i = 0; i < segs; i++) {
+        const a = j * segs + i,
+          b = j * segs + ((i + 1) % segs),
+          c = (j + 1) * segs + i,
+          d = (j + 1) * segs + ((i + 1) % segs);
+        idx.push(a, b, c, b, d, c);
+      }
+    const g = new T.BufferGeometry();
+    g.setAttribute("position", new T.Float32BufferAttribute(pos, 3));
+    g.setIndex(idx);
+    return g;
+  }
+
+  // ---------------- clouds: camera-facing puffs, lit on top, grey underneath ----------------
+  const CLOUD_VS =
+    "uniform float uClear; attribute vec3 iPos; attribute float iSize; attribute vec3 iData; varying vec2 vUv; varying float vH; varying float vY; varying float vDist; varying float vNear; varying float vSun;\n" +
+    "uniform vec3 uSunDir;\n" +
+    "void main(){ vec4 mv = modelViewMatrix * vec4(iPos, 1.0); float r = iData.z; vec2 cs = vec2(cos(r), sin(r));\n" +
+    " vec2 p = position.xy; p = vec2(p.x * cs.x - p.y * cs.y, p.x * cs.y + p.y * cs.x); mv.xy += p * iSize;\n" +
+    " gl_Position = projectionMatrix * mv; float v = iData.y; vUv = uv * 0.5 + vec2(mod(v, 2.0), floor(v / 2.0)) * 0.5;\n" +
+    " vH = iData.x; vY = position.y; vDist = length(mv.xyz); vNear = smoothstep(iSize * 0.5, iSize * 1.4, vDist) * smoothstep(uClear * 0.55, uClear, vDist);\n" +
+    " vec3 toCam = normalize(cameraPosition - iPos); vSun = pow(max(dot(-toCam, uSunDir), 0.0), 6.0); }";
+  const CLOUD_FS =
+    "uniform sampler2D uMap; uniform vec3 uFogC; uniform float uFogD; uniform float uA; varying vec2 vUv; varying float vH; varying float vY; varying float vDist; varying float vNear; varying float vSun;\n" +
+    "void main(){ float a = texture2D(uMap, vUv).a * uA * vNear; if (a < 0.01) discard;\n" +
+    " float l = clamp(vH * 0.75 + vY * 0.35 + 0.3, 0.0, 1.0);\n" +
+    " vec3 c = mix(vec3(0.42, 0.47, 0.55), vec3(1.05, 1.03, 1.0), l) + vec3(1.0, 0.95, 0.85) * vSun * 0.5 * (1.0 - a * 0.6);\n" +
+    " float fg = 1.0 - exp(-(vDist * uFogD) * (vDist * uFogD)); c = mix(c, uFogC, clamp(fg, 0.0, 1.0)); a *= 1.0 - fg * 0.5;\n" +
+    " gl_FragColor = vec4(c, a);\n#include <tonemapping_fragment>\n#include <encodings_fragment>\n}";
+
+  // ---------------- capsule ----------------
+  // unit capsule: 1 across, 1 tall, its lowest point (the middle of the heat shield) at y = 0
+  const CONE = { y0: 0.11, r0: 0.485, y1: 0.82, r1: 0.17 };
+  function buildCapsule(env) {
+    const g = new T.Group();
+    const shieldPts = [
+      [0, 0],
+      [0.12, 0.004],
+      [0.24, 0.014],
+      [0.34, 0.027],
+      [0.42, 0.041],
+      [0.47, 0.054],
+      [0.495, 0.07],
+      [0.5, 0.085],
+      [0.495, 0.1],
+      [0.485, 0.11],
+    ].map((p) => new T.Vector2(p[0], p[1]));
+    const shellPts = [];
+    for (let k = 0; k <= 20; k++) {
+      const f = k / 20;
+      shellPts.push(new T.Vector2(lerp(CONE.r0, CONE.r1, f), lerp(CONE.y0, CONE.y1, f)));
+    }
+    shellPts.push(new T.Vector2(0.162, 0.836), new T.Vector2(0.155, 0.845), new T.Vector2(0.145, 0.85));
+    const tunPts = [
+      [0.145, 0.85],
+      [0.142, 0.852],
+      [0.136, 0.862],
+      [0.136, 0.945],
+      [0.128, 0.958],
+      [0.1, 0.966],
+      [0.04, 0.968],
+      [0, 0.968],
+    ].map((p) => new T.Vector2(p[0], p[1]));
+    const charU = { value: 0 };
+    const st = shellTex();
+    const shellMat = new T.MeshStandardMaterial({ map: st, metalness: 0.08, roughness: 0.42, envMap: env, envMapIntensity: 0.9, side: T.DoubleSide });
+    const soot = sootTex();
+    shellMat.onBeforeCompile = (sh) => {
+      sh.uniforms.uSoot = { value: soot };
+      sh.uniforms.uChar = charU;
+      sh.fragmentShader =
+        "uniform sampler2D uSoot; uniform float uChar;\n" +
+        sh.fragmentShader.replace("#include <map_fragment>", "#include <map_fragment>\n vec4 sootC = texture2D(uSoot, vUv); diffuseColor.rgb = mix(diffuseColor.rgb, sootC.rgb * 0.9, clamp(sootC.a * uChar * 0.38, 0.0, 0.4));");
+    };
+    const shT = shieldTex();
+    const shieldMat = new T.MeshStandardMaterial({ map: shT, emissiveMap: shT, emissive: new T.Color(0, 0, 0), metalness: 0.0, roughness: 0.95, envMap: env, envMapIntensity: 0.3, side: T.DoubleSide });
+    const tunMat = new T.MeshStandardMaterial({ color: col("#8d949b"), metalness: 0.7, roughness: 0.38, envMap: env, envMapIntensity: 0.9 });
+    const shell = new T.Mesh(new T.LatheGeometry(shellPts, 96), shellMat);
+    const shield = new T.Mesh(new T.LatheGeometry(shieldPts, 96), shieldMat);
+    const tunnel = new T.Mesh(new T.LatheGeometry(tunPts, 48), tunMat);
+    // metal ring at the shoulder, where the heat shield meets the shell
+    const ring = new T.Mesh(new T.TorusGeometry(0.487, 0.011, 10, 96), tunMat);
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = 0.106;
+    g.add(shell, shield, tunnel, ring);
+    // windows on the cone (outward normal of the cone: (cos a, slope, sin a) normalised)
+    const slope = (CONE.r0 - CONE.r1) / (CONE.y1 - CONE.y0);
+    const glass = new T.MeshStandardMaterial({ color: col("#0b141d"), metalness: 0.85, roughness: 0.06, envMap: env, envMapIntensity: 1.6 });
+    const frame = new T.MeshStandardMaterial({ color: col("#3b424a"), metalness: 0.5, roughness: 0.5, envMap: env, envMapIntensity: 0.5 });
+    const onCone = (y, a, obj, lift) => {
+      const r = lerp(CONE.r0, CONE.r1, (y - CONE.y0) / (CONE.y1 - CONE.y0)) + (lift || 0.004);
+      obj.position.set(Math.cos(a) * r, y, Math.sin(a) * r);
+      obj.lookAt(obj.position.x + Math.cos(a), y + slope, obj.position.z + Math.sin(a));
+      g.add(obj);
+    };
+    for (const [y, a, w, h] of [
+      [0.56, Math.PI * 0.5 + 0.2, 0.075, 0.065],
+      [0.56, Math.PI * 0.5 - 0.2, 0.075, 0.065],
+      [0.47, Math.PI * 0.5 + 0.62, 0.06, 0.06],
+      [0.47, Math.PI * 0.5 - 0.62, 0.06, 0.06],
+      [0.44, -Math.PI * 0.5 + 0.86, 0.045, 0.045],
+    ]) {
+      onCone(y, a, new T.Mesh(new T.BoxGeometry(w + 0.018, h + 0.018, 0.008), frame), 0.002);
+      onCone(y, a, new T.Mesh(new T.BoxGeometry(w, h, 0.01), glass), 0.005);
+    }
+    // thrusters: two nozzles in each of the four pods (same places as the pods on the shell texture)
+    const nozM = new T.MeshStandardMaterial({ color: col("#2b3036"), metalness: 0.6, roughness: 0.4, envMap: env, envMapIntensity: 0.6 });
+    for (let k = 0; k < 4; k++) {
+      const phi = (k / 4 + 0.125) * Math.PI * 2;
+      for (const da of [-0.035, 0.035]) {
+        const n = new T.Mesh(new T.CylinderGeometry(0.008, 0.016, 0.03, 10), nozM);
+        const y = 0.7,
+          r = lerp(CONE.r0, CONE.r1, (y - CONE.y0) / (CONE.y1 - CONE.y0)) + 0.012;
+        n.position.set(Math.sin(phi + da) * r, y, Math.cos(phi + da) * r);
+        n.lookAt(n.position.x * 3, y, n.position.z * 3);
+        n.rotateX(Math.PI / 2);
+        g.add(n);
+      }
+    }
+    // side hatch: a raised panel with a handle
+    const hatchM = new T.MeshStandardMaterial({ color: col("#e1e4e7"), roughness: 0.45, metalness: 0.08, envMap: env, envMapIntensity: 0.8 });
+    onCone(0.5, 0, new T.Mesh(new T.BoxGeometry(0.15, 0.24, 0.012), hatchM), 0.004);
+    onCone(0.5, 0.05, new T.Mesh(new T.BoxGeometry(0.03, 0.012, 0.02), frame), 0.012);
+    // handrails beside the hatch, a hatch window, the umbilical connector low on the side
+    onCone(0.5, -0.13, new T.Mesh(new T.BoxGeometry(0.008, 0.11, 0.012), frame), 0.016);
+    onCone(0.5, 0.13, new T.Mesh(new T.BoxGeometry(0.008, 0.11, 0.012), frame), 0.016);
+    onCone(0.535, 0, new T.Mesh(new T.BoxGeometry(0.045, 0.045, 0.01), glass), 0.012);
+    onCone(0.22, Math.PI * 0.75, new T.Mesh(new T.BoxGeometry(0.07, 0.045, 0.025), frame), 0.012);
+    // flotation collar: an orange inflatable tube round the base, fitted by the rescue swimmers (hidden until then)
+    const collarM = new T.MeshStandardMaterial({
+      color: col("#f26a1b"),
+      roughness: 0.62,
+      envMap: env,
+      envMapIntensity: 0.4,
+      map: canvasTex(256, 32, (g2, w, h) => {
+        g2.fillStyle = "#ffffff";
+        g2.fillRect(0, 0, w, h);
+        g2.fillStyle = "rgba(90,40,20,0.5)";
+        for (let i = 0; i < 16; i++) g2.fillRect((i / 16) * w, 0, 4, h);
+      }),
+    });
+    const collar = new T.Group();
+    const tor = new T.Mesh(new T.TorusGeometry(0.47, 0.09, 16, 72), collarM);
+    tor.rotation.x = Math.PI / 2;
+    collar.add(tor);
+    collar.position.y = 0.3;
+    collar.visible = false;
+    g.add(collar);
+    // recovery beacon and two antennas on the top
+    const beaconM = new T.MeshStandardMaterial({ color: col("#ffffff"), emissive: col("#ffffff"), emissiveIntensity: 0, roughness: 0.3 });
+    const beacon = new T.Mesh(new T.SphereGeometry(0.018, 12, 8), beaconM);
+    beacon.position.set(0.1, 0.975, 0.02);
+    g.add(beacon);
+    for (const a of [1.2, 3.6]) {
+      const an = new T.Mesh(new T.CylinderGeometry(0.003, 0.004, 0.09, 6), frame);
+      an.position.set(Math.cos(a) * 0.15, 0.89, Math.sin(a) * 0.15);
+      g.add(an);
+    }
+    // parachute bay round the tunnel: packed main canopies and the drogue mortars, seen once the forward cover is off
+    const packM = new T.MeshStandardMaterial({ color: col("#e8692a"), roughness: 0.85, envMap: env, envMapIntensity: 0.4 });
+    const packW = new T.MeshStandardMaterial({ color: col("#ece9e2"), roughness: 0.85, envMap: env, envMapIntensity: 0.4 });
+    const packs = [];
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + 0.4;
+      const pk = new T.Mesh(new T.CylinderGeometry(0.045, 0.05, 0.07, 16), i % 2 ? packW : packM);
+      pk.position.set(Math.cos(a) * 0.115, 0.875, Math.sin(a) * 0.115);
+      g.add(pk);
+      packs.push(pk);
+    }
+    // forward bay cover: the cone top over the bay; blown off before the drogue (its own group, so it can tumble away)
+    const coverPts = [
+      [0.165, 0.835],
+      [0.15, 0.87],
+      [0.135, 0.93],
+      [0.118, 0.955],
+      [0.07, 0.968],
+      [0, 0.97],
+    ].map((q) => new T.Vector2(q[0], q[1] - 0.9));
+    const coverMesh = new T.Mesh(new T.LatheGeometry(coverPts, 48), shellMat);
+    // uprighting bags: five, round the tunnel, inflate after splashdown
+    const bagMat = new T.MeshStandardMaterial({ color: col("#eeeeea"), roughness: 0.55, envMap: env, envMapIntensity: 0.6 });
+    const bags = [];
+    for (let i = 0; i < 5; i++) {
+      const b = new T.Mesh(new T.SphereGeometry(0.11, 20, 14), bagMat);
+      const a = (i / 5) * Math.PI * 2 + 0.3;
+      b.position.set(Math.cos(a) * 0.19, 0.95, Math.sin(a) * 0.19);
+      b.scale.set(0.001, 0.001, 0.001);
+      b.visible = false;
+      g.add(b);
+      bags.push(b);
+    }
+    // where the three parachute bridles attach (on the top shoulder)
+    const attach = [0, 1, 2].map((i) => {
+      const a = (i / 3) * Math.PI * 2 + 0.5;
+      return new T.Vector3(Math.cos(a) * 0.17, 0.85, Math.sin(a) * 0.17);
+    });
+    return { g, shellMat, shieldMat, bags, attach, charU, coverMesh, packs, beacon, beaconM, collar, mats: [shellMat, shieldMat, tunMat, glass, frame, bagMat, nozM, hatchM, packM, packW, beaconM, collarM] };
+  }
+
+  // ---------------- parachute ----------------
+  // unit canopy: skirt radius 1 at y = 0, apex vent at y = 0.6; 24 gores, orange and white, ringsail slots
+  const GORES = 24;
+  function canopyGeo(cA, cB) {
+    const NJ = 22,
+      SUB = 8,
+      PHI = 1.32,
+      HD = 0.6;
+    const pos = [],
+      cols = [],
+      uvs = [],
+      idx = [];
+    const cO = col(cA || "#ee6a25"),
+      cW = col(cB || "#f3f3ef");
+    let base = 0;
+    for (let gi = 0; gi < GORES; gi++) {
+      const c = gi % 2 ? cW : cO;
+      for (let j = 0; j <= NJ; j++) {
+        const t = 0.07 + (j / NJ) * 0.93;
+        const ph = t * PHI;
+        for (let s = 0; s <= SUB; s++) {
+          const f = s / SUB;
+          const a = ((gi + f) / GORES) * Math.PI * 2;
+          const bulge = Math.sin(Math.PI * f);
+          const r = (Math.sin(ph) / Math.sin(PHI)) * (1 + 0.075 * bulge * Math.sin(Math.PI * Math.min(1, t * 1.15)));
+          const y = (HD * (Math.cos(ph) - Math.cos(PHI))) / (1 - Math.cos(PHI)) + 0.055 * bulge * Math.pow(t, 8);
+          pos.push(Math.cos(a) * r, y, Math.sin(a) * r);
+          const cc = j < 2 ? cW : c;
+          cols.push(cc.r, cc.g, cc.b);
+          uvs.push(f, t);
+        }
+      }
+      for (let j = 0; j < NJ; j++)
+        for (let s = 0; s < SUB; s++) {
+          const a = base + j * (SUB + 1) + s,
+            b = a + 1,
+            cI = a + SUB + 1,
+            d = cI + 1;
+          idx.push(a, cI, b, b, cI, d);
+        }
+      base += (NJ + 1) * (SUB + 1);
+    }
+    const g = new T.BufferGeometry();
+    g.setAttribute("position", new T.Float32BufferAttribute(pos, 3));
+    g.setAttribute("color", new T.Float32BufferAttribute(cols, 3));
+    g.setAttribute("uv", new T.Float32BufferAttribute(uvs, 2));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    return g;
+  }
+  function canopyMat(env, map, wob) {
+    const mat = new T.MeshStandardMaterial({ vertexColors: true, side: T.DoubleSide, roughness: 0.78, metalness: 0, envMap: env, envMapIntensity: 0.5, map: map || null, transparent: true });
+    mat.onBeforeCompile = (sh) => {
+      sh.uniforms.uTime = wob.uTime;
+      sh.uniforms.uWob = wob.uWob;
+      sh.vertexShader =
+        "uniform float uTime; uniform float uWob;\n" +
+        sh.vertexShader.replace(
+          "#include <begin_vertex>",
+          "#include <begin_vertex>\n float wl = (0.6 - position.y) / 0.6; transformed += normal * uWob * wl * wl * (0.01 * sin(uTime * 2.4 + position.x * 5.0 + position.z * 4.0) + 0.005 * sin(uTime * 4.1 - position.z * 7.0));"
+        );
+      // sunlight comes through the fabric: seen from below the canopy glows
+      sh.fragmentShader = sh.fragmentShader.replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\n totalEmissiveRadiance += diffuseColor.rgb * (gl_FrontFacing ? 0.07 : 0.42);");
+    };
+    return mat;
+  }
+  function buildChute(env) {
+    const g = new T.Group(); // origin = where the lines meet; the canopy sits above it
+    const cg = canopyGeo();
+    const wob = { uTime: { value: 0 }, uWob: { value: 0 } };
+    const mat = canopyMat(env, goreTex(), wob);
+    const canopy = new T.Mesh(cg, mat);
+    canopy.position.y = CONF;
+    g.add(canopy);
+    // pressure colours (Air: Pressure): high pressure inside the canopy, low pressure behind it
+    const pmat = new T.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: T.DoubleSide,
+      uniforms: { uA: { value: 0.62 } },
+      vertexShader: "varying float vY; void main(){ vY = position.y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+      fragmentShader:
+        "uniform float uA; varying float vY; void main(){ vec3 c = gl_FrontFacing ? vec3(0.18, 0.42, 1.0) : vec3(1.0, 0.22, 0.12); float k = gl_FrontFacing ? 0.75 + 0.25 * vY / 0.6 : 1.0 - 0.3 * vY / 0.6; gl_FragColor = vec4(c, uA * k); }",
+    });
+    const press = new T.Mesh(cg, pmat);
+    press.position.y = CONF;
+    press.scale.setScalar(1.004);
+    press.visible = false;
+    g.add(press);
+    // suspension lines: skirt seams to the meeting point
+    const lp = [];
+    for (let i = 0; i < GORES; i++) {
+      const a = (i / GORES) * Math.PI * 2;
+      lp.push(Math.cos(a), CONF, Math.sin(a), 0, 0, 0);
+    }
+    const lg = new T.BufferGeometry();
+    lg.setAttribute("position", new T.Float32BufferAttribute(lp, 3));
+    const lineMat = new T.LineBasicMaterial({ color: col("#d8dcdf"), transparent: true, opacity: 0.6 });
+    const lines = new T.LineSegments(lg, lineMat);
+    g.add(lines);
+    return { g, canopy, mat, press, pmat, lines, lineMat, wob, cg };
+  }
+
+  // ---------------- recovery ship, helicopter, crew ----------------
+  // recovery ship: lofted hull (grey topsides, black boot-top, red below the waterline), superstructure, mast and radar,
+  // funnel, lifeboats, a hangar and a flight deck aft, railings. Waterline at y = 0, bow toward +x
+  function buildShip(env) {
+    const g = new T.Group();
+    const M = (c, r, m, ei) => new T.MeshStandardMaterial({ color: col(c), roughness: r, metalness: m || 0, envMap: env, envMapIntensity: ei == null ? 0.5 : ei });
+    const grey = M("#8c959d", 0.6, 0.2),
+      light = M("#a8b0b7", 0.55, 0.15),
+      dgrey = M("#3a4148", 0.75, 0.1, 0.3),
+      glass = M("#121a22", 0.12, 0.6, 1.2),
+      orange = M("#f0701e", 0.6, 0, 0.3),
+      black = M("#1c2025", 0.7, 0.1, 0.2);
+    // ---- hull: cross-sections from the stern (x = -80) to the bow (x = +84) ----
+    const NX = 44;
+    const secs = [];
+    for (let i = 0; i <= NX; i++) {
+      const u = i / NX;
+      const x = -80 + u * 164;
+      const w = 12.5 * (u < 0.1 ? lerp(0.84, 1, smooth(u / 0.1)) : u < 0.6 ? 1 : Math.max(0.015, Math.pow(1 - (u - 0.6) / 0.4, 0.85)));
+      const deckY = 9 + 3.2 * smooth((u - 0.55) / 0.45);
+      const keel = -5.2 + 4.4 * smooth((u - 0.86) / 0.14) + 1.2 * smooth((0.06 - u) / 0.06);
+      const fl = 1 + 0.08 * smooth((u - 0.62) / 0.38);
+      // one side, keel to deck edge; mirrored for the other side
+      const side = [
+        [0, keel],
+        [0.5 * w, keel + 0.25],
+        [0.86 * w, keel + 1.6],
+        [0.98 * w, -1.4],
+        [w, -0.55],
+        [w, 0.45],
+        [w * (0.5 + 0.5 * fl), 4.5],
+        [w * fl, deckY],
+      ];
+      secs.push({ x, side, deckY, w: w * fl });
+    }
+    const NP = secs[0].side.length * 2 - 1;
+    const pos = [];
+    for (const sc of secs) {
+      for (let k = sc.side.length - 1; k >= 1; k--) pos.push(sc.x, sc.side[k][1], -sc.side[k][0]);
+      for (let k = 0; k < sc.side.length; k++) pos.push(sc.x, sc.side[k][1], sc.side[k][0]);
+    }
+    const idx = [];
+    for (let i = 0; i < NX; i++)
+      for (let k = 0; k < NP - 1; k++) {
+        const a = i * NP + k,
+          b = a + 1,
+          c2 = a + NP,
+          d = c2 + 1;
+        idx.push(a, b, c2, b, d, c2);
+      }
+    // transom (stern)
+    const st0 = pos.length / 3;
+    pos.push(secs[0].x, 3, 0);
+    for (let k = 0; k < NP - 1; k++) idx.push(st0, k + 1, k);
+    let hg = new T.BufferGeometry();
+    hg.setAttribute("position", new T.Float32BufferAttribute(pos, 3));
+    hg.setIndex(idx);
+    hg = hg.toNonIndexed();
+    hg.computeVertexNormals();
+    const hp = hg.attributes.position,
+      hc = [];
+    const cGrey = col("#7b858d"),
+      cBoot = col("#1d2125"),
+      cRed = col("#6a2722");
+    for (let f = 0; f < hp.count; f += 3) {
+      const yc = (hp.getY(f) + hp.getY(f + 1) + hp.getY(f + 2)) / 3;
+      const cc = yc < -0.6 ? cRed : yc < 0.5 ? cBoot : cGrey;
+      for (let v = 0; v < 3; v++) hc.push(cc.r, cc.g, cc.b);
+    }
+    hg.setAttribute("color", new T.Float32BufferAttribute(hc, 3));
+    g.add(new T.Mesh(hg, new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.2, envMap: env, envMapIntensity: 0.5, side: T.DoubleSide })));
+    // deck: a strip across the deck edges
+    const dpos = [],
+      didx = [];
+    secs.forEach((sc, i) => {
+      dpos.push(sc.x, sc.deckY + 0.02, -sc.w, sc.x, sc.deckY + 0.02, sc.w);
+      if (i < NX) didx.push(i * 2, i * 2 + 2, i * 2 + 1, i * 2 + 1, i * 2 + 2, i * 2 + 3);
+    });
+    const dg = new T.BufferGeometry();
+    dg.setAttribute("position", new T.Float32BufferAttribute(dpos, 3));
+    dg.setIndex(didx);
+    dg.computeVertexNormals();
+    g.add(new T.Mesh(dg, new T.MeshStandardMaterial({ color: col("#4b5259"), roughness: 0.9, side: T.DoubleSide })));
+    // railings along both deck edges
+    const rl = [];
+    secs.forEach((sc, i) => {
+      if (i >= NX) return;
+      const n2 = secs[i + 1];
+      for (const sg of [-1, 1]) {
+        rl.push(sc.x, sc.deckY + 1.1, sg * sc.w, n2.x, n2.deckY + 1.1, sg * n2.w);
+        if (i % 2 === 0) rl.push(sc.x, sc.deckY, sg * sc.w, sc.x, sc.deckY + 1.1, sg * sc.w);
+      }
+    });
+    const rlg = new T.BufferGeometry();
+    rlg.setAttribute("position", new T.Float32BufferAttribute(rl, 3));
+    g.add(new T.LineSegments(rlg, new T.LineBasicMaterial({ color: col("#c9ced2"), transparent: true, opacity: 0.7 })));
+    const box = (w, h, d, m, x, y, z) => {
+      const b = new T.Mesh(new T.BoxGeometry(w, h, d), m);
+      b.position.set(x, y, z);
+      g.add(b);
+      return b;
+    };
+    // ---- superstructure: three decks, the bridge with a band of windows and wings ----
+    box(52, 7, 20, grey, -6, 12.5, 0);
+    box(36, 6, 17, light, 2, 19, 0);
+    box(16, 4.2, 18, light, 12, 24.1, 0);
+    box(16.2, 1.5, 18.2, glass, 12, 24.6, 0);
+    box(4, 0.6, 26, light, 16, 22.3, 0);
+    for (const z of [-10.06, 10.06]) for (let i = 0; i < 7; i++) box(2.4, 1.2, 0.1, glass, -24 + i * 5.2, 13.2, z);
+    for (const z of [-8.56, 8.56]) for (let i = 0; i < 5; i++) box(2.2, 1.1, 0.1, glass, -11 + i * 5.4, 19.6, z);
+    // mast, yard, radar and a dome
+    const mast = new T.Mesh(new T.CylinderGeometry(0.45, 0.9, 16, 10), dgrey);
+    mast.position.set(6, 34, 0);
+    g.add(mast);
+    box(0.4, 0.4, 12, dgrey, 6, 37, 0);
+    const radar = new T.Group();
+    radar.position.set(6, 42.4, 0);
+    radar.add(new T.Mesh(new T.BoxGeometry(0.8, 1.1, 7.5), dgrey));
+    g.add(radar);
+    const dome = new T.Mesh(new T.SphereGeometry(1.6, 18, 12), light);
+    dome.position.set(14, 28.2, 0);
+    g.add(dome);
+    for (const z of [-5, 5]) {
+      const w_ = new T.Mesh(new T.CylinderGeometry(0.06, 0.08, 8, 5), dgrey);
+      w_.position.set(9, 30, z);
+      g.add(w_);
+    }
+    // funnel, tapered, black top
+    const fun = new T.Mesh(new T.CylinderGeometry(3, 3.8, 8, 16), grey);
+    fun.scale.set(1.4, 1, 1);
+    fun.position.set(-14, 26, 0);
+    g.add(fun);
+    const funTop = new T.Mesh(new T.CylinderGeometry(3.05, 3.05, 1.4, 16), black);
+    funTop.scale.set(1.4, 1, 1);
+    funTop.position.set(-14, 30.4, 0);
+    g.add(funTop);
+    // lifeboats (orange) on both sides
+    for (const z of [-11.2, 11.2])
+      for (const x of [-22, -4]) {
+        const lb = new T.Mesh(new T.SphereGeometry(1, 16, 10), orange);
+        lb.scale.set(4, 1.1, 1.4);
+        lb.position.set(x, 17.2, z);
+        g.add(lb);
+        box(0.3, 2.6, 0.3, dgrey, x - 2.5, 16.6, z * 0.93);
+        box(0.3, 2.6, 0.3, dgrey, x + 2.5, 16.6, z * 0.93);
+      }
+    // hangar and flight deck aft
+    box(17, 7.5, 18, grey, -42, 12.7, 0);
+    box(0.2, 6, 14, dgrey, -50.6, 12.4, 0);
+    const pad = new T.Mesh(new T.PlaneGeometry(22, 22), new T.MeshStandardMaterial({ map: padTex(), roughness: 0.9 }));
+    pad.rotation.x = -Math.PI / 2;
+    pad.position.set(-64, 9.1, 0);
+    g.add(pad);
+    // a boat crane on the starboard side
+    const crane = new T.Mesh(new T.BoxGeometry(14, 0.7, 0.7), M("#e0a21a", 0.6));
+    crane.position.set(-30, 15.5, 9);
+    crane.rotation.z = 0.45;
+    g.add(crane);
+    box(1.2, 6, 1.2, M("#e0a21a", 0.6), -35.5, 12, 9);
+    // crew on the flight deck
+    const crew = new T.Group();
+    const vest = M("#f07a1c", 0.8),
+      navy = M("#24364d", 0.8),
+      skin = M("#c99474", 0.8),
+      helm = M("#e8e8e2", 0.5);
+    for (let i = 0; i < 10; i++) {
+      const m = new T.Group();
+      const legs = new T.Mesh(new T.CylinderGeometry(0.22, 0.2, 0.9, 8), navy);
+      legs.position.y = 0.45;
+      const body = new T.Mesh(new T.CylinderGeometry(0.27, 0.24, 0.75, 8), i % 3 ? vest : navy);
+      body.position.y = 1.25;
+      const head = new T.Mesh(new T.SphereGeometry(0.15, 10, 8), skin);
+      head.position.y = 1.78;
+      const hat = new T.Mesh(new T.SphereGeometry(0.17, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), helm);
+      hat.position.y = 1.82;
+      m.add(legs, body, head, hat);
+      m.position.set(-70 + (i % 5) * 3.5 + rnd(), 9.1, (i < 5 ? 8.5 : -8.5) + rnd() * 0.6);
+      crew.add(m);
+    }
+    g.add(crew);
+    // white water along the hull
+    const wake = new T.Mesh(new T.PlaneGeometry(190, 36), new T.MeshBasicMaterial({ map: foamTex(false), transparent: true, opacity: 0.3, depthWrite: false }));
+    wake.rotation.x = -Math.PI / 2;
+    wake.position.set(-4, 0.25, 0);
+    g.add(wake);
+    // navigation lights
+    const navL = (c, x, y, z) => {
+      const l = new T.Mesh(new T.SphereGeometry(0.35, 8, 6), new T.MeshBasicMaterial({ color: col(c) }));
+      l.position.set(x, y, z);
+      g.add(l);
+    };
+    navL("#ff3030", 14, 24, -13);
+    navL("#30ff60", 14, 24, 13);
+    navL("#ffffff", 6, 42.9, 0);
+    // portholes along the hull, deck cargo forward, a flag aft, extra whip antennas on the bridge
+    const portM = M("#141a20", 0.2, 0.5, 0.8);
+    const portG = new T.CircleGeometry(0.38, 12);
+    for (const sg of [-1, 1])
+      for (let x = -52; x <= 22; x += 4.6) {
+        const pm = new T.Mesh(portG, portM);
+        pm.position.set(x, 6, sg * 12.53);
+        if (sg < 0) pm.rotation.y = Math.PI;
+        g.add(pm);
+      }
+    const cargoC = ["#1f6fa8", "#b8432f", "#d9a21f", "#3f7a4a"];
+    for (let i = 0; i < 4; i++) box(6, 2.6, 2.5, M(cargoC[i], 0.7), 36 + (i % 2) * 6.6, 11.5, i < 2 ? -3 : 3);
+    const pole = new T.Mesh(new T.CylinderGeometry(0.06, 0.06, 5, 6), dgrey);
+    pole.position.set(-79, 11.5, 0);
+    g.add(pole);
+    const flag = new T.Mesh(new T.PlaneGeometry(2, 1.3), new T.MeshStandardMaterial({ color: col("#24467a"), roughness: 0.8, side: T.DoubleSide }));
+    flag.position.set(-80, 13.3, 0);
+    g.add(flag);
+    for (const z of [-7, 7]) {
+      const wa = new T.Mesh(new T.CylinderGeometry(0.04, 0.06, 6, 5), dgrey);
+      wa.position.set(18, 29, z);
+      g.add(wa);
+    }
+    return { g, crew, radar };
+  }
+  // small rigid-hull inflatable boat for the recovery swimmers: grey hull, dark tubes, a console, three crew. Bow toward +x
+  function buildBoat(env) {
+    const g = new T.Group();
+    const M = (c, r) => new T.MeshStandardMaterial({ color: col(c), roughness: r, envMap: env, envMapIntensity: 0.4 });
+    const tubeM = M("#2c3237", 0.7),
+      hullM = M("#8b949b", 0.6),
+      vest = M("#f07a1c", 0.8),
+      helm = M("#222a33", 0.5);
+    const hull = new T.Mesh(new T.BoxGeometry(6.4, 0.7, 2.2), hullM);
+    hull.position.y = 0.15;
+    g.add(hull);
+    for (const z of [-1.15, 1.15]) {
+      const tb = new T.Mesh(new T.CylinderGeometry(0.32, 0.32, 6.2, 12), tubeM);
+      tb.rotation.z = Math.PI / 2;
+      tb.position.set(0, 0.5, z);
+      g.add(tb);
+    }
+    const bow = new T.Mesh(new T.SphereGeometry(1.15, 14, 8, 0, Math.PI), tubeM);
+    bow.scale.set(1, 0.3, 1);
+    bow.rotation.y = -Math.PI / 2;
+    bow.position.set(3.1, 0.5, 0);
+    g.add(bow);
+    const con = new T.Mesh(new T.BoxGeometry(0.9, 0.9, 0.8), M("#3d454c", 0.6));
+    con.position.set(-0.2, 0.95, 0);
+    g.add(con);
+    for (let i = 0; i < 3; i++) {
+      const b = new T.Mesh(new T.CylinderGeometry(0.24, 0.22, 0.8, 8), vest);
+      b.position.set(-1.3 + i * 1.2, 1.05, i === 1 ? 0.5 : -0.4);
+      const h = new T.Mesh(new T.SphereGeometry(0.17, 10, 8), helm);
+      h.position.set(b.position.x, 1.6, b.position.z);
+      g.add(b, h);
+    }
+    const wake = new T.Mesh(new T.PlaneGeometry(14, 5), new T.MeshBasicMaterial({ map: foamTex(false), transparent: true, opacity: 0, depthWrite: false }));
+    wake.rotation.x = -Math.PI / 2;
+    wake.position.set(-8, 0.1, 0);
+    g.add(wake);
+    return { g, wake };
+  }
+  // navy recovery helicopter: lathed fuselage, glazed cockpit, tapered tail boom, fin and stabiliser, four-blade main and tail
+  // rotors, engine housing, wheels, navigation lights and a red anti-collision strobe. Nose toward +x
+  function buildHeli(env) {
+    const g = new T.Group();
+    const M = (c, r, m, ei) => new T.MeshStandardMaterial({ color: col(c), roughness: r, metalness: m || 0, envMap: env, envMapIntensity: ei == null ? 0.6 : ei });
+    const paint = M("#77828c", 0.5, 0.25),
+      dark = M("#2c3238", 0.6, 0.2, 0.3),
+      glass = M("#101820", 0.08, 0.7, 1.4),
+      stripe = M("#e06a22", 0.5);
+    const prof = [
+      [0, 3.5],
+      [0.55, 3.25],
+      [0.95, 2.75],
+      [1.3, 1.9],
+      [1.45, 0.6],
+      [1.45, -1.2],
+      [1.3, -2.4],
+      [0.9, -3.3],
+      [0.55, -3.7],
+      [0, -3.75],
+    ].map((q) => new T.Vector2(q[0], q[1]));
+    const body = new T.Mesh(new T.LatheGeometry(prof, 32), paint);
+    body.rotation.z = -Math.PI / 2;
+    body.scale.set(1, 1, 0.82);
+    g.add(body);
+    // cockpit glazing on the nose, a cabin window and the sliding door
+    const glaze = new T.Mesh(new T.SphereGeometry(1.05, 20, 12, 0, Math.PI, 0, Math.PI / 2), glass);
+    glaze.rotation.set(0, -Math.PI / 2, 0);
+    glaze.scale.set(1.45, 0.95, 0.82);
+    glaze.position.set(2.35, 0.2, 0);
+    g.add(glaze);
+    // sliding cabin doors: the right one (+z) is slid back and open, with a crewman sitting in the doorway
+    for (const z of [-1.2, 1.2]) {
+      const dx = z > 0 ? -1.7 : 0.2,
+        dz = z > 0 ? z * 1.04 : z;
+      const door = new T.Mesh(new T.BoxGeometry(1.9, 1.5, 0.05), dark);
+      door.position.set(dx, 0, dz);
+      g.add(door);
+      const win = new T.Mesh(new T.BoxGeometry(0.8, 0.55, 0.06), glass);
+      win.position.set(dx, 0.35, dz * 1.01);
+      g.add(win);
+    }
+    const hole = new T.Mesh(new T.BoxGeometry(1.8, 1.4, 0.04), M("#07090b", 0.95, 0, 0.05));
+    hole.position.set(0.2, -0.02, 1.2);
+    g.add(hole);
+    const crewM = M("#2f4a35", 0.8, 0, 0.3),
+      helmM = M("#e9e9e4", 0.4, 0.1, 0.5);
+    const cb = new T.Mesh(new T.CylinderGeometry(0.2, 0.18, 0.6, 8), crewM);
+    cb.position.set(0.4, -0.25, 0.95);
+    const ch = new T.Mesh(new T.SphereGeometry(0.15, 10, 8), helmM);
+    ch.position.set(0.4, 0.17, 0.95);
+    const cl = new T.Mesh(new T.CylinderGeometry(0.07, 0.07, 0.6, 6), crewM);
+    cl.rotation.x = Math.PI / 2.4;
+    cl.position.set(0.4, -0.55, 1.3);
+    g.add(cb, ch, cl);
+    // rescue hoist above the door
+    const hoist = new T.Mesh(new T.BoxGeometry(0.16, 0.16, 0.95), dark);
+    hoist.position.set(0.9, 1.05, 1.5);
+    g.add(hoist);
+    const hk = new T.Mesh(new T.CylinderGeometry(0.015, 0.015, 0.7, 4), dark);
+    hk.position.set(0.9, 0.7, 1.95);
+    g.add(hk);
+    // searchlight under the nose
+    const sl = new T.Mesh(new T.CylinderGeometry(0.12, 0.16, 0.22, 12), new T.MeshStandardMaterial({ color: col("#ffffff"), emissive: col("#fff4d8"), emissiveIntensity: 1.5 }));
+    sl.position.set(2.5, -1.25, 0);
+    g.add(sl);
+    // engine housing and exhausts
+    const eng = new T.Mesh(new T.BoxGeometry(3.2, 0.9, 1.6), paint);
+    eng.position.set(-0.3, 1.55, 0);
+    g.add(eng);
+    for (const z of [-0.85, 0.85]) {
+      const ex = new T.Mesh(new T.CylinderGeometry(0.22, 0.25, 0.6, 10), dark);
+      ex.rotation.z = Math.PI / 2;
+      ex.position.set(-1.9, 1.55, z);
+      g.add(ex);
+    }
+    // tail boom, fin, stabiliser
+    const boom = new T.Mesh(new T.CylinderGeometry(0.28, 0.62, 7.6, 14), paint);
+    boom.rotation.z = Math.PI / 2;
+    boom.position.set(-7.2, 0.55, 0);
+    g.add(boom);
+    const fin = new T.Mesh(new T.BoxGeometry(1.5, 2.8, 0.18), paint);
+    fin.position.set(-11.1, 1.7, 0);
+    fin.rotation.z = -0.3;
+    g.add(fin);
+    const stab = new T.Mesh(new T.BoxGeometry(1.1, 0.1, 3.4), paint);
+    stab.position.set(-10.6, 0.7, 0);
+    g.add(stab);
+    const band = new T.Mesh(new T.CylinderGeometry(0.42, 0.45, 0.5, 14), stripe);
+    band.rotation.z = Math.PI / 2;
+    band.position.set(-9.4, 0.55, 0);
+    g.add(band);
+    // main rotor: hub, four blades, a faint blur disc
+    const hub = new T.Mesh(new T.CylinderGeometry(0.3, 0.45, 0.7, 12), dark);
+    hub.position.y = 2.25;
+    g.add(hub);
+    const rotor = new T.Group();
+    const bladeM = M("#1d2126", 0.6, 0.1, 0.3);
+    for (let i = 0; i < 4; i++) {
+      const b = new T.Mesh(new T.BoxGeometry(7.8, 0.06, 0.48), bladeM);
+      b.position.x = 3.9;
+      const arm = new T.Group();
+      arm.rotation.y = (i * Math.PI) / 2;
+      arm.add(b);
+      rotor.add(arm);
+    }
+    rotor.position.y = 2.6;
+    g.add(rotor);
+    const disc = new T.Mesh(new T.CircleGeometry(8, 48), new T.MeshBasicMaterial({ map: rotorTex(), transparent: true, opacity: 0.55, depthWrite: false, side: T.DoubleSide }));
+    disc.rotation.x = -Math.PI / 2;
+    disc.position.y = 2.62;
+    g.add(disc);
+    // tail rotor on the fin's left side
+    const tail = new T.Group();
+    for (let i = 0; i < 4; i++) {
+      const b = new T.Mesh(new T.BoxGeometry(0.16, 1.5, 0.04), bladeM);
+      b.position.y = 0.75;
+      const arm = new T.Group();
+      arm.rotation.z = (i * Math.PI) / 2;
+      arm.add(b);
+      tail.add(arm);
+    }
+    tail.position.set(-11.4, 2.3, -0.3);
+    g.add(tail);
+    // wheels
+    const wheel = (x, z, r) => {
+      const w = new T.Mesh(new T.CylinderGeometry(r, r, 0.25, 14), dark);
+      w.rotation.x = Math.PI / 2;
+      w.position.set(x, -1.55, z);
+      g.add(w);
+      const st = new T.Mesh(new T.BoxGeometry(0.12, 0.8, 0.12), dark);
+      st.position.set(x, -1.1, z * 0.9);
+      g.add(st);
+    };
+    wheel(-0.6, -1.25, 0.34);
+    wheel(-0.6, 1.25, 0.34);
+    wheel(-8.6, 0, 0.2);
+    // lights: red left, green right, a red strobe on top
+    const L = (c, x, y, z) => {
+      const l = new T.Mesh(new T.SphereGeometry(0.1, 8, 6), new T.MeshBasicMaterial({ color: col(c) }));
+      l.position.set(x, y, z);
+      g.add(l);
+      return l;
+    };
+    L("#ff3030", 0, 0.4, -1.3);
+    L("#30ff60", 0, 0.4, 1.3);
+    const strobe = L("#ff2020", -2, 2.1, 0);
+    return { g, rotor, tail, strobe };
+  }
+
+  // rescue swimmer: black wetsuit and hood, mask, orange vest, yellow fins. Origin at the hips, face toward +z
+  function buildSwimmer(env) {
+    const g = new T.Group();
+    const M = (c, r) => new T.MeshStandardMaterial({ color: col(c), roughness: r, envMap: env, envMapIntensity: 0.4 });
+    const suit = M("#15191e", 0.5),
+      skin = M("#c99474", 0.8),
+      fin = M("#f2c21a", 0.6),
+      mask = M("#0d1116", 0.15),
+      vest = M("#f07a1c", 0.7);
+    const torso = new T.Mesh(new T.CylinderGeometry(0.17, 0.15, 0.62, 10), suit);
+    torso.position.y = 0.33;
+    const vs = new T.Mesh(new T.CylinderGeometry(0.185, 0.175, 0.3, 10), vest);
+    vs.position.y = 0.45;
+    const head = new T.Mesh(new T.SphereGeometry(0.12, 12, 10), suit);
+    head.position.y = 0.8;
+    const mk = new T.Mesh(new T.BoxGeometry(0.16, 0.07, 0.06), mask);
+    mk.position.set(0, 0.82, 0.1);
+    g.add(torso, vs, head, mk);
+    const limb = (x, y, len, r0, r1, m, endM, endGeo, endY) => {
+      const pv = new T.Group();
+      pv.position.set(x, y, 0);
+      const l = new T.Mesh(new T.CylinderGeometry(r0, r1, len, 8), m);
+      l.position.y = -len / 2;
+      pv.add(l);
+      const e = new T.Mesh(endGeo, endM);
+      e.position.set(0, endY, endGeo.type === "BoxGeometry" ? 0.1 : 0);
+      pv.add(e);
+      g.add(pv);
+      return pv;
+    };
+    const armL = limb(-0.22, 0.6, 0.6, 0.05, 0.045, suit, skin, new T.SphereGeometry(0.05, 8, 6), -0.62);
+    const armR = limb(0.22, 0.6, 0.6, 0.05, 0.045, suit, skin, new T.SphereGeometry(0.05, 8, 6), -0.62);
+    const legL = limb(-0.09, 0.03, 0.85, 0.075, 0.06, suit, fin, new T.BoxGeometry(0.16, 0.02, 0.34), -0.88);
+    const legR = limb(0.09, 0.03, 0.85, 0.075, 0.06, suit, fin, new T.BoxGeometry(0.16, 0.02, 0.34), -0.88);
+    g.visible = false;
+    return { g, armL, armR, legL, legR };
+  }
+
+  // ---------------- line sets that fade along their length ----------------
+  function fadeLines(n, colHex) {
+    const g = new T.BufferGeometry();
+    g.setAttribute("position", new T.BufferAttribute(new Float32Array(n * 6), 3));
+    const a = new Float32Array(n * 2);
+    for (let i = 0; i < n; i++) {
+      a[i * 2] = 0;
+      a[i * 2 + 1] = 1;
+    }
+    g.setAttribute("aT", new T.BufferAttribute(a, 1));
+    const m = new T.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      uniforms: { uCol: { value: col(colHex) }, uA: { value: 0.7 } },
+      vertexShader: "attribute float aT; varying float vT; void main(){ vT = aT; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+      fragmentShader: "uniform vec3 uCol; uniform float uA; varying float vT; void main(){ gl_FragColor = vec4(uCol, uA * vT); }",
+    });
+    const l = new T.LineSegments(g, m);
+    l.frustumCulled = false;
+    return l;
+  }
+
+  // ===================================================================================================
+  function create(host, hooks) {
+    seed = 11;
+    const scene = new T.Scene();
+    const renderer = new T.WebGLRenderer({ antialias: true, alpha: false, powerPreference: "high-performance" });
+    const pxBase = Math.min(window.devicePixelRatio || 1, 2);
+    renderer.setPixelRatio(pxBase);
+    renderer.outputEncoding = T.sRGBEncoding;
+    renderer.toneMapping = T.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.0;
+    const gl = renderer.domElement;
+    gl.className = "sc3d-gl";
+    host.appendChild(gl);
+    const ov = document.createElement("canvas");
+    ov.className = "sc3d-ov";
+    host.appendChild(ov);
+    const og = ov.getContext("2d");
+
+    const cam = new T.PerspectiveCamera(45, 2, 0.2, 200000);
+    scene.fog = new T.FogExp2(FOG.clone(), FOG_D);
+
+    // ---- sky ----
+    const skyU = { uSunDir: { value: SUN }, uFogC: { value: FOG }, uAlt: { value: 0 } };
+    const skyMat = new T.ShaderMaterial({
+      uniforms: skyU,
+      side: T.BackSide,
+      depthWrite: false,
+      vertexShader: "varying vec3 vD; void main(){ vD = normalize(position); vec4 p = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position = p.xyww; }",
+      fragmentShader:
+        SKY_GLSL +
+        "uniform float uAlt; varying vec3 vD; void main(){ vec3 d = normalize(vD); vec3 c = skyCol(d, uAlt, 1.0);" +
+        // stars show through the thin air high up
+        " vec3 cell = floor(d * 380.0); float h = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453);" +
+        " c += vec3(0.85, 0.9, 1.0) * step(0.9972, h) * smoothstep(9000.0, 21000.0, uAlt) * step(0.03, d.y) * (0.4 + 0.6 * fract(h * 97.0));" +
+        " gl_FragColor = vec4(c, 1.0);\n#include <tonemapping_fragment>\n#include <encodings_fragment>\n}",
+    });
+    const sky = new T.Mesh(new T.SphereGeometry(1000, 48, 24), skyMat);
+    sky.renderOrder = -2;
+    sky.frustumCulled = false;
+    scene.add(sky);
+
+    // ---- light, and an environment map (sky above, dark sea below) for the metal and the fabric ----
+    scene.add(new T.HemisphereLight(col("#cfe2f4"), col("#0d3346"), 0.5));
+    const sun = new T.DirectionalLight(col("#fff2df"), 2.2);
+    sun.position.copy(SUN).multiplyScalar(100);
+    scene.add(sun);
+    let env = null;
+    // painted sky (haze, blue, deep blue overhead, a glow round the sun) over a dark sea, blurred for each roughness
+    const makeEnv = () => {
+      const lin = (c) => Math.round(255 * Math.pow(clamp(c, 0, 1), 1 / 2.2));
+      const mixc = (p, q, k) => [lerp(p[0], q[0], k), lerp(p[1], q[1], k), lerp(p[2], q[2], k)];
+      const FOGa = [FOG.r, FOG.g, FOG.b],
+        MID = [0.22, 0.44, 0.8],
+        ZEN = [0.07, 0.2, 0.58],
+        SEA = [0.012, 0.05, 0.08];
+      const tex = canvasTex(512, 256, (g, w, h) => {
+        for (let y = 0; y < h; y++) {
+          const sy = Math.sin((0.5 - (y + 0.5) / h) * Math.PI);
+          const c = sy >= 0 ? mixc(mixc(FOGa, MID, smooth(sy / 0.2)), ZEN, smooth((sy - 0.12) / 0.83)) : mixc(FOGa, SEA, smooth(-sy / 0.2));
+          g.fillStyle = `rgb(${lin(c[0])},${lin(c[1])},${lin(c[2])})`;
+          g.fillRect(0, y, w, 1);
+        }
+        const su = Math.atan2(SUN.z, SUN.x) / (2 * Math.PI) + 0.5,
+          sv = Math.asin(SUN.y) / Math.PI + 0.5;
+        const x = su * w,
+          yy = (1 - sv) * h;
+        for (const dx of [-w, 0, w]) {
+          const gr = g.createRadialGradient(x + dx, yy, 0, x + dx, yy, h * 0.3);
+          gr.addColorStop(0, "rgba(255,250,235,1)");
+          gr.addColorStop(0.15, "rgba(255,240,215,0.55)");
+          gr.addColorStop(1, "rgba(255,240,215,0)");
+          g.fillStyle = gr;
+          g.fillRect(0, 0, w, h);
+        }
+      });
+      tex.mapping = T.EquirectangularReflectionMapping;
+      const pm = new T.PMREMGenerator(renderer);
+      const rt = pm.fromEquirectangular(tex);
+      pm.dispose();
+      tex.dispose();
+      return rt.texture;
+    };
+    env = makeEnv();
+
+    // ---- ocean ----
+    const oceanU = {
+      uSunDir: { value: SUN },
+      uFogC: { value: FOG },
+      uWA: { value: [0, 1, 2, 3, 4, 5].map(() => new T.Vector4()) },
+      uWB: { value: [0, 1, 2, 3, 4, 5].map(() => new T.Vector4()) },
+      uTime: { value: 0 },
+      uFoam: { value: 0 },
+      uSeaA: { value: 0.4 },
+      uIters: { value: 20 },
+      uChop: { value: 0.6 },
+      uWindA: { value: 0 },
+      uFogD: { value: FOG_D },
+    };
+    const ocean = new T.Mesh(oceanGeo(), new T.ShaderMaterial({ uniforms: oceanU, vertexShader: OCEAN_VS, fragmentShader: OCEAN_FS, extensions: { derivatives: true } }));
+    ocean.frustumCulled = false;
+    scene.add(ocean);
+
+    // ---- clouds: fair-weather cumulus (flat grey bases about 1.2 km up, lit tops), a few near the descent; high cirrus ----
+    const cloudPuffs = []; // {x,y,z,s,h,v,r}
+    for (let i = 0; i < 80; i++) {
+      let cx, cz;
+      do {
+        const a = rnd() * Math.PI * 2,
+          r = 700 + Math.pow(rnd(), 0.8) * 15000;
+        cx = Math.cos(a) * r;
+        cz = Math.sin(a) * r;
+      } while (Math.abs(cz) < 420 && cx > -2600 && cx < 2600);
+      const base = 1150 + rnd() * 220;
+      const wd = 280 + rnd() * 700,
+        ht = wd * (0.45 + rnd() * 0.35);
+      const n = Math.round(10 + wd / 45);
+      for (let k = 0; k < n; k++) {
+        const a = rnd() * Math.PI * 2,
+          rr = Math.sqrt(rnd());
+        const hy = Math.pow(rnd(), 0.8) * (1 - rr * rr * 0.75);
+        const s = (0.55 + rnd() * 0.5) * wd * 0.42 * (1 - hy * 0.35);
+        cloudPuffs.push({ x: cx + Math.cos(a) * rr * wd * 0.5, y: base + s * 0.28 + hy * ht, z: cz + Math.sin(a) * rr * wd * 0.32, s, h: hy, v: Math.floor(rnd() * 4), r: rnd() * 6.28 });
+      }
+    }
+    const NC = cloudPuffs.length;
+    const cg = new T.InstancedBufferGeometry().copy(new T.PlaneGeometry(1, 1));
+    const ciPos = new Float32Array(NC * 3),
+      ciSize = new Float32Array(NC),
+      ciData = new Float32Array(NC * 3);
+    cg.setAttribute("iPos", new T.InstancedBufferAttribute(ciPos, 3));
+    cg.setAttribute("iSize", new T.InstancedBufferAttribute(ciSize, 1));
+    cg.setAttribute("iData", new T.InstancedBufferAttribute(ciData, 3));
+    cg.instanceCount = NC;
+    const cloudU = { uMap: { value: puffAtlas() }, uSunDir: { value: SUN }, uFogC: { value: FOG }, uFogD: { value: FOG_D }, uA: { value: 0.9 }, uClear: { value: 0 } };
+    const clouds = new T.Mesh(cg, new T.ShaderMaterial({ uniforms: cloudU, vertexShader: CLOUD_VS, fragmentShader: CLOUD_FS, transparent: true, depthWrite: false }));
+    clouds.frustumCulled = false;
+    scene.add(clouds);
+    const cOrder = cloudPuffs.map((p, i) => i);
+    const cDist = new Float32Array(NC);
+    let cloudN = NC,
+      cloudSortAt = -1e9;
+    const cloudSortPos = new T.Vector3(1e9, 0, 0);
+    function sortClouds(force) {
+      if (!force && cam.position.distanceTo(cloudSortPos) < 40) return;
+      cloudSortPos.copy(cam.position);
+      for (let i = 0; i < NC; i++) {
+        const p = cloudPuffs[i];
+        cDist[i] = (p.x - cam.position.x) ** 2 + (p.y - cam.position.y) ** 2 + (p.z - cam.position.z) ** 2;
+      }
+      cOrder.sort((a, b) => cDist[b] - cDist[a]);
+      let j = 0;
+      for (let k = 0; k < NC; k++) {
+        const i = cOrder[k];
+        if (cloudN < NC && i % 2) continue;
+        const p = cloudPuffs[i];
+        ciPos[j * 3] = p.x;
+        ciPos[j * 3 + 1] = p.y;
+        ciPos[j * 3 + 2] = p.z;
+        ciSize[j] = p.s;
+        ciData[j * 3] = p.h;
+        ciData[j * 3 + 1] = p.v;
+        ciData[j * 3 + 2] = p.r;
+        j++;
+      }
+      cg.instanceCount = j;
+      cg.attributes.iPos.needsUpdate = cg.attributes.iSize.needsUpdate = cg.attributes.iData.needsUpdate = true;
+    }
+    const cirT = cirrusTex();
+    cirT.wrapS = cirT.wrapT = T.RepeatWrapping;
+    cirT.repeat.set(7, 7);
+    const cirrus = new T.Mesh(new T.PlaneGeometry(140000, 140000), new T.MeshBasicMaterial({ map: cirT, transparent: true, opacity: 0.5, depthWrite: false, side: T.DoubleSide, color: col("#f4f8ff") }));
+    cirrus.rotation.x = -Math.PI / 2;
+    cirrus.position.y = 9500;
+    scene.add(cirrus);
+
+    // ---- recovery zone, ship, helicopter ----
+    const zone = new T.Group();
+    scene.add(zone);
+    let zoneR = 700;
+    const ringMat = new T.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.4, depthWrite: false, depthTest: false, fog: false });
+    const ring = new T.Mesh(new T.RingGeometry(0.99, 1.01, 180), ringMat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 1;
+    ring.renderOrder = 2;
+    zone.add(ring);
+    const buoyG = new T.CylinderGeometry(0.55, 0.85, 2.0, 12);
+    const buoyM = new T.MeshStandardMaterial({ color: col("#f26a1b"), roughness: 0.55, emissive: col("#5a1a00"), emissiveIntensity: 0.25 });
+    const NB = 48;
+    const buoys = new T.InstancedMesh(buoyG, buoyM, NB);
+    buoys.frustumCulled = false;
+    scene.add(buoys);
+    const ship = buildShip(env);
+    scene.add(ship.g);
+    const heli = buildHeli(env);
+    scene.add(heli.g);
+    const heliS = { p: new T.Vector3(), yaw: 0, ang: 0, init: false };
+    // two recovery boats: wait beside the ship, then run out to the capsule after splashdown
+    const boats = [0, 1].map((i) => {
+      const b = buildBoat(env);
+      scene.add(b.g);
+      return Object.assign(b, { p: new T.Vector3(), yaw: 0, i, init: false });
+    });
+    // two rescue swimmers, carried in the helicopter
+    const swimmers = [0, 1].map((i) => {
+      const w = buildSwimmer(env);
+      scene.add(w.g);
+      return Object.assign(w, { p: new T.Vector3(), vy: 0, st: "in", at: 0, i });
+    });
+    const _sx = new T.Vector3(),
+      _sy = new T.Vector3(),
+      _sz = new T.Vector3(0, -1, 0),
+      _sm = new T.Matrix4();
+
+    // ---- capsule, chute, bridles and riser ----
+    const C = buildCapsule(env);
+    const capG = new T.Group();
+    capG.add(C.g);
+    scene.add(capG);
+    const H = buildChute(env);
+    scene.add(H.g);
+    // forward bay cover (its own group in the capsule's frame, in metres, so it can tumble away)
+    const coverG = new T.Group();
+    coverG.add(C.coverMesh);
+    capG.add(coverG);
+
+    const rigG = new T.BufferGeometry();
+    rigG.setAttribute("position", new T.BufferAttribute(new Float32Array(8 * 3), 3));
+    const rig = new T.LineSegments(rigG, H.lineMat);
+    rig.frustumCulled = false;
+    scene.add(rig);
+    const slack = fadeLines(4, "#e9edf1");
+    slack.material.uniforms.uA.value = 0.8;
+    scene.add(slack);
+    // the small drogue that steadies the capsule before the main opens (looks only)
+    const drogueWob = { uTime: { value: 0 }, uWob: { value: 1 } };
+    const drogueMat = canopyMat(env, ribbonTex(), drogueWob);
+    // the drogue is small and usually seen on its shaded side: more light through the fabric so it reads orange and white
+    const dOb = drogueMat.onBeforeCompile;
+    drogueMat.onBeforeCompile = (sh) => {
+      dOb(sh);
+      sh.fragmentShader = sh.fragmentShader.replace("gl_FrontFacing ? 0.07 : 0.42", "gl_FrontFacing ? 0.34 : 0.5");
+    };
+    const drogue = new T.Mesh(canopyGeo("#ee6a25", "#f3f3ef"), drogueMat);
+    scene.add(drogue);
+    // the drogue's own suspension lines, skirt to a meeting point below it (in its unit frame)
+    const dlP = [];
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      dlP.push(Math.cos(a), 0, Math.sin(a), 0, -1.6, 0);
+    }
+    const dlG = new T.BufferGeometry();
+    dlG.setAttribute("position", new T.Float32BufferAttribute(dlP, 3));
+    const dlMat = new T.LineBasicMaterial({ color: col("#d8dcdf"), transparent: true, opacity: 0.75 });
+    drogue.add(new T.LineSegments(dlG, dlMat));
+    const drLineG = new T.BufferGeometry();
+    drLineG.setAttribute("position", new T.BufferAttribute(new Float32Array(6), 3));
+    const drLine = new T.Line(drLineG, new T.LineBasicMaterial({ color: col("#8f989f"), transparent: true, opacity: 0.9 }));
+    drLine.frustumCulled = false;
+    scene.add(drLine);
+
+    // ---- re-entry: plasma round the heat shield, the glow, and a trail (glowing, then smoke) ----
+    const sheathMat = new T.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: T.AdditiveBlending,
+      side: T.DoubleSide,
+      uniforms: { uA: { value: 0 }, uT: { value: 0 } },
+      vertexShader: "varying vec3 vN; varying vec3 vV; varying float vY; void main(){ vY = position.y; vec4 mv = modelViewMatrix * vec4(position, 1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }",
+      fragmentShader:
+        "uniform float uA; uniform float uT; varying vec3 vN; varying vec3 vV; varying float vY; void main(){ float f = 1.0 - abs(dot(vN, vV)); float fl = 0.8 + 0.2 * sin(vY * 30.0 - uT * 40.0);" +
+        " vec3 c = mix(vec3(1.0, 0.5, 0.3), vec3(1.0, 0.25, 0.4), f); float a = (0.25 + 0.75 * pow(f, 1.5)) * fl * uA; gl_FragColor = vec4(c * a, a);\n#include <tonemapping_fragment>\n#include <encodings_fragment>\n}",
+    });
+    // a bowl just ahead of the heat shield, opening backwards (unit capsule coordinates)
+    const shPts = [];
+    for (let k = 0; k <= 16; k++) {
+      const f = k / 16;
+      shPts.push(new T.Vector2(0.62 * Math.sin(f * 1.45), -0.1 + 0.62 * (1 - Math.cos(f * 1.45)) * 0.9));
+    }
+    const sheath = new T.Mesh(new T.LatheGeometry(shPts, 40), sheathMat);
+    C.g.add(sheath);
+    const glowT = blobTex();
+    const glow = new T.Sprite(new T.SpriteMaterial({ map: glowT, color: col("#ff8a4a"), transparent: true, depthWrite: false, fog: false, blending: T.AdditiveBlending }));
+    scene.add(glow);
+    const hot = new T.PointLight(col("#ff8a3a"), 0, 200, 2);
+    scene.add(hot);
+    const NTR = 280;
+    const trail = []; // {p: Vector3, born, heat, w}
+    const trG = new T.BufferGeometry();
+    const trPos = new Float32Array(NTR * 2 * 3),
+      trCol = new Float32Array(NTR * 2 * 4);
+    trG.setAttribute("position", new T.BufferAttribute(trPos, 3));
+    trG.setAttribute("color", new T.BufferAttribute(trCol, 4));
+    const trIdx = [];
+    for (let i = 0; i < NTR - 1; i++) trIdx.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
+    trG.setIndex(trIdx);
+    const trailMesh = new T.Mesh(
+      trG,
+      new T.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        side: T.DoubleSide,
+        uniforms: {},
+        vertexShader: "attribute vec4 color; varying vec4 vC; void main(){ vC = color; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+        fragmentShader: "varying vec4 vC; void main(){ if (vC.a < 0.004) discard; gl_FragColor = vC;\n#include <tonemapping_fragment>\n#include <encodings_fragment>\n}",
+      })
+    );
+    trailMesh.frustumCulled = false;
+    scene.add(trailMesh);
+
+    // ---- descent path (Whole view) ----
+    const NPATH = 160;
+    const pathG = new T.BufferGeometry();
+    pathG.setAttribute("position", new T.BufferAttribute(new Float32Array(NPATH * 3), 3));
+    const path = new T.Line(pathG, new T.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5, depthWrite: false }));
+    path.frustumCulled = false;
+    scene.add(path);
+
+    // ---- splashdown effects ----
+    const NSP = 1400;
+    const spG = new T.BufferGeometry();
+    const spPos = new Float32Array(NSP * 3);
+    spG.setAttribute("position", new T.BufferAttribute(spPos, 3));
+    const spray = new T.Points(spG, new T.PointsMaterial({ map: blobTex(), color: col("#eef5f8"), size: 0.9, transparent: true, opacity: 0.85, depthWrite: false }));
+    spray.frustumCulled = false;
+    scene.add(spray);
+    const parts = [];
+    const ripples = [];
+    const ringT = foamTex(true);
+    for (let i = 0; i < 6; i++) {
+      const m = new T.Mesh(new T.CircleGeometry(1, 64), new T.MeshBasicMaterial({ map: ringT, transparent: true, opacity: 0.6, depthWrite: false }));
+      m.rotation.x = -Math.PI / 2;
+      m.visible = false;
+      scene.add(m);
+      ripples.push({ m, r: 0, v: 0, life: 0, x: 0, z: 0 });
+    }
+    const foam = new T.Mesh(new T.CircleGeometry(1, 48), new T.MeshBasicMaterial({ map: foamTex(false), transparent: true, depthWrite: false, opacity: 0 }));
+    foam.rotation.x = -Math.PI / 2;
+    scene.add(foam);
+    const dye = new T.Mesh(new T.CircleGeometry(1, 48), new T.MeshBasicMaterial({ map: dyeTex(), transparent: true, depthWrite: false, opacity: 0 }));
+    dye.rotation.x = -Math.PI / 2;
+    scene.add(dye);
+    // the crown of water thrown up round the capsule at impact
+    const crownTex = canvasTex(256, 128, (g2, w, h) => {
+      g2.clearRect(0, 0, w, h);
+      for (let x = 0; x < w; x++) {
+        const n = 0.5 + 0.5 * Math.sin(x * 0.31) * Math.sin(x * 0.083 + 1) + (rnd() - 0.5) * 0.5;
+        const top = h * (0.15 + 0.5 * (1 - Math.max(0, Math.min(1, n))));
+        const gr = g2.createLinearGradient(0, h, 0, top);
+        gr.addColorStop(0, "rgba(255,255,255,0.95)");
+        gr.addColorStop(0.7, "rgba(240,248,252,0.55)");
+        gr.addColorStop(1, "rgba(240,248,252,0)");
+        g2.fillStyle = gr;
+        g2.fillRect(x, top, 1, h - top);
+      }
+    });
+    const crown = new T.Mesh(new T.CylinderGeometry(1, 0.78, 1, 64, 1, true), new T.MeshBasicMaterial({ map: crownTex, transparent: true, opacity: 0, depthWrite: false, side: T.DoubleSide }));
+    crown.visible = false;
+    scene.add(crown);
+    // mist that hangs over the splash
+    const NMI = 220;
+    const miG = new T.BufferGeometry();
+    const miPos = new Float32Array(NMI * 3);
+    miG.setAttribute("position", new T.BufferAttribute(miPos, 3));
+    const mist = new T.Points(miG, new T.PointsMaterial({ map: blobTex(), color: col("#f1f6f8"), size: 3, transparent: true, opacity: 0.3, depthWrite: false }));
+    mist.frustumCulled = false;
+    scene.add(mist);
+    const mists = [];
+    // a failed capsule breaks up: bits of debris float off; the water boils where it went down
+    const debris = [];
+    for (let i = 0; i < 7; i++) {
+      const m = new T.Mesh(i % 3 === 0 ? new T.SphereGeometry(0.35, 10, 8) : new T.BoxGeometry(0.9, 0.12, 0.6), new T.MeshStandardMaterial({ color: col(i % 3 === 0 ? "#f06d22" : i % 3 === 1 ? "#d9dde1" : "#4a5158"), roughness: 0.7, transparent: true }));
+      m.visible = false;
+      scene.add(m);
+      debris.push({ m, x: 0, z: 0, vx: 0, vz: 0, born: -1, spin: 0 });
+    }
+    const boils = [];
+    for (let i = 0; i < 5; i++) {
+      const m = new T.Mesh(new T.CircleGeometry(1, 40), new T.MeshBasicMaterial({ map: ringT, transparent: true, opacity: 0, depthWrite: false }));
+      m.rotation.x = -Math.PI / 2;
+      m.visible = false;
+      scene.add(m);
+      boils.push({ m, r: 0, life: 0, x: 0, z: 0 });
+    }
+    let boilAt = 0;
+
+    // ---- landing markers of earlier runs ----
+    const MAXM = 5;
+    const marks = [];
+    const markObjs = [];
+    const poleM = new T.MeshStandardMaterial({ color: col("#e9edf1"), roughness: 0.6 });
+    for (let i = 0; i < MAXM; i++) {
+      const g = new T.Group();
+      const b = new T.Mesh(new T.SphereGeometry(1, 14, 10), new T.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 }));
+      b.scale.set(1.2, 0.8, 1.2);
+      g.add(b);
+      const p = new T.Mesh(new T.CylinderGeometry(0.08, 0.08, 5, 6), poleM);
+      p.position.y = 2.5;
+      g.add(p);
+      const f = new T.Mesh(new T.PlaneGeometry(1.8, 1.1), new T.MeshStandardMaterial({ color: 0xffffff, side: T.DoubleSide, roughness: 0.7 }));
+      f.position.set(0.9, 4.4, 0);
+      g.add(f);
+      g.visible = false;
+      scene.add(g);
+      markObjs.push({ g, b, f });
+    }
+
+    // ---- Air: Flow round the canopy (streamlines in the plane facing the camera, in canopy radii) ----
+    const FO = [0.15, 0.45, 0.75, 1.05, 1.45, 1.95],
+      FI = [0.2, 0.45, 0.7];
+    const flines = [];
+    for (const sd of [1, -1]) {
+      for (const r0 of FO) flines.push({ inside: false, sd, r0 });
+      for (const r0 of FI) flines.push({ inside: true, sd, r0 });
+    }
+    const DOME = 0.75;
+    function flowPos(f, p, out) {
+      let y, r;
+      if (f.inside) {
+        const top = CONF + DOME * Math.sqrt(Math.max(0, 1 - f.r0 * f.r0)) - 0.1;
+        y = lerp(-1.6, top, p);
+        r = f.r0 * (1 + 0.25 * smooth((y - CONF + 0.6) / 0.6));
+      } else {
+        y = -1.8 + p * 5.4;
+        const yy = y - CONF;
+        const edge = 1.12 + 0.12 * f.r0;
+        const into = smooth((yy + 1.2) / 1.2),
+          out_ = yy > DOME ? Math.exp(-(yy - DOME) * 1.1) : 1;
+        const rr = f.r0 < edge ? lerp(f.r0, edge, into * out_) : f.r0 + 0.1 * into * out_;
+        const back = 1 - out_;
+        r = lerp(rr, Math.max(0.12, f.r0 * 0.7 + 0.2), back * 0.6) + 0.07 * back * Math.sin(yy * 6 + f.r0 * 5);
+      }
+      out.set(f.sd * r, y, 0);
+      return out;
+    }
+    const NSEG = 40;
+    const flowBase = (() => {
+      const g = new T.BufferGeometry(),
+        pts = [],
+        cs = [],
+        p0 = new T.Vector3(),
+        p1 = new T.Vector3();
+      for (const f of flines) {
+        const cc = col(f.inside ? "#ffb070" : "#bfe6ff");
+        for (let k = 0; k < NSEG; k++) {
+          flowPos(f, k / NSEG, p0);
+          flowPos(f, (k + 1) / NSEG, p1);
+          pts.push(p0.x, p0.y, p0.z, p1.x, p1.y, p1.z);
+          cs.push(cc.r, cc.g, cc.b, cc.r, cc.g, cc.b);
+        }
+      }
+      g.setAttribute("position", new T.Float32BufferAttribute(pts, 3));
+      g.setAttribute("color", new T.Float32BufferAttribute(cs, 3));
+      const l = new T.LineSegments(g, new T.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.4, depthWrite: false }));
+      l.frustumCulled = false;
+      return l;
+    })();
+    const DO = 7,
+      DI = 4;
+    const flowOut = fadeLines(12 * DO, "#e8f7ff"),
+      flowIn = fadeLines(6 * DI, "#ffc58a");
+    flowOut.material.uniforms.uA.value = flowIn.material.uniforms.uA.value = 1;
+    const flowHolder = new T.Group();
+    flowHolder.add(flowBase, flowOut, flowIn);
+    scene.add(flowHolder);
+    const fl = [];
+    for (const f of flines) {
+      const n = f.inside ? DI : DO;
+      for (let k = 0; k < n; k++) fl.push({ line: f, p: (k + 0.5 * rnd()) / n });
+    }
+    const _fq = new T.Quaternion(),
+      _fa = new T.Vector3(),
+      _fb = new T.Vector3();
+
+    // ---------------- view state ----------------
+    // close: the capsule and parachute; whole: the full drop. Both: drag to turn, right-drag to move, scroll to zoom
+    const VIEW0 = { close: { az: 0.55, el: 0.12 }, whole: { az: 0.12, el: 0.07 } };
+    const ZOOM = { close: [0.1, 4], whole: [0.25, 3] };
+    const view = { mode: "whole", az: VIEW0.whole.az, el: VIEW0.whole.el, zoom: 1, zoomT: 1, pan: new T.Vector3(), used: false, air: "off", blendAt: -1e9, from: new T.Vector3(), fromT: new T.Vector3() };
+    const wf = { tgt: new T.Vector3(), d: 3000, init: false }; // the whole view's framing, eased
+    let quality = 2; // 2: everything; 1: no helicopter or crew, still canopy, less sea detail, half the clouds
+    const qWin = { n: 0, sum: 0, from: 0 };
+
+    // ---------------- DOM tools ----------------
+    const style = document.createElement("style");
+    style.textContent =
+      ".sc3d-gl,.sc3d-ov{position:absolute;left:0;top:0;width:100%;height:100%;display:block;border-radius:8px}" +
+      ".sc3d-gl{touch-action:none;cursor:grab}.sc3d-gl.drag{cursor:grabbing}.sc3d-ov{pointer-events:none}" +
+      ".sc3d-tools{position:absolute;display:flex;gap:6px;z-index:4;align-items:center;flex-wrap:wrap;justify-content:flex-end}" +
+      ".sc3d-tools button,.sc3d-tools span{height:30px;min-width:30px;border-radius:7px;border:1px solid rgba(255,255,255,.22);background:rgba(10,18,32,.72);color:#eef3f8;font:700 12px/1 'Rajdhani','Segoe UI',sans-serif;letter-spacing:.04em;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0 9px;white-space:nowrap}" +
+      ".sc3d-tools button.sq{font-size:17px;padding:0;width:30px}" +
+      ".sc3d-tools span{cursor:default;border-color:transparent;background:rgba(10,18,32,.5)}" +
+      ".sc3d-tools button:hover{border-color:#ff9a5c;color:#ffb37f}.sc3d-tools button:focus-visible{outline:2px solid #ff9a5c;outline-offset:1px}" +
+      ".sc3d-tools button.on{background:#e8590c;border-color:#e8590c;color:#fff}";
+    host.appendChild(style);
+    const mkBtn = (box, txt, title, fn, cls) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = txt;
+      b.title = title;
+      b.setAttribute("aria-label", title);
+      if (cls) b.className = cls;
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        fn();
+      });
+      box.appendChild(b);
+      return b;
+    };
+    const tools = document.createElement("div");
+    tools.className = "sc3d-tools";
+    const closeBtn = mkBtn(tools, "Close", "Close view: the capsule and parachute (zoom in for the capsule)", () => setMode("close"));
+    const wholeBtn = mkBtn(tools, "Whole", "Whole view: the full drop to the sea, the target zone and the ship", () => setMode("whole"));
+    const zOut = mkBtn(tools, "−", "Zoom out", () => zoomBy(1.3), "sq");
+    const zIn = mkBtn(tools, "+", "Zoom in", () => zoomBy(1 / 1.3), "sq");
+    const rstBtn = mkBtn(tools, "Reset view", "Reset view", () => {
+      resetFree();
+      view.used = true;
+    });
+    host.appendChild(tools);
+    const airBar = document.createElement("div");
+    airBar.className = "sc3d-tools";
+    const airLbl = document.createElement("span");
+    airLbl.textContent = "Air";
+    airBar.appendChild(airLbl);
+    const airBtns = {};
+    for (const [k, t, tip] of [
+      ["off", "Off", "No airflow shown"],
+      ["flow", "Flow", "Show the air flowing past the falling capsule and around the canopy"],
+      ["pressure", "Pressure", "Colour the canopy by air pressure: high inside, low behind it"],
+    ])
+      airBtns[k] = mkBtn(airBar, t, tip, () => {
+        view.air = k;
+        updBtns();
+      });
+    host.appendChild(airBar);
+    function updBtns() {
+      const whole = view.mode === "whole";
+      closeBtn.classList.toggle("on", !whole);
+      wholeBtn.classList.toggle("on", whole);
+      closeBtn.setAttribute("aria-pressed", whole ? "false" : "true");
+      wholeBtn.setAttribute("aria-pressed", whole ? "true" : "false");
+      for (const k in airBtns) {
+        airBtns[k].classList.toggle("on", view.air === k);
+        airBtns[k].setAttribute("aria-pressed", view.air === k ? "true" : "false");
+      }
+      resize();
+    }
+    function resetFree() {
+      view.az = VIEW0[view.mode].az;
+      view.el = VIEW0[view.mode].el;
+      view.zoom = view.zoomT = 1;
+      view.pan.set(0, 0, 0);
+    }
+    // a change of view glides (the framing eases from where it is)
+    function setMode(m) {
+      if (m === view.mode) return;
+      view.mode = m;
+      resetFree();
+      if (m === "whole") wf.init = false;
+      updBtns();
+    }
+    function zoomBy(f) {
+      const z = ZOOM[view.mode];
+      view.zoomT = clamp(view.zoomT * f, z[0], z[1]);
+      view.used = true;
+    }
+
+    // ---------------- pointer: drag to turn, right-drag / shift-drag / two fingers to move, wheel / pinch to zoom ----------------
+    const ptrs = new Map();
+    let dragMode = "orbit",
+      pinch = null,
+      moved = 0;
+    const local = (e) => {
+      const r = gl.getBoundingClientRect();
+      return { x: e.clientX - r.left, y: e.clientY - r.top };
+    };
+    gl.addEventListener("contextmenu", (e) => e.preventDefault());
+    gl.addEventListener("pointerdown", (e) => {
+      const q = local(e);
+      ptrs.set(e.pointerId, q);
+      if (ptrs.size === 1) {
+        moved = 0;
+        dragMode = e.button === 2 || e.button === 1 || e.shiftKey || e.ctrlKey || e.metaKey ? "pan" : "orbit";
+      }
+      if (ptrs.size === 2) {
+        const [a, b] = [...ptrs.values()];
+        pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
+      }
+      try {
+        gl.setPointerCapture(e.pointerId);
+      } catch (err) {}
+      gl.classList.add("drag");
+    });
+    gl.addEventListener("pointermove", (e) => {
+      const p = ptrs.get(e.pointerId);
+      if (!p) return;
+      const q = local(e);
+      const dx = q.x - p.x,
+        dy = q.y - p.y;
+      p.x = q.x;
+      p.y = q.y;
+      moved += Math.hypot(dx, dy);
+      if (moved < 4 && ptrs.size < 2) return;
+      view.used = true;
+      if (ptrs.size >= 2) {
+        const [a, b] = [...ptrs.values()];
+        const d = Math.hypot(a.x - b.x, a.y - b.y),
+          mx = (a.x + b.x) / 2,
+          my = (a.y + b.y) / 2;
+        if (pinch && pinch.d > 0 && d > 0) {
+          zoomBy(pinch.d / d);
+          panBy(mx - pinch.mx, my - pinch.my);
+        }
+        pinch = { d, mx, my };
+        return;
+      }
+      if (dragMode === "pan") panBy(dx, dy);
+      else {
+        view.az -= dx * 0.006;
+        view.el = clamp(view.el + dy * 0.005, view.mode === "whole" ? -0.05 : -0.9, 1.45);
+      }
+    });
+    const up = (e) => {
+      ptrs.delete(e.pointerId);
+      if (ptrs.size < 2) pinch = null;
+      if (!ptrs.size) gl.classList.remove("drag");
+    };
+    gl.addEventListener("pointerup", up);
+    gl.addEventListener("pointercancel", up);
+    gl.addEventListener(
+      "wheel",
+      (e) => {
+        e.preventDefault();
+        const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+        zoomBy(Math.exp(clamp(dy, -100, 100) * 0.0011));
+      },
+      { passive: false }
+    );
+    let lastD = 30,
+      lastSys = 30;
+    const lastTgt = new T.Vector3();
+    function panBy(dx, dy) {
+      const wpp = (2 * lastD * Math.tan((cam.fov * D2R) / 2)) / Math.max(1, H_);
+      const right = new T.Vector3().setFromMatrixColumn(cam.matrixWorld, 0);
+      const upv = new T.Vector3().setFromMatrixColumn(cam.matrixWorld, 1);
+      view.pan.addScaledVector(right, -dx * wpp).addScaledVector(upv, dy * wpp);
+      view.pan.clampLength(0, view.mode === "whole" ? wf.d * 0.6 : Math.max(20, lastSys * 0.8));
+    }
+
+    // ---------------- sizing ----------------
+    let W_ = 1,
+      H_ = 1;
+    function resize() {
+      W_ = Math.max(1, host.clientWidth);
+      H_ = Math.max(1, host.clientHeight);
+      renderer.setPixelRatio(Math.max(0.5, Math.min(pxBase, Math.sqrt(2.6e6 / (W_ * H_)))));
+      renderer.setSize(W_, H_, false);
+      const dpr = Math.max(1, renderer.getPixelRatio());
+      ov.width = Math.round(W_ * dpr);
+      ov.height = Math.round(H_ * dpr);
+      og.setTransform(dpr, 0, 0, dpr, 0, 0);
+      cam.aspect = W_ / H_;
+      cam.updateProjectionMatrix();
+      tools.style.right = "10px";
+      tools.style.maxWidth = W_ - 20 + "px";
+      tools.style.top = H_ - 10 - tools.offsetHeight + "px";
+      airBar.style.left = "10px";
+      const both = airBar.offsetWidth + tools.offsetWidth + 30 <= W_;
+      airBar.style.top = (both ? H_ - 10 - airBar.offsetHeight : H_ - 18 - tools.offsetHeight - airBar.offsetHeight) + "px";
+    }
+    const ro = new ResizeObserver(resize);
+    ro.observe(host);
+    updBtns();
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(resize);
+
+    // ---------------- per-run state ----------------
+    const run = {
+      key: -1,
+      splashKey: -1,
+      markKey: -1,
+      dir: 1,
+      chuteEnd: new T.Vector3(),
+      chuteQ: new T.Quaternion(),
+      chuteS: new T.Vector3(1, 1, 1),
+      camOff: new T.Vector3(),
+      camD: 100,
+      camInit: false,
+      boatGo: -1,
+      collarAt: -1,
+
+      flt: { y: 0, vy: 0, rx: 0, rvx: 0, rz: 0, rvz: 0, on: false },
+      spin: 0,
+      drogueOff: -1,
+      drogueRel: new T.Vector3(),
+      lastRe: new T.Vector3(),
+    };
+    function clearFx() {
+      parts.length = 0;
+      for (const r of ripples) {
+        r.life = 0;
+        r.m.visible = false;
+      }
+      foam.material.opacity = 0;
+      dye.material.opacity = 0;
+      crown.userData = null;
+      crown.visible = false;
+      mists.length = 0;
+      debris.forEach((d) => {
+        d.born = -1;
+        d.m.visible = false;
+      });
+      boils.forEach((b) => {
+        b.life = 0;
+        b.m.visible = false;
+      });
+      run.camInit = false;
+      run.boatGo = -1;
+      run.collarAt = -1;
+      run.rfS = null;
+      run.dOpen = null;
+      for (const w of swimmers) {
+        w.st = "in";
+        w.g.visible = false;
+      }
+      run.splashKey = -1;
+      trail.length = 0;
+      run.flt.on = false;
+      run.drogueOff = -1;
+      run.drogueRel.set(0, 0, 0);
+    }
+    function spawnSplash(x, z, sev, impact, D) {
+      const safe = impact === "safe";
+      const n = safe ? 260 : Math.round(420 + sev * 700);
+      for (let i = 0; i < n && parts.length < NSP; i++) {
+        const a = Math.random() * Math.PI * 2,
+          up = safe ? 2 + Math.random() * 4 : (4 + Math.random() * 9) * (1 + sev * 1.2),
+          out = safe ? 1.5 + Math.random() * 3 : (2.5 + Math.random() * 6) * (1 + sev);
+        const r0 = D * (0.45 + Math.random() * 0.15);
+        parts.push({ x: x + Math.cos(a) * r0, y: 0.3, z: z + Math.sin(a) * r0, vx: Math.cos(a) * out, vy: up, vz: Math.sin(a) * out, life: 1 });
+      }
+      if (sev > 0.3)
+        for (let i = 0; i < Math.round(sev * 220) && parts.length < NSP; i++)
+          parts.push({ x: x + (Math.random() - 0.5) * D, y: 0.5, z: z + (Math.random() - 0.5) * D, vx: (Math.random() - 0.5) * 2, vy: (10 + Math.random() * 18) * (0.6 + sev), vz: (Math.random() - 0.5) * 2, life: 1.2 });
+      const rc = safe ? 3 : 3 + Math.round(sev * 3);
+      for (let i = 0; i < rc && i < ripples.length; i++) {
+        const r = ripples[i];
+        r.r = D * 0.6 + i * 1.5;
+        r.v = safe ? 2.5 + i * 0.8 : 5 + sev * 14 + i * 2;
+        r.life = 1 + i * 0.3;
+        r.x = x;
+        r.z = z;
+      }
+      foam.material.opacity = safe ? 0.55 : 0.9;
+      foam.userData = { x, z, r: D * (safe ? 1.3 : 2 + sev * 3) };
+      crown.userData = { x, z, born: clock, sev: safe ? 0.1 : sev, D };
+      for (let i = 0; i < (safe ? 60 : 120 + sev * 100) && mists.length < NMI; i++) {
+        const a = Math.random() * Math.PI * 2,
+          r = D * (0.6 + Math.random() * (1 + sev * 2));
+        mists.push({ x: x + Math.cos(a) * r, y: 0.5 + Math.random() * D * (0.5 + sev), z: z + Math.sin(a) * r, vx: Math.cos(a) * (0.6 + sev * 2), vy: 0.4 + Math.random() * (1 + sev * 3), vz: Math.sin(a) * (0.6 + sev * 2), life: 1 });
+      }
+      if (impact === "fail")
+        debris.forEach((d, i) => {
+          const a = (i / debris.length) * Math.PI * 2 + Math.random() * 0.5;
+          d.x = x + Math.cos(a) * D * 0.6;
+          d.z = z + Math.sin(a) * D * 0.6;
+          const v = 1.5 + Math.random() * 2.5;
+          d.vx = Math.cos(a) * v;
+          d.vz = Math.sin(a) * v;
+          d.born = clock;
+          d.spin = (Math.random() - 0.5) * 2;
+        });
+    }
+
+    // ---------------- frame ----------------
+    const tmp = new T.Vector3(),
+      tmp2 = new T.Vector3(),
+      tmp3 = new T.Vector3(),
+      upV = new T.Vector3(0, 1, 0),
+      zAx = new T.Vector3(0, 0, 1),
+      xAx = new T.Vector3(1, 0, 0);
+    const qa = new T.Quaternion(),
+      qb = new T.Quaternion();
+    const capPos = new T.Vector3(),
+      capCen = new T.Vector3(),
+      sysMid = new T.Vector3(),
+      vdir = new T.Vector3(0, -1, 0),
+      sysDir = new T.Vector3(0, 1, 0),
+      slope2 = new T.Vector2();
+    const framing = { tgt: new T.Vector3(), d: 30, az: 0 };
+    const _m4 = new T.Matrix4(),
+      _bv = new T.Vector3(),
+      _bq = new T.Quaternion(),
+      _bs = new T.Vector3();
+    const camPos = new T.Vector3(),
+      camTgt = new T.Vector3(),
+      camUp = new T.Vector3();
+    let lastNow = 0,
+      clock = 0,
+      nextDraw = 0,
+      raf = 0;
+    const sunAz = Math.atan2(SUN.x, SUN.z);
+
+    function frame(now) {
+      raf = requestAnimationFrame(frame);
+      if (now < nextDraw - 3) return;
+      nextDraw = Math.max(nextDraw + 1000 / 60, now);
+      const dt = lastNow ? Math.min(0.05, (now - lastNow) / 1000) : 0.016;
+      // detail level: frame time over 3 s windows, after the first 6 s; steps down once, never back up
+      if (lastNow && quality > 1 && now > 6000 && !document.hidden) {
+        if (!qWin.from) qWin.from = now;
+        qWin.n++;
+        qWin.sum += now - lastNow;
+        if (now - qWin.from > 3000) {
+          if (qWin.sum / qWin.n > 30) setQuality(1);
+          qWin.n = qWin.sum = 0;
+          qWin.from = now;
+        }
+      }
+      lastNow = now;
+      draw(now, dt);
+    }
+    function setQuality(q) {
+      quality = q;
+      oceanU.uIters.value = q >= 2 ? 20 : 10;
+      cloudN = q >= 2 ? NC : Math.floor(NC / 2);
+      sortClouds(true);
+    }
+
+    // the re-entry path, x = 0 … 1 from the start of re-entry to the main parachute: in from far away about 37° below level,
+    // steepening to straight down. The height eases so that the speed at x = 1 is vEnd (metres per unit x): the speed the main
+    // parachute's opening starts from, so nothing jumps
+    const RE_U = new T.Vector3(-0.94, 0, -0.34).normalize();
+    function reAt(yEnd, x, vEnd, out, vel) {
+      const B = RE_H - yEnd,
+        A = B * 1.05;
+      const m0 = -1.6,
+        m1 = -vEnd / B;
+      const x2 = x * x,
+        x3 = x2 * x;
+      const g = 2 * x3 - 3 * x2 + 1 + m0 * (x3 - 2 * x2 + x) + m1 * (x3 - x2);
+      const gd = 6 * x2 - 6 * x + m0 * (3 * x2 - 4 * x + 1) + m1 * (3 * x2 - 2 * x);
+      const u = 1 - x;
+      out.set(RE_U.x * A * u * u, yEnd + B * g, RE_U.z * A * u * u);
+      if (vel) {
+        vel.set(-RE_U.x * 2 * A * u, B * gd, -RE_U.z * 2 * A * u);
+        if (vel.lengthSq() < 1e-9) vel.set(0, -1, 0);
+        vel.normalize();
+      }
+      return out;
+    }
+
+    function draw(now, dtReal) {
+      const s = hooks.state();
+      const c = s.c;
+      // playback speed and pause (from the page) slow or stop the run's own motion; the camera keeps real time
+      const rate = s.rate == null ? 1 : s.rate;
+      const dt = dtReal * rate;
+      clock += dt;
+      const t = clock;
+      camXZ.x = cam.position.x;
+      camXZ.z = cam.position.z;
+      // ---- sea state from the wind: gentle swell to whitecaps ----
+      const windE = s.windE,
+        windV = s.windV;
+      const wAng = windE > 0 ? 0 : windE < 0 ? Math.PI : 0.6;
+      seaA = lerp(seaA, 0.32 + 0.17 * windV, 1 - Math.exp(-dt * 0.8));
+      setWaves(wAng, seaA);
+      for (let i = 0; i < NW; i++) {
+        oceanU.uWA.value[i].set(waves[i].dx, waves[i].dz, waves[i].k, waves[i].a);
+        oceanU.uWB.value[i].set(waves[i].w, waves[i].ph, 0, 0);
+      }
+      oceanU.uTime.value = t;
+      oceanU.uSeaA.value = seaA;
+      oceanU.uWindA.value = wAng;
+      oceanU.uChop.value = lerp(oceanU.uChop.value, 0.45 + 0.12 * windV, 1 - Math.exp(-dt));
+      oceanU.uFoam.value = lerp(oceanU.uFoam.value, clamp((windV - 1.5) / 3.5, 0, 1), 1 - Math.exp(-dt));
+
+      // ---- which run, which moment ----
+      const D = s.capDia,
+        Hc = s.capHt,
+        R = s.chuteDia / 2;
+      const Lb = D * 0.55; // bridle legs: capsule top to the riser
+      const Lr = 0.35 * R + 3; // riser: bridles to where the suspension lines meet
+      const Lsys = Hc * 0.5 + Lb + Lr + CONF * R + 0.35 * R; // capsule centre to the canopy's centre of pressure
+      const phase = s.phase;
+      if (s.runKey !== run.key) {
+        run.key = s.runKey;
+        clearFx();
+      }
+      let capY = 0,
+        capX = 0,
+        capZ = 0,
+        plasma = 0,
+        charK = 0,
+        bloom = 0,
+        chuteOn = false,
+        tS = -1,
+        realT = 0,
+        vAir = 0,
+        inDescent = false,
+        pRe = 0,
+        drogueK = 0,
+        hang = false;
+      const dt2 = s.animT - s.REENTRY_DUR;
+      const RD = s.REENTRY_DUR;
+      const capQ = new T.Quaternion();
+      let vSteady = 1;
+      // the main parachute opens over the last share of the re-entry: from yM down to the deploy height, slowing from twice the
+      // descent's starting rate to that rate, so height and speed run on into the descent without a jump
+      const rDesc = Math.max(1, s.descV0 || 150);
+      const Tm = (1 - MAIN_P) * RD;
+      const yM = s.depAlt + 1.5 * rDesc * Tm;
+      const vEndX = 2 * rDesc * MAIN_P * RD;
+      if (phase === "ready" || !c) {
+        reAt(yM, 0, vEndX, tmp, vdir);
+        capX = tmp.x;
+        capY = tmp.y;
+        capZ = tmp.z;
+      } else if (phase === "reentry") {
+        pRe = clamp(s.animT / RD, 0, 1);
+        if (pRe < MAIN_P) {
+          reAt(yM, pRe / MAIN_P, vEndX, tmp, vdir);
+        } else {
+          const k = clamp((pRe - MAIN_P) / (1 - MAIN_P), 0, 1);
+          tmp.set(0, yM - Tm * rDesc * (2 * k - 0.5 * k * k), 0);
+          vdir.set(0, -1, 0);
+          hang = true;
+          chuteOn = true;
+          bloom = k;
+        }
+        capX = tmp.x;
+        capY = tmp.y;
+        capZ = tmp.z;
+        plasma = smooth(pRe / 0.04) * (1 - smooth((pRe - 0.12) / 0.2));
+        charK = smooth(pRe / 0.3);
+        drogueK = smooth(((pRe - DROGUE_P) * RD) / 1.6);
+      } else if (phase === "descent") {
+        // the page's descent time (fast through the long steady fall, real time over the last seconds) and its own height
+        realT = clamp(s.realT || 0, 0, c.fallTime);
+        const tr = s.trajAt(c, realT);
+        capY = tr.h;
+        capX = tr.x;
+        vAir = tr.v - (c.downV || 0);
+        vSteady = Math.max(0.01, s.trajAt(c, c.fallTime).v - (c.downV || 0));
+        inDescent = true;
+        charK = 1;
+        bloom = 1; // already fully open at the deploy height
+        chuteOn = true;
+        run.dir = c.driftE > 1 ? 1 : c.driftE < -1 ? -1 : 1;
+      } else {
+        tS = s.animT - s.tSplash;
+        capX = c.driftE;
+        capY = 0;
+        charK = 1;
+        vAir = c.vSplash - (c.downV || 0);
+      }
+      C.charU.value = charK;
+      const shieldTint = lerp(1, 0.26, charK);
+      C.shieldMat.color.setRGB(shieldTint, shieldTint * 0.92, shieldTint * 0.86);
+
+      // ---- the capsule's pose ----
+      let fade = 1;
+      if (phase === "ready" || !c || (phase === "reentry" && !hang)) {
+        // heat shield first, trimmed a little off the flight path; the drogue then pulls it round to shield-down
+        const side = tmp2.crossVectors(vdir, upV);
+        if (side.lengthSq() < 1e-6) side.set(1, 0, 0);
+        side.normalize();
+        // when the drogue snaps open the capsule pitches back and forth, dying away as the drogue steadies it
+        const dT = (pRe - DROGUE_P) * RD;
+        const snap = dT > 0 ? 0.14 * Math.exp(-dT / 1.6) * Math.sin(dT * 4.2) * smooth(dT / 0.5) : 0;
+        const aoa = lerp(0.16, 0, drogueK) + 0.012 * Math.sin(t * 5.3) * plasma + drogueK * 0.03 * Math.sin(t * 1.7) + snap;
+        capQ.setFromUnitVectors(upV, tmp3.copy(vdir).negate());
+        qa.setFromAxisAngle(side, aoa);
+        capQ.premultiply(qa);
+        capPos.set(capX, capY, capZ);
+      } else if (inDescent || hang) {
+        // hangs straight under the canopy, heat shield down; only a slow, slight sway, a little more in wind (looks only)
+        const sw = (0.01 + windV * 0.004) * smooth(bloom);
+        // the swing set off when the lines snap tight and the canopy fills; it dies away under the open canopy
+        const tm = phase === "reentry" ? (pRe - MAIN_P) * RD : Tm + Math.max(0, dt2);
+        const swing = 0.17 * Math.exp(-Math.max(0, tm - 1) / 3.5) * Math.sin(((tm - 1) * 2 * Math.PI) / 3.8) * smooth((tm - 0.6) / 0.6);
+        sysDir.set(sw * Math.sin(t * 0.42 + 0.6) + swing, 1, sw * 0.7 * Math.sin(t * 0.31 + 2.1) + swing * 0.35).normalize();
+        // the canopy's centre of pressure follows the path; the capsule hangs below it
+        const nearSea = smooth(1 - capY / 30);
+        const baseY = capY + waveH(capX, 0, t) * nearSea;
+        const pivot = tmp.set(capX, baseY + Hc * 0.5 + Lsys, 0);
+        capCen.copy(pivot).addScaledVector(sysDir, -Lsys);
+        capQ.setFromUnitVectors(upV, sysDir);
+        capPos.copy(capCen).addScaledVector(tmp2.set(0, 1, 0).applyQuaternion(capQ), -Hc * 0.5);
+      } else if (tS >= 0) {
+        // afloat: dips in at the splash, bobs back on a spring (buoyancy), rolls upright and rides the swell (looks only)
+        const F = run.flt;
+        const draft = Hc * 0.3;
+        if (!F.on) {
+          F.on = true;
+          F.y = 0;
+          F.vy = -c.vSplash * 0.5;
+          F.rz = 0;
+          F.rx = 0;
+          F.rvz = (c.impact === "hard" ? 0.35 : 0.08) * run.dir;
+          F.rvx = 0;
+        }
+        const ky = (2 * Math.PI / 1.9) ** 2,
+          cy = 2 * 0.3 * Math.sqrt(ky);
+        const kr = (2 * Math.PI / 2.7) ** 2,
+          cr = 2 * (c.impact === "hard" ? 0.16 : 0.24) * Math.sqrt(kr);
+        waveSlope(capX, 0, t, slope2);
+        const tz = -Math.atan(slope2.x) * 0.75,
+          tx = Math.atan(slope2.y) * 0.75;
+        if (c.impact !== "fail") {
+          const steps = 3,
+            h = dt / steps;
+          for (let k = 0; k < steps; k++) {
+            F.vy += (-ky * (F.y + draft) - cy * F.vy) * h;
+            F.y += F.vy * h;
+            F.rvz += (-kr * (F.rz - tz) - cr * F.rvz) * h;
+            F.rz += F.rvz * h;
+            F.rvx += (-kr * (F.rx - tx) - cr * F.rvx) * h;
+            F.rx += F.rvx * h;
+          }
+          capPos.set(capX, waveH(capX, 0, t) + F.y, 0);
+          qa.setFromAxisAngle(zAx, F.rz);
+          qb.setFromAxisAngle(xAx, F.rx);
+          capQ.copy(qa).multiply(qb);
+        } else {
+          // too fast: plunges in, bobs up part way, then floods, rolls over and goes down
+          const sink = Hc * (1.1 * smooth(tS / 0.35) - 0.4 * smooth((tS - 0.35) / 0.6) + 2.7 * smooth((tS - 1) / 4.5));
+          capPos.set(capX, waveH(capX, 0, t) - sink, 0);
+          qa.setFromAxisAngle(zAx, -1.9 * smooth(tS / 3.2) * run.dir);
+          qb.setFromAxisAngle(xAx, 0.25 * smooth((tS - 0.5) / 3) * Math.sin(tS * 0.9));
+          capQ.copy(qa).multiply(qb);
+          fade = 1 - smooth((tS - 5.2) / 1.5);
+        }
+      }
+      capCen.copy(capPos).addScaledVector(tmp2.set(0, 1, 0).applyQuaternion(capQ), Hc * 0.45);
+
+      // ---- capsule ----
+      capG.position.copy(capPos);
+      capG.quaternion.copy(capQ);
+      C.g.scale.set(D, Hc, D);
+      capG.visible = fade > 0.01;
+      for (const m of C.mats) {
+        m.transparent = fade < 0.999;
+        m.opacity = fade;
+      }
+      C.shieldMat.emissive.setRGB(plasma * 1.4, plasma * 0.45, plasma * 0.12);
+      const bagK = tS >= 0 && c && c.impact !== "fail" ? smooth((tS - 1.0) / 1.6) : 0;
+      for (const b of C.bags) {
+        b.visible = bagK > 0.01;
+        b.scale.set(Math.max(0.001, bagK), Math.max(0.001, bagK * (Hc > 0 ? D / Hc : 1)), Math.max(0.001, bagK));
+      }
+      // forward bay cover: on until COVER_P, then pushed off; it falls behind (up, in the capsule's frame) and tumbles away (looks only)
+      const coverT = phase === "reentry" ? (pRe - COVER_P) * RD : phase === "ready" || !c ? -1 : 99;
+      coverG.visible = capG.visible && coverT < 1.6;
+      coverG.scale.set(D * 1.012, Hc * 1.008, D * 1.012);
+      if (coverT < 0) {
+        coverG.position.set(0, 0.9 * Hc, 0);
+        coverG.rotation.set(0, 0, 0);
+      } else if (coverG.visible) {
+        const u = coverT;
+        coverG.position.set(D * 0.9 * u, 0.9 * Hc + D * (1.2 * u + 7 * u * u), D * 0.4 * u);
+        coverG.rotation.set(2.6 * u, 0.4 * u, 1.4 * u);
+      }
+      // the packed parachutes show once the cover is off, until the mains are pulled out
+      const packsOn = phase === "ready" || !c || (phase === "reentry" && pRe < MAIN_P + 0.03);
+      for (const pk of C.packs) pk.visible = packsOn;
+      // the recovery beacon flashes once it is afloat
+      C.beaconM.emissiveIntensity = tS > 1.5 && c && c.impact !== "fail" && t % 1.4 < 0.12 ? 8 : 0;
+      capG.updateMatrixWorld();
+      const attachW = C.attach.map((a) => a.clone().applyMatrix4(C.g.matrixWorld));
+      const topW = tmp3.set(0, 0.97, 0).applyMatrix4(C.g.matrixWorld).clone();
+
+      // ---- re-entry plasma, glow, trail ----
+      sheathMat.uniforms.uA.value = plasma * 0.9;
+      sheathMat.uniforms.uT.value = t;
+      const sheathOn = plasma > 0.01;
+      // the sheath is part of the capsule group; hide it unless hot
+      sheath.visible = sheathOn;
+      glow.visible = sheathOn;
+      hot.intensity = plasma * 8;
+      if (sheathOn) {
+        const dn = tmp.set(0, -1, 0).applyQuaternion(capQ);
+        glow.position.copy(capPos).addScaledVector(dn, D * 0.3);
+        glow.scale.setScalar(D * (2.6 + 0.2 * Math.sin(t * 37)) * (0.6 + plasma * 0.5));
+        glow.material.opacity = Math.min(0.9, plasma);
+        hot.position.copy(glow.position);
+      }
+      if (phase === "reentry") {
+        const last = trail[trail.length - 1];
+        if (!last || last.p.distanceTo(capPos) > 4) {
+          trail.push({ p: capPos.clone().addScaledVector(vdir, -D * 0.3), born: t, heat: plasma });
+          while (trail.length > NTR) trail.shift();
+        }
+      }
+      // the smoke trail clears once the main canopy is out
+      run.trailK = hang || inDescent || tS >= 0 ? Math.max(0, (run.trailK == null ? 1 : run.trailK) - dt / 1.2) : 1;
+      updateTrail(t, D, run.trailK);
+
+      // ---- drogue: fired out at DROGUE_P; its lines pay out, it fills in one smooth motion (slower part way, while reefed),
+      // swings a little and steadies the capsule; let go when the main comes out ----
+      const dTime = phase === "reentry" ? (pRe - DROGUE_P) * RD : -1;
+      drogueWob.uTime.value = t;
+      if (phase === "reentry" && dTime >= 0 && !hang) {
+        const pull = tmp.set(0, 1, 0).applyQuaternion(capQ);
+        const side = tmp3.crossVectors(pull, zAx);
+        if (side.lengthSq() < 1e-6) side.set(1, 0, 0);
+        side.normalize();
+        pull.addScaledVector(side, 0.07 * Math.sin(t * 2.3) * smooth(dTime / 0.8)).normalize();
+        const dOut = smooth(dTime / 0.6);
+        const u = clamp((dTime - 0.35) / 2.2, 0, 1);
+        const dGoal = 0.06 + 0.94 * (0.4 * smooth(u / 0.45) + 0.6 * smooth((u - 0.3) / 0.7));
+        run.dOpen = run.dOpen == null || dTime < 0.05 ? dGoal : lerp(run.dOpen, dGoal, 1 - Math.exp(-dt * 8));
+        const dOpen = run.dOpen * (1 + 0.03 * Math.sin(t * 3.1) * smooth(u));
+        const dr = D * 0.75;
+        const sy = dr * lerp(1.8, 1.1, dOpen) * (0.4 + 0.6 * dOut);
+        const dPos = tmp2.copy(topW).addScaledVector(pull, 1.6 * sy + D * 6 * dOut);
+        drogue.position.copy(dPos);
+        drogue.quaternion.setFromUnitVectors(upV, pull);
+        drogue.scale.set(dr * dOpen * (0.4 + 0.6 * dOut), sy, dr * dOpen * (0.4 + 0.6 * dOut));
+        drogue.visible = true;
+        drogueMat.opacity = 1;
+        drogueWob.uWob.value = 1 + 5 * (1 - dOpen);
+        run.drogueRel.copy(dPos).sub(capPos);
+      } else if (hang && run.drogueRel.lengthSq() > 0 && (pRe - MAIN_P) * RD < 1.6) {
+        // let go: it drops back above the capsule, folding and fading
+        const k = ((pRe - MAIN_P) * RD) / 1.6;
+        drogue.position.copy(capPos).add(run.drogueRel).add(tmp.set(-3 * k * D, (6 * k + 26 * k * k) * D, 2 * k * D));
+        const dr = D * 0.75 * (1 - 0.6 * smooth(k));
+        drogue.scale.set(dr, D * 0.85, dr);
+        drogueMat.opacity = 1 - smooth(k);
+        drogueWob.uWob.value = 4;
+        drogue.visible = drogueMat.opacity > 0.02;
+      } else drogue.visible = false;
+      dlMat.opacity = 0.75 * drogueMat.opacity;
+      drogue.updateMatrixWorld();
+      const dConf = drogue.localToWorld(tmp.set(0, -1.6, 0));
+      const dlp = drLineG.attributes.position;
+      dlp.setXYZ(0, topW.x, topW.y, topW.z);
+      dlp.setXYZ(1, dConf.x, dConf.y, dConf.z);
+      dlp.needsUpdate = true;
+      drLine.visible = drogue.visible && !hang;
+
+      // ---- parachute ----
+      H.wob.uTime.value = t;
+      H.wob.uWob.value = quality >= 2 ? 1 : 0;
+      let chuteVis = false;
+      const confW = new T.Vector3(),
+        bridleW = new T.Vector3();
+      if (chuteOn) {
+        chuteVis = true;
+        // the drogue is let go and pulls the main's bag off; the lines pay out to full length (line stretch), then the canopy
+        // fills in one smooth motion, slower part way while reefed. Under the main it breathes and turns slowly (looks only)
+        const k = bloom;
+        const pay = inDescent ? 1 : smooth(k / 0.15);
+        // one continuous fill: quick at first, slowing while reefed, then opening out fully (no hold, no jump)
+        const u = clamp((k - 0.12) / 0.86, 0, 1);
+        const rGoal = inDescent ? 1 : 0.045 + 0.955 * (0.38 * smooth(u / 0.4) + 0.62 * smooth((u - 0.32) / 0.68));
+        run.rfS = run.rfS == null || (!inDescent && k < 0.02) ? rGoal : lerp(run.rfS, rGoal, 1 - Math.exp(-dt * 6));
+        let rf = run.rfS;
+        const fillK = smooth((rf - 0.045) / 0.955);
+        const yS = lerp(1.9, 1, fillK);
+        rf *= 1 + 0.012 * Math.sin(t * 1.6) + 0.005 * Math.sin(t * 2.9) + (1 - fillK) * 0.03 * Math.sin(t * 7.0);
+        run.spin += dt * 0.035;
+        bridleW.copy(topW).addScaledVector(sysDir, Lb * pay);
+        confW.copy(bridleW).addScaledVector(sysDir, Lr * pay);
+        H.g.position.copy(confW);
+        H.g.quaternion.setFromUnitVectors(upV, sysDir);
+        qa.setFromAxisAngle(upV, run.spin);
+        H.g.quaternion.multiply(qa);
+        H.g.scale.set(R * rf, R * (0.3 + 0.7 * pay), R * rf);
+        H.canopy.scale.set(1, yS, 1);
+        H.press.scale.set(1.004, 1.004 * yS, 1.004);
+        // fabric flutters while it fills
+        H.wob.uWob.value = (quality >= 2 ? 1 : 0.4) * (1 + 4 * (1 - fillK));
+        H.mat.opacity = 1;
+        H.lineMat.opacity = 0.6;
+        H.lines.visible = true;
+        slack.visible = false;
+        run.chuteEnd.copy(confW);
+        run.chuteQ.copy(H.g.quaternion);
+        run.chuteS.copy(H.g.scale);
+      } else if (tS >= 0) {
+        // after splashdown: the canopy loses its air, sags and drifts down onto the water downwind of the capsule, and lies there
+        chuteVis = true;
+        const k = smooth(tS / 4.2);
+        const lx = capX + run.dir * (R * 1.3 + D);
+        const land = tmp.set(lx, waveH(lx, 0, t) - 0.05, 0);
+        const p = tmp2.copy(run.chuteEnd).lerp(land, smooth(tS / 3.4));
+        p.y = lerp(run.chuteEnd.y, land.y, Math.pow(k, 0.8));
+        H.g.position.copy(p);
+        qa.copy(run.chuteQ);
+        qb.setFromAxisAngle(zAx, -run.dir * 0.12 * Math.sin(t * 0.8));
+        H.g.quaternion.copy(qa).slerp(qb, k);
+        const sag = 1 - 0.3 * Math.sin(Math.PI * smooth(tS / 2.6));
+        H.canopy.scale.set(1, 1, 1);
+        H.press.scale.setScalar(1.004);
+        const flat = lerp(1, 0.035, k);
+        const spread = lerp(1, 1.12, k) * sag;
+        H.g.scale.set(R * spread, R * flat, R * spread);
+        H.g.position.y -= R * CONF * flat * k;
+        H.wob.uWob.value = (quality >= 2 ? 1 : 0.4) * (1 + 3 * Math.sin(Math.PI * smooth(tS / 3)));
+        let a = 1;
+        if (c.impact === "fail") {
+          // dragged under with the capsule
+          H.g.position.y -= Math.max(0, tS - 2.5) * 1.2;
+          a = 1 - smooth((tS - 2.5) / 2.5);
+        }
+        H.mat.opacity = a;
+        H.lines.visible = k < 0.6;
+        H.lineMat.opacity = 0.6 * (1 - k);
+        H.g.updateMatrixWorld();
+        const sp2 = slack.geometry.attributes.position;
+        const cpt = tmp3.set(0, CONF, 0).applyMatrix4(H.g.matrixWorld);
+        for (let i = 0; i < 4; i++) {
+          const off = (i - 1.5) * R * 0.35;
+          sp2.setXYZ(i * 2, cpt.x - run.dir * R * 0.8, cpt.y, cpt.z + off);
+          sp2.setXYZ(i * 2 + 1, topW.x, topW.y, topW.z);
+        }
+        sp2.needsUpdate = true;
+        slack.visible = k > 0.3 && a > 0.05;
+        slack.material.uniforms.uA.value = 0.8 * a;
+      }
+      H.g.visible = chuteVis && H.mat.opacity > 0.02;
+      if (!chuteVis) slack.visible = false;
+      // bridles and riser
+      const rp = rigG.attributes.position;
+      if (chuteOn) {
+        for (let i = 0; i < 3; i++) {
+          rp.setXYZ(i * 2, attachW[i].x, attachW[i].y, attachW[i].z);
+          rp.setXYZ(i * 2 + 1, bridleW.x, bridleW.y, bridleW.z);
+        }
+        rp.setXYZ(6, bridleW.x, bridleW.y, bridleW.z);
+        rp.setXYZ(7, confW.x, confW.y, confW.z);
+        rp.needsUpdate = true;
+        rig.visible = true;
+      } else rig.visible = false;
+      H.mat.transparent = true;
+      H.press.visible = view.air === "pressure" && chuteOn && bloom > 0.6;
+
+      // the canopy's centre, and the middle of the whole system (what the camera frames)
+      const chCen = tmp.set(0, CONF + 0.3, 0).applyMatrix4(H.g.matrixWorld.compose(H.g.position, H.g.quaternion, H.g.scale)).clone();
+      let sysLen = Hc * 2.2;
+      if (!chuteOn && drogue.visible) {
+        sysMid.copy(capCen).lerp(drogue.position, 0.5);
+        sysLen = capCen.distanceTo(drogue.position) + D * 2;
+      } else if (chuteOn) {
+        sysMid.copy(capCen).lerp(chCen, 0.5);
+        sysLen = capCen.distanceTo(chCen) + R * 1.2;
+      } else sysMid.copy(capCen);
+
+      // ---------------- camera: Close (capsule and parachute) or Whole (the full drop); drag, pan and zoom in both ----------------
+      const Lp = new T.Vector3(c ? c.driftE : 0, 0, 0); // where it comes down
+      const shipP = new T.Vector3(s.zoneX + 60, 0, -240);
+      const fov = 42;
+      const tanH = Math.tan((fov / 2) * D2R);
+      const zr = ZOOM[view.mode];
+      view.zoomT = clamp(view.zoomT, zr[0], zr[1]);
+      view.zoom = Math.exp(lerp(Math.log(view.zoom), Math.log(view.zoomT), 1 - Math.exp(-dtReal * 8)));
+      // the goal framing for each view; the camera eases to it (its offset from the capsule, its distance and its angles),
+      // so a change of view, of phase or of framing glides, and nothing cuts
+      const gT = tmp2;
+      let goalD;
+      if (view.mode === "whole") {
+        // high up: a wide shot of the capsule and its trail. Lower: the capsule and parachute with room round them,
+        // widening near the sea to take in the water, where it comes down and the near part of the target zone
+        const span = Math.max(sysLen * 2.4, 60);
+        const yHi = chuteOn ? Math.max(capCen.y, chCen.y) + R * 1.3 : Math.max(capCen.y + D * 3, drogue.visible ? drogue.position.y + D * 1.5 : -1e9);
+        const nearK = smooth(1 - capPos.y / Math.max(400, span * 3));
+        const yLo = lerp(capCen.y - span * 0.45, -1, nearK);
+        let x0 = capCen.x - span * 0.3,
+          x1 = capCen.x + span * 0.3;
+        let ax0 = Math.min(x0, Lp.x - 30),
+          ax1 = Math.max(x1, Lp.x + 30);
+        const capW = 900;
+        if (ax1 - ax0 > capW) {
+          if (capCen.x - ax0 < ax1 - capCen.x) ax1 = Math.max(x1, ax0 + capW);
+          else ax0 = Math.min(x0, ax1 - capW);
+        }
+        x0 = lerp(x0, ax0, nearK);
+        x1 = lerp(x1, ax1, nearK);
+        // a few seconds after splashdown it closes in on the capsule and the recovery round it
+        const rk = tS >= 0 ? smooth((tS - 2.5) / 3) : 0;
+        x0 = lerp(x0, capCen.x - 32, rk);
+        x1 = lerp(x1, capCen.x + 32, rk);
+        const yTop = lerp(yHi, 26, rk);
+        gT.set((x0 + x1) / 2, (yLo + yTop) / 2, capCen.z);
+        goalD = Math.max((x1 - x0) / 2 / (tanH * cam.aspect), (yTop - yLo) / 2 / tanH) * 1.12;
+        const wB = phase === "ready" || !c ? 0 : phase === "reentry" && !hang ? smooth((pRe - (COVER_P - 0.1)) / 0.1) : 1;
+        if (wB < 1) {
+          gT.lerp(capCen, 1 - wB);
+          goalD = Math.exp(lerp(Math.log(120 + 25 * D), Math.log(goalD), wB));
+        }
+      } else {
+        // zoomed out: the whole capsule and parachute; zooming in slides the centre down to the capsule
+        goalD = Math.max((sysLen * 0.6) / tanH, D * 7);
+        const toSys = smooth((view.zoom - 0.14) / 0.75);
+        gT.copy(capCen).lerp(sysMid, toSys);
+      }
+      gT.y = Math.max(gT.y, Hc * 0.4);
+      const ek = run.camInit ? 1 - Math.exp(-dtReal * 2) : 1;
+      run.camOff.lerp(tmp3.copy(gT).sub(capCen), ek);
+      run.camD = Math.exp(lerp(Math.log(Math.max(1, run.camD)), Math.log(goalD), ek));
+      const ka = run.camInit ? 1 - Math.exp(-dtReal * (gl.classList.contains("drag") ? 18 : 3.5)) : 1;
+      run.az = lerp(run.az == null ? view.az : run.az, view.az, ka);
+      run.el = lerp(run.el == null ? view.el : run.el, view.el, ka);
+      run.camInit = true;
+      camTgt.copy(capCen).add(run.camOff).add(view.pan);
+      const baseD = run.camD;
+      wf.d = baseD;
+      const dMin = view.mode === "whole" ? 30 : Math.max(D, Hc) * 1.35;
+      const d = Math.max(dMin, baseD * view.zoom);
+      camPos.set(camTgt.x + d * Math.sin(run.az) * Math.cos(run.el), camTgt.y + d * Math.sin(run.el), camTgt.z + d * Math.cos(run.az) * Math.cos(run.el));
+      camUp.set(0, 1, 0);
+      // when the result card is up, the view shifts up so the capsule sits below it
+      run.cardK = lerp(run.cardK || 0, phase === "result" ? 1 : 0, 1 - Math.exp(-dtReal * 2.5));
+      if (run.cardK > 0.001) {
+        const sh = d * tanH * (view.mode === "whole" ? 0.3 : 0.62) * run.cardK;
+        camPos.y += sh;
+        camTgt.y += sh;
+      }
+      // never inside the capsule or the canopy, never under the sea, never above 40 km
+      const pushOut = (cen, r) => {
+        tmp.copy(camPos).sub(cen);
+        const l = tmp.length();
+        if (l < r) {
+          if (l < 1e-4) tmp.set(0, 0, 1);
+          camPos.copy(cen).addScaledVector(tmp.normalize(), r);
+        }
+      };
+      pushOut(capCen, Math.max(D, Hc) * 0.75 + 0.4);
+      if (H.g.visible && chuteOn) pushOut(chCen, Math.max(1, H.g.scale.x) * 1.08 + 0.6);
+      const floor = waveH(camPos.x, camPos.z, t) + Math.max(1.5, Math.min(30, d * 0.02));
+      if (camPos.y < floor) camPos.y = floor;
+      camPos.y = Math.min(camPos.y, 40000);
+      cam.position.copy(camPos);
+      cam.up.copy(camUp);
+      cam.lookAt(camTgt);
+      if (Math.abs(cam.fov - fov) > 0.01) {
+        cam.fov = fov;
+        cam.updateProjectionMatrix();
+      }
+      lastTgt.copy(camTgt);
+      lastD = cam.position.distanceTo(camTgt);
+      lastSys = sysLen;
+      framing.tgt.copy(sysMid);
+      framing.d = baseD;
+      const dc = Math.min(cam.position.distanceTo(capCen), chuteOn ? Math.max(0.5, cam.position.distanceTo(chCen) - H.g.scale.x * 1.1) : 1e9);
+      const above = cam.position.y - waveH(cam.position.x, cam.position.z, t);
+      const nr = clamp(Math.min(dc * 0.08, above * 0.3), 0.05, 40);
+      if (Math.abs(cam.near - nr) > nr * 0.2) {
+        cam.near = nr;
+        cam.updateProjectionMatrix();
+      }
+      cam.updateMatrixWorld();
+
+      // ---- Air: Flow (in the canopy's frame, turned to face the camera) ----
+      flowHolder.visible = view.air === "flow" && chuteOn && bloom > 0.5;
+      if (flowHolder.visible) {
+        flowHolder.position.copy(H.g.position);
+        const vx = H.g.position.x - cam.position.x,
+          vz = H.g.position.z - cam.position.z;
+        _fq.setFromAxisAngle(upV, Math.atan2(vx, vz));
+        flowHolder.quaternion.setFromUnitVectors(upV, sysDir).multiply(_fq);
+        flowHolder.scale.setScalar(R);
+        const po = flowOut.geometry.attributes.position,
+          pi = flowIn.geometry.attributes.position;
+        let jo = 0,
+          ji = 0;
+        for (const d of fl) {
+          const f = d.line;
+          if (f.inside) {
+            d.p += dt * 0.16 * (1.08 - d.p);
+            if (d.p > 0.97) d.p = 0;
+            flowPos(f, Math.max(0, d.p - 0.07), _fa);
+            flowPos(f, d.p, _fb);
+            pi.setXYZ(ji * 2, _fa.x, _fa.y, _fa.z);
+            pi.setXYZ(ji * 2 + 1, _fb.x, _fb.y, _fb.z);
+            ji++;
+          } else {
+            d.p += dt * 0.12;
+            if (d.p > 1) d.p -= 1;
+            flowPos(f, Math.max(0, d.p - 0.045), _fa);
+            flowPos(f, d.p, _fb);
+            po.setXYZ(jo * 2, _fa.x, _fa.y, _fa.z);
+            po.setXYZ(jo * 2 + 1, _fb.x, _fb.y, _fb.z);
+            jo++;
+          }
+        }
+        po.needsUpdate = pi.needsUpdate = true;
+      }
+
+      // ---- descent path (Whole view) ----
+      if (c && view.mode === "whole" && phase === "descent") {
+        const n = NPATH,
+          pp = pathG.attributes.position;
+        const tEnd = tS >= 0 ? c.fallTime : realT;
+        for (let i = 0; i < n; i++) {
+          const tt = (i / (n - 1)) * tEnd;
+          const h = s.trajAt(c, tt).h;
+          pp.setXYZ(i, c.windE * tt, Math.max(0.6, h), 0);
+        }
+        pp.needsUpdate = true;
+        path.visible = true;
+      } else path.visible = false;
+
+      // ---- zone, buoys, ship, helicopter ----
+      zoneR = s.TARGET_R;
+      zone.position.set(s.zoneX, 0, 0);
+      zone.scale.set(zoneR, 1, zoneR);
+      ring.visible = cam.position.y > 150;
+      for (let i = 0; i < NB; i++) {
+        const a = (i / NB) * Math.PI * 2;
+        const bx = s.zoneX + Math.cos(a) * zoneR,
+          bz = Math.sin(a) * zoneR;
+        _m4.compose(_bv.set(bx, waveH(bx, bz, t) + 0.3, bz), _bq, _bs.set(1, 1, 1));
+        buoys.setMatrixAt(i, _m4);
+      }
+      buoys.instanceMatrix.needsUpdate = true;
+      ship.g.position.set(shipP.x, waveH(shipP.x, shipP.z, t) * 0.25, shipP.z);
+      ship.g.rotation.set(0.006 * Math.sin(t * 0.5), 0.15, 0.012 * Math.sin(t * 0.37));
+      ship.radar.rotation.y = t * 1.6;
+      ship.crew.visible = quality >= 2;
+      heli.g.visible = quality >= 2;
+      {
+        // circles the zone; from the start of re-entry waits near where the capsule will come down; after splashdown comes in,
+        // hovers low beside it with the open door toward it while the swimmers go in, then climbs a little and stands by
+        const Lx = c ? c.driftE : s.zoneX;
+        heliS.ang += dt * 0.06;
+        let goal,
+          hov = false;
+        if (tS >= 0) {
+          goal = tmp.set(capX + 16, tS < 11 ? 8 : 24 + Math.sin(t * 0.7), -10);
+          hov = true;
+        } else if (c && (phase === "reentry" || phase === "descent")) goal = tmp.set(Lx + 90, 45 + 3 * Math.sin(t * 0.4), -70);
+        else goal = tmp.set(s.zoneX + Math.cos(heliS.ang) * 420, 160 + 8 * Math.sin(t * 0.3), Math.sin(heliS.ang) * 420);
+        if (!heliS.init) heliS.p.copy(goal);
+        heliS.init = true;
+        const hx = goal.x - heliS.p.x,
+          hy = goal.y - heliS.p.y,
+          hz = goal.z - heliS.p.z;
+        const hd = Math.hypot(hx, hy, hz);
+        heliS.v = lerp(heliS.v || 0, Math.min(60, hd * 0.6), 1 - Math.exp(-dt * 1.2));
+        const stp = Math.min(hd, heliS.v * dt);
+        if (hd > 1e-3) {
+          heliS.p.x += (hx / hd) * stp;
+          heliS.p.y += (hy / hd) * stp;
+          heliS.p.z += (hz / hd) * stp;
+        }
+        heliS.near = hd;
+        heli.g.position.copy(heliS.p);
+        heli.g.position.y += 0.25 * Math.sin(t * 1.3);
+        let yawGoal = heliS.yaw;
+        if (hov && hd < 25) yawGoal = Math.atan2(capX - heliS.p.x, -heliS.p.z);
+        else if (Math.hypot(hx, hz) > 2) yawGoal = Math.atan2(-hz, hx);
+        heliS.yaw += Math.atan2(Math.sin(yawGoal - heliS.yaw), Math.cos(yawGoal - heliS.yaw)) * (1 - Math.exp(-dt * 1.5));
+        heli.g.rotation.set(0, heliS.yaw, -0.05 - 0.12 * Math.min(1, heliS.v / 60));
+        heli.rotor.rotation.y = t * 22;
+        heli.tail.rotation.z = t * 40;
+        heli.strobe.visible = (t * 1.1) % 1 < 0.08;
+      }
+
+      // ---- splashdown effects ----
+      if (tS >= 0 && run.splashKey !== s.tSplash) {
+        run.splashKey = s.tSplash;
+        spawnSplash(capX, 0, s.sev, c.impact, D);
+      }
+      for (let i = parts.length - 1; i >= 0; i--) {
+        const p = parts[i];
+        p.vy -= GRAV * dt;
+        p.vx *= 1 - dt * 0.4;
+        p.vz *= 1 - dt * 0.4;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.z += p.vz * dt;
+        p.life -= dt * 0.5;
+        if (p.life <= 0 || p.y < -0.5) parts.splice(i, 1);
+      }
+      if (tS > 0.15 && tS < 3.4 && c.impact === "fail" && Math.random() < 0.7 && parts.length < NSP)
+        parts.push({ x: capX + (Math.random() - 0.5) * D * 1.5, y: 0.2, z: (Math.random() - 0.5) * D * 1.5, vx: 0, vy: 1.5 + Math.random() * 2, vz: 0, life: 0.5 });
+      for (let i = 0; i < NSP; i++) {
+        const p = parts[i];
+        if (p) {
+          spPos[i * 3] = p.x;
+          spPos[i * 3 + 1] = p.y;
+          spPos[i * 3 + 2] = p.z;
+        } else {
+          spPos[i * 3] = 0;
+          spPos[i * 3 + 1] = -1000;
+          spPos[i * 3 + 2] = 0;
+        }
+      }
+      spG.attributes.position.needsUpdate = true;
+      spray.material.size = 0.45 + s.sev * 0.8;
+      spray.visible = parts.length > 0;
+      for (const r of ripples) {
+        if (r.life <= 0) {
+          r.m.visible = false;
+          continue;
+        }
+        r.r += r.v * dt;
+        r.v *= 1 - dt * 0.3;
+        r.life -= dt * 0.3;
+        r.m.visible = true;
+        r.m.position.set(r.x, waveH(r.x, r.z, t) * 0.5 + 0.35, r.z);
+        r.m.scale.setScalar(r.r);
+        r.m.material.opacity = Math.max(0, r.life) * 0.6;
+      }
+      if (foam.userData && foam.material.opacity > 0) {
+        foam.material.opacity = Math.max(0, foam.material.opacity - dt * 0.06);
+        foam.position.set(foam.userData.x, 0.3 + waveH(foam.userData.x, 0, t) * 0.6, foam.userData.z);
+        foam.scale.setScalar(foam.userData.r * (1 + 0.8 * (1 - foam.material.opacity)));
+      }
+      foam.visible = foam.material.opacity > 0.01;
+      const dyeOn = tS > 0.8 && c && c.impact !== "fail";
+      dye.visible = !!dyeOn;
+      if (dyeOn) {
+        const r = 4 + 46 * (1 - Math.exp(-(tS - 0.8) / 14));
+        dye.scale.setScalar(r);
+        dye.rotation.z = 0.02 * t;
+        dye.position.set(capX + r * 0.15, 0.32 + waveH(capX, 0, t) * 0.6, 0);
+        dye.material.opacity = 0.75 * smooth((tS - 0.8) / 1.5);
+      }
+      // the crown of water round the capsule: rises and spreads, then falls back
+      const cu = crown.userData;
+      if (cu && cu.born != null) {
+        const L = 1.1 + cu.sev * 1.3,
+          k = (t - cu.born) / L;
+        if (k >= 1 || k < 0) crown.visible = false;
+        else {
+          const r = cu.D * (0.55 + (0.7 + 1.6 * cu.sev) * Math.sqrt(k));
+          const h = cu.D * (0.3 + 1.5 * cu.sev) * Math.sin(Math.PI * Math.pow(k, 0.7));
+          crown.visible = h > 0.02;
+          crown.scale.set(r, Math.max(0.01, h), r);
+          crown.position.set(cu.x, waveH(cu.x, cu.z, t) * 0.5 + h * 0.5, cu.z);
+          crown.material.opacity = 0.85 * (1 - smooth((k - 0.45) / 0.55));
+        }
+      } else crown.visible = false;
+      // mist hanging over the splash
+      let mLife = 0;
+      for (let i = mists.length - 1; i >= 0; i--) {
+        const m = mists[i];
+        m.vx *= 1 - dt * 0.8;
+        m.vz *= 1 - dt * 0.8;
+        m.vy = m.vy * (1 - dt * 1.2) - 0.3 * dt;
+        m.x += m.vx * dt;
+        m.y += m.vy * dt;
+        m.z += m.vz * dt;
+        m.life -= dt * 0.28;
+        if (m.life <= 0) mists.splice(i, 1);
+        else mLife = Math.max(mLife, m.life);
+      }
+      for (let i = 0; i < NMI; i++) {
+        const m = mists[i];
+        miPos[i * 3] = m ? m.x : 0;
+        miPos[i * 3 + 1] = m ? m.y : -1000;
+        miPos[i * 3 + 2] = m ? m.z : 0;
+      }
+      miG.attributes.position.needsUpdate = true;
+      mist.visible = mists.length > 0;
+      mist.material.size = D * 1.1 * (1 + s.sev);
+      mist.material.opacity = 0.32 * mLife;
+      // debris from a failed capsule floats off
+      for (const d of debris) {
+        if (d.born < 0) {
+          d.m.visible = false;
+          continue;
+        }
+        const a = t - d.born,
+          v = Math.exp(-a * 0.5);
+        d.x += d.vx * v * dt;
+        d.z += d.vz * v * dt;
+        d.m.visible = true;
+        d.m.position.set(d.x, waveH(d.x, d.z, t) + 0.08, d.z);
+        d.m.rotation.set(0.2 * Math.sin(t * 1.1 + d.spin * 5), d.spin * a * 0.3, 0.2 * Math.sin(t * 0.9 + d.spin));
+        d.m.scale.setScalar(Math.max(0.6, D * 0.25));
+      }
+      // where it went down, the water keeps boiling with escaping air for a while
+      if (c && tS > 0.5 && tS < 6 && c.impact === "fail" && t - boilAt > 0.6) {
+        boilAt = t;
+        const b = boils.find((q) => q.life <= 0);
+        if (b) {
+          b.life = 1;
+          b.r = D * 0.3;
+          b.x = capX + (Math.random() - 0.5) * D;
+          b.z = (Math.random() - 0.5) * D;
+        }
+      }
+      for (const b of boils) {
+        if (b.life <= 0) {
+          b.m.visible = false;
+          continue;
+        }
+        b.r += 1.6 * dt;
+        b.life -= dt * 0.6;
+        b.m.visible = true;
+        b.m.position.set(b.x, waveH(b.x, b.z, t) * 0.5 + 0.36, b.z);
+        b.m.scale.setScalar(b.r);
+        b.m.material.opacity = Math.max(0, b.life) * 0.7;
+      }
+      // recovery boats: wait near the target zone; after splashdown they run out to the capsule and stand by beside it
+      if (tS > 2 && run.boatGo < 0) run.boatGo = 1;
+      for (const b of boats) {
+        const sd = b.i ? 1 : -1;
+        const go = run.boatGo > 0 && c;
+        const goal = go ? tmp.set(capX + sd * (D + 7), 0, sd * (D + 6)) : tmp.set((c ? c.driftE : s.zoneX) + sd * 60 - 40, 0, -110 + sd * 20);
+        if (!b.init || (!go && b.p.distanceTo(goal) > 200)) {
+          b.p.copy(goal);
+          b.init = true;
+          b.yaw = 0;
+          b.v = 0;
+        }
+        const dx = goal.x - b.p.x,
+          dz = goal.z - b.p.z,
+          dist = Math.hypot(dx, dz);
+        const vGoal = dist > 0.5 ? Math.min(13, dist * 0.4) : 0;
+        b.v = lerp(b.v || 0, vGoal, 1 - Math.exp(-dt * 0.8));
+        if (dist > 0.5) {
+          b.p.x += (dx / dist) * Math.min(dist, b.v * dt);
+          b.p.z += (dz / dist) * Math.min(dist, b.v * dt);
+          if (b.v > 0.5) {
+            const ya = Math.atan2(-dz, dx);
+            b.yaw += Math.atan2(Math.sin(ya - b.yaw), Math.cos(ya - b.yaw)) * (1 - Math.exp(-dt * 2));
+          }
+        }
+        b.g.position.set(b.p.x, waveH(b.p.x, b.p.z, t), b.p.z);
+        b.g.rotation.set(0.03 * Math.sin(t * 1.1 + b.i), b.yaw, 0.05 * (b.v / 13) + 0.03 * Math.sin(t * 1.3 + b.i * 2));
+        b.wake.material.opacity = 0.55 * clamp(b.v / 13, 0, 1);
+        b.wake.visible = b.wake.material.opacity > 0.01;
+      }
+      // ---- rescue swimmers: jump from the helicopter's door, swim to the capsule and fit the flotation collar ----
+      const sank = c && c.impact === "fail";
+      heli.g.updateMatrixWorld();
+      let held = 0;
+      for (const w of swimmers) {
+        if (tS < 0 || !c) {
+          w.st = "in";
+          w.g.visible = false;
+          continue;
+        }
+        if (w.st === "in") {
+          w.g.visible = false;
+          if (tS > 3.4 + w.i * 0.7 && heliS.near < 3) {
+            w.st = "fall";
+            w.p.copy(heli.g.localToWorld(tmp.set(0.3, -0.6, 1.4)));
+            w.vy = 0;
+          }
+          continue;
+        }
+        w.g.visible = true;
+        const ang = (w.i ? 0.75 : -0.75) + Math.atan2(heliS.p.z, heliS.p.x - capX);
+        const rr = sank ? 2.5 + w.i * 1.5 : D * 0.62 + 0.55;
+        const gx = capX + Math.cos(ang) * rr,
+          gz = Math.sin(ang) * rr;
+        const wy = waveH(w.p.x, w.p.z, t);
+        w.legL.rotation.x = 0;
+        w.legR.rotation.x = 0;
+        if (w.st === "fall") {
+          w.vy -= GRAV * dt;
+          w.p.y += w.vy * dt;
+          w.g.position.copy(w.p);
+          w.g.rotation.set(0, Math.atan2(gx - w.p.x, gz - w.p.z), 0);
+          w.armL.rotation.set(0, 0, -0.5);
+          w.armR.rotation.set(0, 0, 0.5);
+          if (w.p.y <= wy - 0.3) {
+            w.st = "swim";
+            for (let i = 0; i < 40 && parts.length < NSP; i++) {
+              const a = Math.random() * Math.PI * 2;
+              parts.push({ x: w.p.x, y: wy + 0.1, z: w.p.z, vx: Math.cos(a) * 1.2, vy: 1.5 + Math.random() * 2.5, vz: Math.sin(a) * 1.2, life: 0.6 });
+            }
+            const r = ripples.find((q) => q.life <= 0);
+            if (r) {
+              r.r = 0.4;
+              r.v = 1.4;
+              r.life = 0.8;
+              r.x = w.p.x;
+              r.z = w.p.z;
+            }
+          }
+        } else if (w.st === "swim") {
+          const dx = gx - w.p.x,
+            dz = gz - w.p.z,
+            dd = Math.hypot(dx, dz);
+          if (dd < 0.3) {
+            w.st = "hold";
+            w.at = t;
+          } else {
+            const st = Math.min(dd, 1.8 * dt);
+            w.p.x += (dx / dd) * st;
+            w.p.z += (dz / dd) * st;
+          }
+          w.p.y = wy - 0.05;
+          w.g.position.copy(w.p);
+          // face down, head toward where it is going; crawl stroke and flutter kick
+          if (dd > 1e-3) _sy.set(dx / dd, 0, dz / dd);
+          _sx.crossVectors(_sy, _sz);
+          w.g.quaternion.setFromRotationMatrix(_sm.makeBasis(_sx, _sy, _sz));
+          w.armL.rotation.set(t * 3.2, 0, 0);
+          w.armR.rotation.set(t * 3.2 + Math.PI, 0, 0);
+          w.legL.rotation.x = 0.3 * Math.sin(t * 7);
+          w.legR.rotation.x = -0.3 * Math.sin(t * 7);
+        } else {
+          // treading water beside the capsule, holding on
+          w.p.x = lerp(w.p.x, gx, 1 - Math.exp(-dt * 2));
+          w.p.z = lerp(w.p.z, gz, 1 - Math.exp(-dt * 2));
+          w.p.y = wy - 0.62 + 0.04 * Math.sin(t * 2 + w.i);
+          w.g.position.copy(w.p);
+          w.g.rotation.set(0, Math.atan2(capX - w.p.x, -w.p.z), 0);
+          const reach = sank ? -0.4 + 0.3 * Math.sin(t * 2 + w.i) : -1.35;
+          w.armL.rotation.set(reach, 0, 0);
+          w.armR.rotation.set(reach, 0, 0);
+          w.legL.rotation.x = 0.25 * Math.sin(t * 3);
+          w.legR.rotation.x = -0.25 * Math.sin(t * 3);
+          held++;
+        }
+      }
+      if (!sank && held === swimmers.length && run.collarAt < 0) run.collarAt = t + 0.8;
+      const colK = c && run.collarAt >= 0 ? smooth((t - run.collarAt) / 2.5) : 0;
+      C.collar.visible = colK > 0.001 && tS >= 0;
+      C.collar.scale.set(lerp(0.96, 1, colK), lerp(0.12, 1, colK), lerp(0.96, 1, colK));
+
+      // ---- markers of earlier landings ----
+      if (phase === "result" && c && run.markKey !== s.runKey) {
+        run.markKey = s.runKey;
+        marks.push({ x: c.driftE, v: c.vSplash, impact: c.impact, n: s.runN, miss: c.miss });
+        while (marks.length > MAXM) marks.shift();
+      }
+      for (let i = 0; i < MAXM; i++) {
+        const o = markObjs[i],
+          m = marks[i];
+        const current = m && run.markKey === s.runKey && i === marks.length - 1 && tS >= 0;
+        o.g.visible = !!m && !current && !(tS >= 0 && Math.abs(m.x - capX) < 40);
+        if (!o.g.visible) continue;
+        const cc = m.impact === "safe" ? "#1fb84a" : m.impact === "hard" ? "#f08a24" : "#d63a3a";
+        o.f.material.color.copy(col(cc));
+        o.b.material.color.copy(col(cc));
+        o.g.position.set(m.x, waveH(m.x, 2, t) * 0.8, 2 + i * 6);
+        o.g.rotation.z = 0.05 * Math.sin(t * 1.3 + i);
+      }
+
+      // ---- sky, sea and clouds follow the camera ----
+      skyU.uAlt.value = cam.position.y;
+      sky.position.copy(cam.position);
+      ocean.position.set(Math.round(cam.position.x / 4) * 4, 0, Math.round(cam.position.z / 4) * 4);
+      cloudU.uClear.value = view.mode === "whole" ? lastD * 0.85 : 0;
+      cirrus.material.opacity = 0.5 * (1 - smooth((cam.position.y - 7000) / 2500));
+      cirrus.visible = cirrus.material.opacity > 0.01;
+      cirrus.position.x = cam.position.x - (cam.position.x % 20000);
+      cirrus.position.z = cam.position.z - (cam.position.z % 20000);
+      sortClouds(false);
+
+      renderer.render(scene, cam);
+      drawOverlay(s, { capX, capY: capPos.y, Hc, R, inDescent, vAir, vSteady, tS, phase, sysLen });
+    }
+
+    // camera-facing ribbon through the trail points: glowing where it was hot, then white smoke that spreads and fades
+    const _tc = new T.Vector3(),
+      _tt = new T.Vector3(),
+      _ts = new T.Vector3();
+    function updateTrail(t, D, fadeK) {
+      const n = trail.length;
+      trailMesh.visible = n > 1 && fadeK > 0.01;
+      if (n < 2) return;
+      for (let i = 0; i < NTR; i++) {
+        const j = i < n ? i : n - 1;
+        const p = trail[j];
+        const age = t - p.born;
+        const pPrev = trail[Math.max(0, j - 1)].p,
+          pNext = trail[Math.min(n - 1, j + 1)].p;
+        _tt.copy(pNext).sub(pPrev);
+        if (_tt.lengthSq() < 1e-6) _tt.set(0, 1, 0);
+        _tt.normalize();
+        _tc.copy(cam.position).sub(p.p).normalize();
+        _ts.crossVectors(_tt, _tc);
+        if (_ts.lengthSq() < 1e-6) _ts.set(1, 0, 0);
+        _ts.normalize();
+        const wHot = D * (0.8 + age * 2),
+          wSmoke = D * (1.2 + age * 9);
+        const hotK = p.heat * Math.exp(-age * 1.6);
+        const w = lerp(wSmoke, wHot, clamp(hotK * 1.5, 0, 1)) * (i < n ? 1 : 0);
+        const lead = smooth((n - 1 - j) / 6); // thin at the capsule end
+        const smokeA = 0.42 * Math.exp(-age / 7) * smooth(age / 0.6 + 0.2);
+        const dCam = cam.position.distanceTo(p.p);
+        const nearFade = smooth((dCam - D * 3) / (D * 10));
+        const a = clamp(Math.max(smokeA, hotK * 0.9) * lead * nearFade, 0, 1) * (i < n ? 1 : 0) * fadeK;
+        const r_ = lerp(0.82, 1.0, hotK),
+          g_ = lerp(0.83, 0.45, hotK),
+          b_ = lerp(0.86, 0.22, hotK);
+        trPos[i * 6] = p.p.x + _ts.x * w * 0.5;
+        trPos[i * 6 + 1] = p.p.y + _ts.y * w * 0.5;
+        trPos[i * 6 + 2] = p.p.z + _ts.z * w * 0.5;
+        trPos[i * 6 + 3] = p.p.x - _ts.x * w * 0.5;
+        trPos[i * 6 + 4] = p.p.y - _ts.y * w * 0.5;
+        trPos[i * 6 + 5] = p.p.z - _ts.z * w * 0.5;
+        for (const k of [0, 4]) {
+          trCol[i * 8 + k] = r_;
+          trCol[i * 8 + k + 1] = g_;
+          trCol[i * 8 + k + 2] = b_;
+          trCol[i * 8 + k + 3] = a;
+        }
+      }
+      trG.attributes.position.needsUpdate = true;
+      trG.attributes.color.needsUpdate = true;
+    }
+
+    // ---------------- 2D labels ----------------
+    const _p = new T.Vector3();
+    function proj(x, y, z) {
+      _p.set(x, y, z).project(cam);
+      return { x: ((_p.x + 1) / 2) * W_, y: ((1 - _p.y) / 2) * H_, ok: _p.z < 1 && _p.z > -1 };
+    }
+    function tag(o, x, y, txt, fg, bg, align) {
+      o.font = "600 10.5px 'IBM Plex Mono', monospace";
+      const w = o.measureText(txt).width + 12;
+      const x0 = Math.max(6, Math.min(W_ - w - 6, align === "left" ? x : align === "right" ? x - w : x - w / 2));
+      o.fillStyle = bg || "rgba(8,14,28,0.62)";
+      o.beginPath();
+      o.roundRect ? o.roundRect(x0, y - 9, w, 18, 5) : o.rect(x0, y - 9, w, 18);
+      o.fill();
+      o.fillStyle = fg || "#ffffff";
+      o.textAlign = "left";
+      o.textBaseline = "middle";
+      o.fillText(txt, x0 + 6, y + 0.5);
+    }
+    function arrow(o, x, y, dx, dy, len, color, label, left) {
+      const ex = x + dx * len,
+        ey = y + dy * len;
+      o.strokeStyle = color;
+      o.fillStyle = color;
+      o.lineWidth = 3;
+      o.lineCap = "round";
+      o.beginPath();
+      o.moveTo(x, y);
+      o.lineTo(ex, ey);
+      o.stroke();
+      const a = Math.atan2(dy, dx);
+      o.beginPath();
+      o.moveTo(ex + dx * 3, ey + dy * 3);
+      o.lineTo(ex - 9 * Math.cos(a - 0.45), ey - 9 * Math.sin(a - 0.45));
+      o.lineTo(ex - 9 * Math.cos(a + 0.45), ey - 9 * Math.sin(a + 0.45));
+      o.closePath();
+      o.fill();
+      o.font = "600 10px 'IBM Plex Mono', monospace";
+      o.textAlign = left ? "right" : "left";
+      o.textBaseline = "middle";
+      o.lineWidth = 3;
+      o.strokeStyle = "rgba(8,14,28,0.8)";
+      o.strokeText(label, ex + (left ? -10 : 10), ey);
+      o.fillStyle = "#ffffff";
+      o.fillText(label, ex + (left ? -10 : 10), ey);
+    }
+    const fmt = (n) => Math.round(n).toLocaleString();
+    function drawOverlay(s, f) {
+      const o = og;
+      o.clearRect(0, 0, W_, H_);
+      const c = s.c;
+      const whole = view.mode === "whole";
+      // recovery zone
+      if (whole) {
+        const qz = proj(s.zoneX, 14, 0);
+        if (qz.ok && qz.x > -40 && qz.x < W_ + 40 && qz.y > 30 && qz.y < H_ && !(qz.y < 110 && qz.x < 330)) tag(o, qz.x, qz.y - 16, "RECOVERY ZONE · " + s.TARGET_R + " m radius", "#d9fff0", "rgba(6,60,48,0.66)");
+      }
+      // markers of earlier landings
+      if (whole) {
+        marks.forEach((m, i) => {
+          const current = run.markKey === s.runKey && i === marks.length - 1 && f.tS >= 0;
+          if (current || (f.tS >= 0 && Math.abs(m.x - f.capX) < 40)) return;
+          const q = proj(m.x, 6, 2 + i * 6);
+          if (!q.ok) return;
+          const cc = m.impact === "safe" ? "#a9f5bf" : m.impact === "hard" ? "#ffd2a6" : "#ffb3b3";
+          tag(o, q.x, q.y - 10 - (i % 2) * 18, "#" + m.n + " · " + m.v.toFixed(1) + " m/s", cc);
+        });
+      }
+      // the capsule: height (and in the Close view, the two forces while the parachute is open)
+      const showH = c && f.phase !== "ready" && f.tS < 0;
+      const qc = proj(capCen.x, capCen.y, capCen.z);
+      if (showH && qc.ok) {
+        const qu = proj(capCen.x, capCen.y + 10, capCen.z);
+        let ux = qu.x - qc.x,
+          uy = qu.y - qc.y;
+        const l = Math.hypot(ux, uy) || 1;
+        ux /= l;
+        uy /= l;
+        const flip = qc.x > W_ * 0.62;
+        const cd = Math.max(1, cam.position.distanceTo(capCen));
+        const gap = Math.max(26, ((s.capDia * 0.55) / (cd * Math.tan((cam.fov / 2) * D2R))) * (H_ / 2) + 14);
+        if (whole) {
+          o.strokeStyle = "#ff9a5c";
+          o.lineWidth = 2;
+          o.beginPath();
+          o.arc(qc.x, qc.y, 9, 0, Math.PI * 2);
+          o.stroke();
+        }
+        tag(o, qc.x + (flip ? gap : -gap), qc.y + 4, fmt(Math.max(0, f.capY)) + " m", "#ffffff", null, flip ? "left" : "right");
+        if (f.inDescent && f.vAir > 0 && !whole && gap < W_ * 0.24) {
+          const wN = (c.mass * GRAV) / 1000;
+          // drag against weight from the speed: equal once the speed is steady
+          const ratio = Math.pow(f.vAir / f.vSteady, 2);
+          const dN = wN * ratio;
+          const Lw = 46;
+          const Ld = Math.min(150, Lw * ratio);
+          const x0 = qc.x + (flip ? -gap - 6 : gap + 6),
+            y0 = qc.y - 6;
+          arrow(o, x0, y0, -ux, -uy, Lw, "#9fb3c8", "WEIGHT " + wN.toFixed(1) + " kN", flip);
+          arrow(o, x0, y0, ux, uy, Math.max(14, Ld), "#ff9a5c", "DRAG " + (dN > 999 ? fmt(dN) : dN.toFixed(1)) + " kN", flip);
+          const lbl = Math.abs(ratio - 1) < 0.005 ? "drag = weight → steady speed" : ratio > 1 ? "drag > weight → slowing down" : null;
+          if (lbl) tag(o, x0 + (flip ? -12 : 12), y0 - Math.max(14, Ld) - 22, lbl, "#ffe1cc", "rgba(120,40,0,0.62)", flip ? "right" : "left");
+        }
+      }
+      // Air: Pressure labels
+      if (view.air === "pressure" && f.inDescent && H.press.visible) {
+        const cen = H.g.position;
+        const upd = tmp.set(0, 1, 0).applyQuaternion(H.g.quaternion);
+        const sr = f.R;
+        const qi = proj(cen.x + upd.x * sr * (CONF - 0.25), cen.y + upd.y * sr * (CONF - 0.25), cen.z + upd.z * sr * (CONF - 0.25));
+        const qo = proj(cen.x + upd.x * sr * (CONF + 0.75), cen.y + upd.y * sr * (CONF + 0.75), cen.z + upd.z * sr * (CONF + 0.75));
+        if (qi.ok) tag(o, qi.x, qi.y + 14, "HIGH PRESSURE", "#ffd6cc", "rgba(140,20,10,0.7)");
+        if (qo.ok) tag(o, qo.x, qo.y - 6, "LOW PRESSURE · WAKE", "#d6e4ff", "rgba(10,40,140,0.7)");
+      }
+      // how to move the view
+      if (!view.used) {
+        o.font = "500 10.5px 'IBM Plex Mono', monospace";
+        o.textAlign = "left";
+        o.textBaseline = "bottom";
+        o.fillStyle = "rgba(255,255,255,0.75)";
+        const yb = Math.min(airBar.offsetTop, tools.offsetTop) - 8;
+        o.fillText("drag: turn · right-drag: move · scroll: zoom", 12, yb);
+      }
+    }
+
+    // ---------------- context loss ----------------
+    {
+      if (getComputedStyle(host).position === "static") host.style.position = "relative";
+      const box = document.createElement("div");
+      box.setAttribute("role", "status");
+      box.style.cssText = "position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:60;max-width:300px;padding:12px 16px;border-radius:10px;background:rgba(18,22,28,.92);color:#fff;font:14px/1.4 system-ui,sans-serif;text-align:center;display:none";
+      host.appendChild(box);
+      let glTimer = 0;
+      gl.addEventListener("webglcontextlost", (e) => {
+        e.preventDefault();
+        box.textContent = "The 3D view was reset by the graphics driver. Waiting for it to return…";
+        box.style.display = "block";
+        clearTimeout(glTimer);
+        glTimer = setTimeout(() => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.textContent = "Reload";
+          b.style.cssText = "display:block;margin:10px auto 0;padding:6px 18px;border:0;border-radius:6px;font:inherit;cursor:pointer";
+          b.onclick = () => location.reload();
+          box.appendChild(b);
+        }, 4000);
+      });
+      gl.addEventListener("webglcontextrestored", () => {
+        clearTimeout(glTimer);
+        env = makeEnv();
+        scene.traverse((o) => {
+          const ms = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
+          for (const m of ms) if (m.envMap) m.envMap = env;
+        });
+        resize();
+        box.textContent = "3D view restored.";
+        glTimer = setTimeout(() => (box.style.display = "none"), 1500);
+      });
+    }
+
+    // build every shader now (hidden parts included), so nothing stutters when it first appears
+    resize();
+    sortClouds(true);
+    {
+      const hidden = [];
+      scene.traverse((o) => {
+        if (!o.visible) {
+          hidden.push(o);
+          o.visible = true;
+        }
+      });
+      renderer.compile(scene, cam);
+      hidden.forEach((o) => (o.visible = false));
+    }
+    raf = requestAnimationFrame(frame);
+
+    return {
+      // Reset (full): Whole view again, Air off, landing markers cleared
+      reset(full) {
+        clearFx();
+        if (full) {
+          marks.length = 0;
+          view.mode = "whole";
+          view.air = "off";
+          view.used = false;
+          resetFree();
+          updBtns();
+        }
+      },
+      clearMarks() {
+        marks.length = 0;
+      },
+      dispose() {
+        cancelAnimationFrame(raf);
+        ro.disconnect();
+        renderer.dispose();
+      },
+      _debug: { view, cam, scene, marks, get shot() { return view.mode; }, get quality() { return quality; }, setQuality },
+    };
+  }
+
+  window.SC3D = { create };
+})();
+</script>
 </head>
   <body>
     <div class="helpwrap">
@@ -1148,8 +4473,8 @@
             </li>
             <li>
               Set the <b>Deployment Height</b> — <b>Low</b> (1,000 m),
-              <b>Med</b> (2,000 m) or <b>High</b> (3,000 m). The orange dashed
-              line shows where the parachute opens. Opening higher gives more
+              <b>Med</b> (2,000 m) or <b>High</b> (3,000 m). The orange marker
+              shows where the parachute opens. Opening higher gives more
               time to slow down.
             </li>
             <li>
@@ -1164,7 +4489,8 @@
               capsule further sideways.
             </li>
             <li>
-              Find the <b>target zone</b> on the water. It moves to a new spot,
+              Find the <b>target zone</b> on the water: the ring of buoys round
+              the recovery ship. It moves to a new spot,
               left or right, every time you press <b>Reset</b>.
             </li>
             <li>
@@ -1177,6 +4503,34 @@
               re-enters, the parachute open at the deploy line, and the wind
               push it sideways as it falls. The box in the corner shows the
               <b>State</b>, <b>Speed</b> and <b>Fall time</b>.
+            </li>
+            <li>
+              <b>Whole</b> (the starting view) follows the capsule down and
+              widens near the sea to show the water, the landing point and the
+              target zone. <b>Close</b> stays on the capsule and parachute; zoom
+              in to see the capsule up close. In both, drag to turn, right-drag (or shift-drag, or two fingers) to
+              move, scroll, pinch or <b>+</b> / <b>−</b> to zoom, and
+              <b>Reset view</b> to go back.
+            </li>
+            <li>
+              <b>0.25×</b>, <b>0.5×</b>, <b>1×</b> and <b>2×</b> set how fast
+              the run plays (1× is the normal length); <b>❚❚</b> pauses it.
+              They change only the playback, not the results.
+            </li>
+            <li>
+              <b>Air</b> shows the air round the canopy: <b>Flow</b> shows it
+              streaming past and curling into the wake, <b>Pressure</b> colours
+              the canopy (high pressure inside, low behind it). The
+              <b>Weight</b> and <b>Drag</b> arrows show the two forces; when they
+              are equal the speed stays steady. The re-entry path, the cover coming
+              off, the drogue parachute, the main parachute opening, the swing under
+              each parachute, the bobbing on the water and the recovery (swimmers
+              from the helicopter fit an orange flotation collar, boats come
+              alongside) are shown for realism. The long
+              steady fall plays fast; the last seconds before splashdown play at
+              real speed. They
+              do not change the results: splashdown speed, fall time and drift
+              are the same.
             </li>
             <li>
               At splashdown, read the result. <b>Landing Impact</b> is
@@ -1193,8 +4547,9 @@
             <li>
               Every run is saved in the <b>Observation Log</b>. Change
               <b>one</b> setting and fly again to compare. <b>Clear</b> empties
-              the log. <b>Reset</b> puts every setting back to its start,
-              moves the target zone and clears the log (it asks first).
+              the log and the landing markers. <b>Reset</b> puts every setting
+              and the view back to their start, moves the target zone and clears
+              the log and markers (it asks first).
             </li>
           </ol>
         </div>
@@ -1214,6 +4569,11 @@
               <b>Terminal velocity:</b> the capsule stops speeding up when
               drag equals its weight. That steady speed is its splashdown
               speed.
+            </li>
+            <li>
+              <b>How a parachute makes drag:</b> air piles up inside the canopy
+              (high pressure) and spills round its edge into a low-pressure wake
+              behind it. That pressure difference pushes up on the canopy.
             </li>
             <li>
               <b>Mass:</b> a heavier capsule or payload needs more drag to
@@ -1329,10 +4689,17 @@
 
       <!-- ============ STAGE ============ -->
       <section class="card stage">
-        <canvas id="stage"></canvas>
+        <div class="stagebox" id="stageBox"><canvas id="stage"></canvas></div>
         <div class="stage-foot">
           <button class="btn start" id="btnStart">Start Mission</button>
           <button class="btn reset" id="btnReset">Reset</button>
+          <span class="speedbar" id="speedBar" role="group" aria-label="Playback speed">
+            <button type="button" data-sp="0.25" title="Quarter speed">0.25×</button>
+            <button type="button" data-sp="0.5" title="Half speed">0.5×</button>
+            <button type="button" data-sp="1" title="Normal speed">1×</button>
+            <button type="button" data-sp="2" title="Double speed">2×</button>
+            <button type="button" id="btnPause" title="Pause" aria-label="Pause">❚❚</button>
+          </span>
           <span class="modechip" id="chip">READY</span>
         </div>
       </section>
@@ -1468,6 +4835,8 @@
         shake: 0, flash: 0, flashCol: "#fff", sinkDir: 1,
         driftedVisual: false,
         log: [], runN: 0,
+        speed: 1, paused: false,           // playback speed (1 = the normal run length) and pause
+        runStamp: 0,                       // changes with every start and reset (the 3D view uses it)
       };
 
       // 0 for a soft touchdown, 1 for a violent one — drives every splashdown visual
@@ -1550,17 +4919,15 @@
         };
       }
 
-      // Descent state at elapsed time tt (seconds) — follows realistic deceleration curve
+      // Re-entry ends with the parachutes: a drogue slows the capsule, then the main canopy opens just above the deploy height
+      // and brings it to its final speed by the deploy height. From there it falls at that steady speed, so the height drops
+      // in step with the speed shown and reaches the water exactly at the fall time.
+      const DROGUE_P = 0.4, MAIN_P = 0.62;   // share of the re-entry time when the drogue, then the main, opens
+      function mainOpenSpeed(c) { return Math.min(c.v0, c.vSplash * 2.2); }
       function trajAt(c, tt) {
-        const t = Math.max(0, Math.min(tt, c.fallTime));
-        const progress = c.fallTime > 0 ? t / c.fallTime : 1;
-        const currentV = c.v0 + (c.vSplash - c.v0) * Math.min(1, Math.pow(progress, 0.7));
-        return {
-          t,
-          h: Math.max(0, c.depAlt * (1 - progress)),
-          v: currentV,
-          x: c.windE * t,
-        };
+        const F = Math.max(1e-6, c.fallTime), H = c.depAlt;
+        const t = Math.max(0, Math.min(tt, F));
+        return { t, h: Math.max(0, H * (1 - t / F)), v: H / F, x: c.windE * t };
       }
 
       function buildFeedback(c) {
@@ -2115,11 +5482,27 @@
       }
 
       /* ---------------- animation timeline ---------------- */
-      const REENTRY_DUR = 4.0;
+      const REENTRY_DUR = 16.0;            // re-entry, drogue and main parachute opening (playback seconds)
+      // Descent playback: fast-forward through the long steady fall, easing to real time over the last SPLASH_EASE seconds,
+      // so the capsule meets the water at its true speed. The total is still the fall time, played in playbackDur() seconds.
+      const SPLASH_EASE = 3.5;
+      function descentRate(c, PB) {
+        const E = Math.min(SPLASH_EASE, PB * 0.4);
+        return { E, rm: Math.max(1, 1 + (c.fallTime - PB) / (PB - E / 2)) };
+      }
+      function descentRealT(c, dt2, PB) {
+        const r = descentRate(c, PB), E = r.E, rm = r.rm;
+        const u = Math.max(0, Math.min(PB, dt2)), u0 = PB - E;
+        if (rm <= 1) return Math.min(c.fallTime, (u * c.fallTime) / PB);
+        if (u <= u0) return rm * u;
+        const x = (u - u0) / E;
+        const I = x - (x * x * x - (x * x * x * x) / 2); // ∫ (1 − smoothstep)
+        return Math.min(c.fallTime, rm * u0 + E * (x + (rm - 1) * I));
+      }
       const BLOOM_DUR = 0.55;
       function playbackDur() {
         const ft = S.traj ? S.traj.fallTime : 200;
-        const base = Math.max(5.5, Math.min(13, ft / 12));
+        const base = Math.max(7, Math.min(16, ft / 10));
         // a hard / failed splashdown should visibly rush in, not drift down gently
         const vs = S.traj ? S.traj.vSplash : 8;
         const rush = vs > 20 ? 0.58 : vs > 12 ? 0.78 : 1;
@@ -2132,8 +5515,10 @@
         S.lastTs = ts;
         if (dt > 0.05) dt = 0.05;
 
-        if (S.running) S.animT += dt;
-        stepPhase(dt);
+        // playback speed and pause slow or stop the whole run, splash and all
+        const sdt = S.paused ? 0 : dt * S.speed;
+        if (S.running) S.animT += sdt;
+        stepPhase(sdt);
         render();
         requestAnimationFrame(frame);
       }
@@ -2178,6 +5563,7 @@
             addLogRow(c);
             refreshOutputs();
             setChip();
+            syncSpeed();
           }
         }
         S.shake = Math.max(0, S.shake - dt * (S.shake * 5 + 3));
@@ -2188,7 +5574,7 @@
       function render() {
         ctx.clearRect(0, 0, CW, CH);
         let sx = 0, sy = 0;
-        if (S.shake > 0.3) {
+        if (S.shake > 0.3 && !sc3d) {
           sx = (Math.random() - 0.5) * S.shake;
           sy = (Math.random() - 0.5) * S.shake;
         }
@@ -2205,7 +5591,7 @@
       }
 
       function renderWorld() {
-        drawScene();
+        if (!sc3d) drawScene();
 
         const c = S.calc;
         const cx = CW * 0.5;
@@ -2214,7 +5600,7 @@
 
         if (S.phase === "ready") {
           // parked at the top, heat-shield-down, waiting
-          drawCapsule(cx, skyTopY() + 14, w, 0, 0, 0, false);
+          if (!sc3d) drawCapsule(cx, skyTopY() + 14, w, 0, 0, 0, false);
           drawHUD("READY", "—", "—");
           return;
         }
@@ -2228,17 +5614,24 @@
           const e = p * p * (3 - 2 * p);
           capY = -w * 0.6 + (yOf(depAlt) - (-w * 0.6)) * e;
           plasma = 0.55 + 0.45 * Math.sin(p * Math.PI * 0.9);
-          const kms = REENTRY_KMS + (c.v0 / 1000 - REENTRY_KMS) * e;
-          spd = kms.toFixed(2) + " km/s";
+          // heat shield: 7.8 km/s down to the post-shield speed; drogue: down to the speed the main opens at; main: to the final speed
+          const vD = mainOpenSpeed(c);
+          const ease = (x) => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
+          const kms = p < DROGUE_P
+            ? REENTRY_KMS + (c.v0 / 1000 - REENTRY_KMS) * ease(p / DROGUE_P)
+            : p < MAIN_P
+              ? (c.v0 + (vD - c.v0) * ease((p - DROGUE_P) / (MAIN_P - DROGUE_P))) / 1000
+              : (vD + (c.vSplash - vD) * ease((p - MAIN_P) / (1 - MAIN_P))) / 1000;
+          spd = kms >= 1 ? kms.toFixed(2) + " km/s" : kms.toFixed(3) + " km/s (" + Math.round(kms * 1000) + " m/s)";
           ftxt = "0.0 s";
-          drawCapsule(capX, capY, w, 0, plasma, 0, false);
-          drawHUD("RE-ENTRY", spd, ftxt);
+          if (!sc3d) drawCapsule(capX, capY, w, 0, plasma, 0, false);
+          drawHUD(p < DROGUE_P ? "RE-ENTRY" : p < MAIN_P ? "DROGUE CHUTE" : "MAIN CHUTE OPENING", spd, ftxt);
           return;
         }
 
         if (S.phase === "descent") {
           const dt2 = S.animT - REENTRY_DUR;
-          const realT = (dt2 / PB) * c.fallTime;
+          const realT = descentRealT(c, dt2, PB);
           const s = trajAt(c, realT);
           capY = yOf(s.h) - w * 0.16;
           let px = cx + s.x * driftPxPerM;
@@ -2249,15 +5642,15 @@
           const sway = Math.sin(S.animT * 1.8) * 0.05;
           rot = sway + windTilt;
           S.sinkDir = c.driftE > 1 ? 1 : -1;
-          // visual "snap": the canopy grabs and speed drops from heat-shield exit
-          // to terminal over the first moment of the descent
-          const SNAP = 0.8;
-          const shownV = dt2 < SNAP ? c.v0 + (c.vSplash - c.v0) * (dt2 / SNAP) : c.vSplash;
+          // the steady speed the height is falling at
+          const shownV = s.v;
           const fast = Math.max(0, Math.min(1, (shownV - 9) / 20));
           spd = (shownV / 1000).toFixed(3) + " km/s (" + Math.round(shownV) + " m/s)";
           ftxt = realT.toFixed(1) + " s";
-          drawCapsule(capX, capY, w, rot, plasma, bloom, false);
-          if (S.driftedVisual) drawDriftArrow(S.driftedVisual);
+          if (!sc3d) {
+            drawCapsule(capX, capY, w, rot, plasma, bloom, false);
+            if (S.driftedVisual) drawDriftArrow(S.driftedVisual);
+          }
           const st = dt2 < 1.0
             ? "PARACHUTE DEPLOYED"
             : fast > 0.55 ? "DESCENDING · FAST" : "DESCENDING";
@@ -2276,6 +5669,7 @@
         // the attached canopy lets go within a moment of splashdown
         const chuteOn = tS < 0.25 ? 1 - tS / 0.25 : 0;
 
+        if (!sc3d) {
         drawBubbles();                       // already underwater — behind the surface
         drawCapsule(capX, waterY() - w * 0.16 + pose.dy, w, pose.rot, 0, chuteOn, true, pose.alpha);
         drawWaterTint();                     // surface closes over the sinking capsule
@@ -2293,6 +5687,7 @@
           ctx.globalAlpha = 1;
         }
         if (S.driftedVisual) drawDriftArrow(S.driftedVisual);
+        }
 
         const hudState =
           S.phase === "result" && S.result
@@ -2568,6 +5963,7 @@
       function startMission() {
         if (S.running && S.phase !== "result") return;
         resetScene(false);
+        S.runStamp++;
         S.traj = computeCalc();
         S.calc = S.traj;
         S.phase = "reentry";
@@ -2582,10 +5978,14 @@
         S.flash = 0;
         S.result = null;
         document.getElementById("btnStart").disabled = true;
+        S.paused = false;
         setChip();
         refreshOutputs();
+        syncSpeed();
       }
       function resetScene(full) {
+        S.runStamp++;
+        if (sc3d) sc3d.reset(full);
         S.phase = "ready";
         S.running = false;
         S.animT = 0;
@@ -2598,12 +5998,33 @@
         S.flash = 0;
         S.driftedVisual = false;
         document.getElementById("btnStart").disabled = false;
-        if (full) { S.log = []; S.runN = 0; renderLog(); }
+        if (full) { S.log = []; S.runN = 0; renderLog(); S.speed = 1; }
+        S.paused = false;
         setChip();
         refreshOutputs();
+        syncSpeed();
       }
 
       document.getElementById("btnStart").addEventListener("click", startMission);
+      // playback speed (works during a run too) and pause
+      function syncSpeed() {
+        document.querySelectorAll("#speedBar button[data-sp]").forEach((b) => {
+          const on = Number(b.dataset.sp) === S.speed;
+          b.classList.toggle("on", on);
+          b.setAttribute("aria-pressed", on ? "true" : "false");
+        });
+        const pb = document.getElementById("btnPause");
+        const live = S.running && S.phase !== "result";
+        if (!live) S.paused = false;
+        pb.disabled = !live;
+        pb.textContent = S.paused ? "▶" : "❚❚";
+        pb.title = S.paused ? "Resume" : "Pause";
+        pb.setAttribute("aria-label", pb.title);
+        pb.classList.toggle("on", S.paused);
+      }
+      document.querySelectorAll("#speedBar button[data-sp]").forEach((b) =>
+        b.addEventListener("click", () => { S.speed = Number(b.dataset.sp); syncSpeed(); }));
+      document.getElementById("btnPause").addEventListener("click", () => { S.paused = !S.paused; syncSpeed(); });
       // Reset: every setting back to its start and a new target zone; the observation log is cleared too (asks first)
       document.getElementById("btnReset").addEventListener("click", () => {
         const go = () => {
@@ -2614,7 +6035,43 @@
         };
         S.log.length ? window.lofAskClear(go, "your observation log") : go();
       });
-      document.getElementById("btnClear").addEventListener("click", () => { S.log = []; S.runN = 0; renderLog(); });
+      document.getElementById("btnClear").addEventListener("click", () => { S.log = []; S.runN = 0; renderLog(); if (sc3d) sc3d.clearMarks(); });
+
+      /* ---------------- 3D view ---------------- */
+      // what the 3D view needs each frame: the page's own timeline, settings and results (it changes none of them)
+      function sc3dState() {
+        const c = S.phase === "ready" ? S.calc : S.traj;
+        const wd = windVec();
+        return {
+          phase: S.phase, animT: S.animT, tSplash: S.tSplash, PB: playbackDur(),
+          REENTRY_DUR: REENTRY_DUR, REENTRY_KMS: REENTRY_KMS, DROGUE_P: DROGUE_P, MAIN_P: MAIN_P,
+          // descent time (real seconds) and how fast the height falls on screen as the descent starts (m per playback second)
+          realT: c && S.phase === "descent" ? descentRealT(c, S.animT - REENTRY_DUR, playbackDur()) : 0,
+          descV0: c ? descentRate(c, playbackDur()).rm * (c.depAlt / c.fallTime) : 150,
+          c: c, trajAt: trajAt,
+          capDia: CAPSULE[S.cap].dia, capHt: CAPSULE[S.cap].ht, chuteDia: CHUTE[S.chute].dia, depAlt: DEPLOY[S.dep].alt,
+          windE: wd.e, windD: wd.d, windV: wd.v, windN: S.windFrom === "none" ? 0 : WIND_LVL[S.windLvl].n,
+          zoneX: S.zoneX, TARGET_R: TARGET_R,
+          shake: S.shake, sev: c ? impactSeverity(c.vSplash) : 0,
+          runKey: S.runStamp, runN: S.runN,
+          rate: S.paused ? 0 : S.speed,
+        };
+      }
+      let sc3d = null;
+      if (window.SC3D) {
+        const box = document.getElementById("stageBox");
+        const host = document.createElement("div");
+        host.className = "sc3d-host";
+        box.insertBefore(host, canvas);
+        try {
+          sc3d = window.SC3D.create(host, { state: sc3dState });
+          box.classList.add("is3d");
+        } catch (e) {
+          console.warn("3D view not available, using the 2D view", e);
+          host.remove();
+          sc3d = null;
+        }
+      }
 
       /* ---------------- boot ---------------- */
       fit();
@@ -2622,6 +6079,7 @@
       initSegs();
       refreshOutputs();
       renderLog();
+      syncSpeed();
       requestAnimationFrame(frame);
     </script>
   
